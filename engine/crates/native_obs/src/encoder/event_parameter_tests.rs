@@ -38,6 +38,7 @@ fn context<'a>(option: EventOptionId, deck: &'a [Card]) -> PublicEventContext<'a
             TinkerTimeChooseRiderExpertise | TinkerTimeChooseRiderCurious | TinkerTimeChooseRiderImprovement => CardType::Power,
             _ => CardType::Attack,
         }),
+        EventId::MuseumOfTorture | EventId::ThermaeNonupeipe => PublicEventDynamic::Relic(RelicId::Thumbscrew),
         _ => PublicEventDynamic::None,
     };
     PublicEventContext { hp: 60, max_hp: 80, gold: 500, deck, players: 1, description, dynamic }
@@ -75,8 +76,18 @@ fn displayed_static_costs_benefits_and_conditional_rewards_match_csharp() {
         (MorphicGroveInitialGroup, vec![("GoldCost", 500), ("CardsTransform", 2)]),
         (TrialMerchantGuilty, vec![("CursesGain", 1), ("RelicsGain", 2)]),
         (TrialNobleInnocent, vec![("CursesGain", 1), ("GoldGain", 300)]),
-        (ZenWeaverInitialBreathingTechniques, vec![("GoldCost", 50), ("CardsGain", 2)]),
-        (WaterloggedScriptoriumInitialPricklySponge, vec![("GoldCost", 99), ("CardsEnchant", 2), ("EnchantmentAmount", 1)]),
+        (ZenWeaverInitialBreathingTechniques, vec![("GoldCost", 25), ("CardsGain", 1)]),
+        (WaterloggedScriptoriumInitialPricklySponge, vec![("GoldCost", 120), ("CardsEnchant", 2), ("EnchantmentAmount", 1)]),
+        (DoorsOfLightAndDarkInitialLight, vec![("CardsUpgrade", 1)]),
+        (WaterfallOfObviousSecretsEnterBeatUp, vec![("RelicsGain", 1), ("CursesGain", 2)]),
+        (WaterfallOfObviousSecretsEnterNegotiate, vec![("GoldCost", 70), ("CardsGain", 1)]),
+        (WuppyInTroubleInitialBeCautious, vec![("HpCost", 3), ("RelicsGain", 1), ("CautiousWuppyHp", 30)]),
+        (WuppyInTroubleInitialHelpImmediately, vec![("CursesGain", 1), ("RelicsGain", 1), ("ImmediateWuppyHp", 60)]),
+        (MuseumOfTortureDisplayBreakOut, vec![("MaxHpCost", 10)]),
+        (ShrineOfTheWarlordInitialTakeWings, vec![("CursesGain", 1), ("RelicsGain", 1)]),
+        (ThermaeNonupeipeInitialThermalBaths, vec![("GoldCost", 88), ("RelicsGain", 1)]),
+        (ThermaeNonupeipeInitialPrivateOasis, vec![("GoldCost", 500), ("RelicsGain", 1)]),
+        (ThermaeNonupeipeInitialDrinkWaters, vec![("HpCost", 31), ("CursesGain", 3), ("RelicsGain", 1)]),
         (WarHistorianRepyInitialUnlockChest, vec![("CardsRemove", 1), ("RelicsGain", 2), ("PotionsGain", 2)]),
     ] {
         let deck = [Card::from_factory(CardId::LanternKey, false, 1).unwrap()];

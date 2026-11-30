@@ -3,17 +3,23 @@
 use crate::tables::{CardId, RelicId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Character { Ironclad, Silent, Defect, Necrobinder, Regent }
+pub enum Character { Ironclad, Silent, Defect, Necrobinder, Regent, Fool }
 
 impl Character {
-    pub const ALL: [Self; 5] = [Self::Ironclad, Self::Silent, Self::Defect, Self::Necrobinder, Self::Regent];
+    pub const ALL: [Self; 6] = [Self::Ironclad, Self::Silent, Self::Defect, Self::Necrobinder, Self::Regent, Self::Fool];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Ironclad => "IRONCLAD", Self::Silent => "SILENT",
             Self::Defect => "DEFECT", Self::Necrobinder => "NECROBINDER",
-            Self::Regent => "REGENT",
+            Self::Regent => "REGENT", Self::Fool => "FOOL",
         }
+    }
+
+    /// CharacterModel.BaseArrowSlotCount (Models/CharacterModel.cs:102 default 0;
+    /// Models/Characters/Fool.cs:44 one slot).
+    pub const fn base_arrow_slots(self) -> u8 {
+        match self { Self::Fool => 1, _ => 0 }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -30,6 +36,8 @@ impl Character {
             Self::Defect => (75, 4, StrikeDefect, DefendDefect, &[Zap, Dualcast], RelicId::CrackedCore),
             Self::Necrobinder => (66, 4, StrikeNecrobinder, DefendNecrobinder, &[Bodyguard, Unleash], RelicId::BoundPhylactery),
             Self::Regent => (75, 4, StrikeRegent, DefendRegent, &[FallingStar, Venerate], RelicId::DivineRight),
+            // Models/Characters/Fool.cs:42,56-70: 5 Strike, 4 Defend, Foolish Shot; Song Bow.
+            Self::Fool => (77, 5, StrikeFool, DefendFool, &[FoolishShot], RelicId::SongBow),
         }
     }
 }
@@ -42,7 +50,7 @@ impl core::fmt::Display for Character {
 /// Combat generation also has a player-count variant of the character and
 /// colorless pools, selected by a separate `multiplayer` flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CardPool { Ironclad, Silent, Defect, Regent, Necrobinder, Colorless, Curse, Status }
+pub enum CardPool { Ironclad, Silent, Defect, Regent, Necrobinder, Colorless, Curse, Status, Fool }
 
 impl CardPool {
     pub fn name(self) -> &'static str {
@@ -50,6 +58,7 @@ impl CardPool {
             Self::Ironclad => "IRONCLAD", Self::Silent => "SILENT", Self::Defect => "DEFECT",
             Self::Regent => "REGENT", Self::Necrobinder => "NECROBINDER",
             Self::Colorless => "COLORLESS", Self::Curse => "CURSE", Self::Status => "STATUS",
+            Self::Fool => "FOOL",
         }
     }
 }
@@ -59,7 +68,7 @@ impl From<Character> for CardPool {
         match character {
             Character::Ironclad => Self::Ironclad, Character::Silent => Self::Silent,
             Character::Defect => Self::Defect, Character::Regent => Self::Regent,
-            Character::Necrobinder => Self::Necrobinder,
+            Character::Necrobinder => Self::Necrobinder, Character::Fool => Self::Fool,
         }
     }
 }

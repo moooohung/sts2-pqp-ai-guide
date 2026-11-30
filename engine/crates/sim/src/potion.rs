@@ -103,6 +103,32 @@ impl Combat {
         false
     }
 
+    /// PotionCmd.TryToProcure inside combat (0.113.0 PotionCmd.cs): Sozu's
+    /// ShouldProcurePotion denies only its owner; a successful insertion fires
+    /// AfterPotionProcured, then (local player only) SaveManager.MarkPotionAsSeen, which
+    /// the run layer applies from `procured_potions`.
+    pub(crate) fn try_to_procure_potion(&mut self, owner: CId, id: PotionId) -> bool {
+        if self.run.relics.iter().any(|r| r.enabled && r.owner == owner && r.id == crate::tables::RelicId::Sozu) {
+            return false;
+        }
+        let success = if owner == PLAYER { self.add_potion(id) } else {
+            match self.players[owner].potions.as_mut() {
+                Some(slots) => match slots.iter_mut().find(|p| p.is_none()) {
+                    Some(slot) => { *slot = Some(id); true }
+                    None => false,
+                },
+                None => false,
+            }
+        };
+        if success {
+            // The owner-aware lifecycle helper filters other seats and retains the
+            // admission refusal for an unaudited nonzero-seat Belt Buckle.
+            self.fire_relic_after_potion_procured(owner);
+            self.procured_potions.push((owner, id));
+        }
+        success
+    }
+
     /// `use_potion(slot, target_index)`.
     pub fn use_potion(&mut self, slot: usize, target_index: Option<usize>) -> bool {
         self.use_potion_for_player(PLAYER, slot, target_index)
@@ -126,13 +152,9 @@ impl Combat {
         self.active_target = previous_target;
         let play_depth = self.pending_play.len();
         self.potion_effect_for_player(owner, id, target);
-        // Every owner's selector blocks PotionModel.OnUseWrapper; its
-        // AfterPotionUsed hook cannot run ahead of the suspended effect.
-        // Teammate choices branch away and retain the early after-potion hook.
-        // Frozen r7 core/combat.py:2390-2392 fires after_potion_used immediately
-        // after potion.use(), even with a pending self-choice. C# awaits it
-        // (PotionModel.cs:301-317); Reptile Trinket exposes the ordering difference.
-        if self.pending_choice.as_ref().is_some_and(|choice| choice.player == owner) {
+        // PotionModel.OnUseWrapper awaits OnUse for either recipient before
+        // AfterPotionUsed; Reptile Trinket must not run ahead of the effect.
+        if self.pending_choice.is_some() {
             self.pending_potion_after = Some((play_depth, owner, id, target));
             return true;
         }

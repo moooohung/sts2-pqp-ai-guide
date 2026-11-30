@@ -29,13 +29,17 @@ impl MpRun {
                 1 => {
                     let mut event = self.events[seat].take().ok_or("Dummy owner event missing")?;
                     self.upgrade_random_event_cards(seat, &mut event, 2);
+                    self.events[seat] = Some(event);
                 }
-                2 => rewards.extra_relics.push(Some(self.pull_event_relic_from_front(seat)?)),
+                2 => {
+                    let mut event = self.events[seat].take().ok_or("Dummy owner event missing")?;
+                    rewards.extra_relics.push(Some(self.pull_relic_with_event_rng(seat, &mut event)));
+                    self.events[seat] = Some(event);
+                }
                 _ => return Err("invalid Dummy setting"),
             }
         }
-        self.events[seat] = None;
-        self.event_done[seat] = true;
+        self.retire_event(seat);
         Ok(rewards)
     }
 }

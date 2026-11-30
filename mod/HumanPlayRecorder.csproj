@@ -22,6 +22,9 @@
     <Compile Remove="tests\**\*.cs" />
     <Content Remove="tests\**" />
     <None Remove="tests\**" />
+    <!-- Lists the game constants and default arguments compiled into the mod (GameConstants.Baked) for the self-check.
+         It lives outside this folder: the live vocabulary census compiles every .cs here outside tests/, bin/ and obj/. -->
+    <ProjectReference Include="..\HumanPlayRecorder.GameConstants\GameConstants.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <EmbeddedResource Include="vanilla-content.json" Condition="Exists('vanilla-content.json')" LogicalName="HumanPlayRecorder.vanilla-content.json" />
     <EmbeddedResource Include="game-build.json" LogicalName="HumanPlayRecorder.game-build.json" />
     <!-- Settings/UiText reads the mod's UI strings from the DLL; the Workshop package ships only DLL + manifest. -->

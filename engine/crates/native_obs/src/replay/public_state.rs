@@ -58,6 +58,12 @@ pub(super) fn relic(relic: &Relic, combat: Option<&Combat>) -> Value {
         state["vars"]=json!({"Combats":remaining});
         state["status"]=json!(if remaining==0 {"disabled"} else {"normal"});
     }
+    // Wuppy.cs:59-96: the tooltip's CurrentHp/MaxHp vars are the saved pet HP
+    // (relic counter / counter2); CurrentHp 0 disables the relic.
+    if relic.id==RelicId::Wuppy {
+        state["vars"]=json!({"CurrentHp":relic.counter,"MaxHp":relic.counter2});
+        state["status"]=json!(if relic.counter==0 {"disabled"} else {"normal"});
+    }
     state
 }
 
@@ -73,5 +79,13 @@ mod tests {
         assert_eq!(option["event_option_key"],"POTION");
         assert_eq!(option["card_rarity"],"Common");
         assert_eq!(option["card_type"],CardType::Skill.name());
+    }
+    #[test]
+    fn wuppy_exports_its_saved_pet_hp_for_the_tooltip() {
+        let mut r=Relic::new(RelicId::Wuppy);r.counter=26;r.counter2=60;
+        assert_eq!(relic(&r,None),json!({"id":"WUPPY","show_counter":true,"display_amount":26,
+            "vars":{"CurrentHp":26,"MaxHp":60},"status":"normal"}));
+        r.counter=0;
+        assert_eq!(relic(&r,None)["status"],"disabled");
     }
 }

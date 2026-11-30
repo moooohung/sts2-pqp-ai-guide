@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Reflection;
 
 namespace HumanPlayRecorder;
@@ -29,11 +28,7 @@ internal sealed class LiveRunSession
             active_mods = mods.Select(m => new ModRef(m.id, m.version, HashFile(m.dll))).ToArray()
         });
     }
-    static string HashFile(string path)
-    {
-        using var stream = File.OpenRead(path);
-        return Convert.ToHexStringLower(SHA256.HashData(stream));
-    }
+    static string HashFile(string path) => GameBuild.FileSha256(path);
     public void Add(ActionRow row)
     {
         if (discarded) return;

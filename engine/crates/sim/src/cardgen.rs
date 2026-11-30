@@ -13,69 +13,81 @@ use smallvec::SmallVec;
 mod metamorphosis_tests;
 
 #[cfg(test)]
+mod distinct_sampling_tests {
+    use super::*;
+
+    /// CardFactory.GetDistinctForCombat -> TakeRandom -> UnstableShuffle
+    /// consumes one parent seed even for an empty pool or Take(0).
+    #[test]
+    fn empty_and_zero_count_distinct_samples_consume_one_parent_seed_for_each_owner() {
+        for owner in 0..2 {
+            for (pool,count) in [(&[][..],3),(&[CardId::Bash][..],0),(&[][..],0)] {
+                let run=crate::run::RunManager::new(1,crate::run::RunOptions::default()).run_ctx().clone();
+                let mut combat=Combat::new(run,1);
+                combat.add_player(80,80,3,0,&[]);
+                let mut expected=combat.run.rngs.combat_card_generation.clone();
+                expected.next_unsigned_long_raw();
+                let before=combat.cards.len();
+                let generated=combat.generate_pool_cards(owner,pool,count,true);
+                assert!(generated.is_empty());
+                assert_eq!(combat.cards.len(),before);
+                assert_eq!(combat.run.rngs.combat_card_generation,expected);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod bing_bong_tests {
     use super::*;
     use crate::{relic::Relic,run::{RunManager,RunOptions}};
     #[test]
-    fn guilty_retained_reference_records_fifth_combat_mutation_before_detachment_for_each_owner() {
-        for owner in 0..2 {
-            let run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
-            let mut c=Combat::new(run,1);
-            c.add_player(80,80,3,0,&[]);c.add_player(80,80,3,0,&[]);
-            c.run.deck.clear();c.run.relics.clear();
-            let mut guilty=Card::from_factory(CardId::Guilty,false,42).unwrap();
-            guilty.owner=owner;
-            let mut relic=Relic::new(RelicId::BingBong);relic.owner=owner;
-            let mut retained=crate::relic::RetainedCardSet::default();retained.insert(guilty.clone());
-            relic.bing_bong_cards_to_skip=Some(retained);
-            c.run.relics.push(relic);
-            c.player_deck_mut(owner).push(guilty);
-            for combat in 1..=5 {
-                c.fire_card_after_combat_end();
-                if combat<5 {assert_eq!(c.player_deck(owner)[0].var(VarKey::Combats),Some(5-combat));}
-            }
-            assert!(c.player_deck(owner).is_empty());
-            let retained=c.run.relics[0].bing_bong_cards_to_skip.as_ref().unwrap().entries[0].as_ref().unwrap();
-            assert_eq!(retained.var(VarKey::Combats),Some(0)); // C# CombatsSeen == 5.
-        }
-    }
-
-    #[test]
-    fn clones_once_runs_other_hooks_and_retains_the_last_state_after_removal() {
+    fn every_uncloned_deck_entry_is_cloned_once_and_its_clone_is_not() {
+        // BingBong.cs (0.113.0): `clonedBy == null` is the only guard; _cardsToSkip is gone.
         let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
         run.deck.clear();run.relics.clear();run.gold=0;run.total_floor=5;
         for id in [RelicId::LuckyFysh,RelicId::BingBong,RelicId::BookOfFiveRings] {
             run.relics.push(Relic::new(id));
         }
-        assert!(run.relics[1].bing_bong_cards_to_skip.is_none());
         let card=Card::from_factory(CardId::Bash,false,run.new_card_id()).unwrap();
         run.deck.push(card);run.after_run_deck_entry(0);
         assert_eq!(run.deck.len(),2);
         assert_eq!(run.gold,30);
         assert_eq!(run.relics[2].counter,2);
         assert_ne!(run.deck[0].instance_id,run.deck[1].instance_id);
-        run.deck[1].upgraded=true;
+        assert_eq!(run.deck[1].floor_added_to_deck,Some(5));
+        // A former clone entering the Deck again is an ordinary entry.
         let removed=run.remove_run_deck_card(1);
-        let stored=run.relics[1].bing_bong_cards_to_skip.as_ref().unwrap().entries[0].as_ref().unwrap();
-        assert_eq!(stored.instance_id,removed.instance_id);
-        assert!(stored.upgraded);
-        assert_eq!(stored.floor_added_to_deck,Some(5));
         run.deck.push(removed);run.after_run_deck_entry(1);
-        assert_eq!(run.deck.len(),2);
-        assert!(run.relics[1].bing_bong_cards_to_skip.as_ref().unwrap().entries.iter().all(Option::is_none));
+        assert_eq!(run.deck.len(),3);
         run.relics[1].owner=1;
         run.after_run_deck_entry(0);
-        assert_eq!(run.deck.len(),2);
+        assert_eq!(run.deck.len(),3);
     }
+}
 
+#[cfg(test)]
+mod dampen_tests {
+    use super::*;
+    use crate::run::{RunManager,RunOptions};
     #[test]
-    fn retained_hash_set_reuses_removed_slots_in_lifo_order_without_aliasing() {
-        let mut set=crate::relic::RetainedCardSet::default();
-        for id in 1..=3 {set.insert(Card::from_factory(CardId::Bash,false,id).unwrap());}
-        assert!(set.remove(2));assert!(set.remove(1));
-        set.insert(Card::from_factory(CardId::Bash,false,4).unwrap());
-        set.insert(Card::from_factory(CardId::Bash,false,4).unwrap());
-        assert_eq!(set.entries.iter().flatten().map(|c|c.instance_id).collect::<Vec<_>>(),vec![4,3]);
+    fn dampen_removes_every_dingy_dagger_level_and_restores_each_one() {
+        let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
+        let mut dagger=Card::from_factory(CardId::DingyDagger,true,run.new_card_id()).unwrap();
+        assert!(dagger.repeat_upgrade()&&dagger.repeat_upgrade());
+        let base=Card::from_factory(CardId::DingyDagger,false,0).unwrap();
+        run.deck=vec![dagger.clone()];
+        let mut c=Combat::new(run,1);
+        let k=c.players[0].starting_deck[0];
+        c.players[0].draw.push(k);
+        assert_eq!(c.cards[k as usize].id,CardId::DingyDagger);
+        c.apply_power_to(0,PowerId::Dampen,1,None);
+        let card=&c.cards[k as usize];
+        assert_eq!((card.current_upgrade_level(),card.damage),(0,base.damage));
+        let p=c.find_power(0,PowerId::Dampen).unwrap();
+        c.remove_power(0,p);
+        let card=&c.cards[k as usize];
+        assert_eq!((card.current_upgrade_level(),card.damage),(3,dagger.damage));
     }
 }
 
@@ -120,7 +132,7 @@ impl crate::combat::RunCtx {
         let is_owners_card = self.deck[index].owner == owner;
         let relics: Vec<_> = self.relics.iter().enumerate()
             .filter(|(_,r)|r.owner==owner&&r.enabled).map(|(i,r)|(i,r.id)).collect();
-        for (relic_index,relic) in relics {
+        for (_,relic) in relics {
             if relic == RelicId::LuckyFysh {
                 self.gain_run_gold_for(owner, 15);
             } else if relic == RelicId::DarkstonePeriapt && is_curse {
@@ -138,13 +150,9 @@ impl crate::combat::RunCtx {
                 };
                 if heal { self.hp = (self.hp + 20).min(self.max_hp); }
             } else if relic==RelicId::BingBong && is_owners_card && !cloned_by {
-                let instance=self.deck[index].instance_id;
-                if self.relics[relic_index].bing_bong_cards_to_skip
-                    .get_or_insert_with(Default::default).remove(instance) {continue;}
                 let mut clone=self.deck[index].clone();
                 clone.instance_id=self.new_card_id();
                 clone.floor_added_to_deck=Some(self.total_floor);
-                self.relics[relic_index].bing_bong_cards_to_skip.as_mut().unwrap().insert(clone.clone());
                 self.deck.push(clone);
                 self.after_run_deck_entry_with_origin(owner,self.deck.len()-1,true);
             }
@@ -164,7 +172,8 @@ impl crate::combat::RunCtx {
     pub fn is_deck_card_upgradable(&mut self, i: usize) -> bool {
         let c = &self.deck[i];
         if c.upgraded {
-            return false;
+            // CardModel.IsUpgradable; DingyDagger.cs overrides MaxUpgradeLevel.
+            return c.current_upgrade_level() < Card::max_upgrade_level(c.id);
         }
         let id = c.id;
         self.new_card_id();
@@ -175,6 +184,8 @@ impl crate::combat::RunCtx {
     pub fn upgrade_deck_card(&mut self, i: usize) {
         let card = &self.deck[i];
         if card.upgraded {
+            // CardModel.UpgradeInternal on a repeatable card (DingyDagger.cs:78).
+            self.deck[i].repeat_upgrade();
             return;
         }
         let (id, was_upgraded) = (card.id, card.upgraded);
@@ -234,25 +245,21 @@ impl crate::combat::RunCtx {
             }
         }
     }
-
-    /// FishingRod: `player.upgrade_card_instance(niche.choice(upgradable_deck_cards()))`.
-    pub fn upgrade_random_deck_card(&mut self) {
-        let mut candidates: Vec<usize> = Vec::new();
-        for i in 0..self.deck.len() {
-            if self.is_deck_card_upgradable(i) {
-                candidates.push(i);
-            }
-        }
-        if !candidates.is_empty() {
-            let pick = candidates[self.rngs.niche.choice_index(candidates.len())];
-            self.upgrade_deck_card(pick);
-        }
-    }
 }
 
 /// `eligible_character_cards(character, card_type, rarity, generation_context="combat")`.
 pub fn character_pool(pool: crate::character::CardPool, multiplayer: bool, card_type: Option<CardType>, rarity: Option<CardRarity>) -> Option<&'static [CardId]> {
     CARD_POOLS.iter().find(|p| p.0 == pool && p.1 == multiplayer && p.2 == card_type && p.3 == rarity).map(|p| p.4)
+}
+
+/// The audited basic-Strike transformation list is the character's combat-eligible
+/// pool in source order: Strike itself is Basic and cannot be generated.
+pub(crate) fn character_combat_pool(character: Character, multiplayer: bool) -> Option<Vec<CardId>> {
+    let strike = format!("STRIKE_{}", character.name());
+    let &(_, _, names) = CSHARP_TRANSFORMS.iter()
+        .find(|&&(mp, name, _)| mp == multiplayer && name == strike)?;
+    names.iter().map(|&name| CardId::ALL.into_iter()
+        .find(|id| card_info(*id, false).is_some_and(|info| info.entry == name))).collect()
 }
 
 impl Combat {
@@ -285,7 +292,17 @@ impl Combat {
             Some(Character::Ironclad) => "STRIKE_IRONCLAD", Some(Character::Silent) => "STRIKE_SILENT",
             Some(Character::Defect) => "STRIKE_DEFECT", Some(Character::Regent) => "STRIKE_REGENT",
             Some(Character::Necrobinder) => "STRIKE_NECROBINDER",
-            _ => { self.unported("card generation owner character"); return Vec::new(); }
+            Some(Character::Fool) => {
+                // No audited STRIKE_FOOL list yet: the evaluated FoolCardPool combat pool
+                // (FilterForCombat over GenerateAllCards in source order, player-count
+                // filtered) has the shape of the audited STRIKE_* lists.
+                let multiplayer = self.players.len() > 1;
+                let Some(ids) = character_pool(crate::character::CardPool::Fool, multiplayer, None, None) else {
+                    self.unported("Fool combat generation pool"); return Vec::new();
+                };
+                return self.generate_owner_candidates(owner, ids.to_vec(), kind, keywords, count, zero_cost, distinct);
+            }
+            None => { self.unported("card generation owner character"); return Vec::new(); }
         };
         self.generate_audited_pool(owner, original, kind, keywords, count,zero_cost,distinct)
     }
@@ -312,12 +329,16 @@ impl Combat {
                 id.name().strip_suffix("_CARD").unwrap_or(id.name()) == name) else {
                 self.unported("owner generation candidate identity"); return Vec::new();
             };
-            if kind.is_none_or(|kind| card_info(id, false).is_some_and(|info| info.card_type == kind))
-                && (!zero_cost || card_info(id,false).is_some_and(|info|info.cost==0&&!info.x_cost))
-                && (keywords == 0 || card_info(id, false).is_some_and(|info| info.keywords & keywords == keywords)) {
-                ids.push(id);
-            }
+            ids.push(id);
         }
+        self.generate_owner_candidates(owner, ids, kind, keywords, count, zero_cost, distinct)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn generate_owner_candidates(&mut self, owner: CId, mut ids: Vec<CardId>, kind: Option<CardType>, keywords: u16, count: usize, zero_cost: bool, distinct: bool) -> Vec<KRef> {
+        ids.retain(|&id| kind.is_none_or(|kind| card_info(id, false).is_some_and(|info| info.card_type == kind))
+            && (!zero_cost || card_info(id,false).is_some_and(|info|info.cost==0&&!info.x_cost))
+            && (keywords == 0 || card_info(id, false).is_some_and(|info| info.keywords & keywords == keywords)));
         self.generate_pool_cards(owner, &ids, count, distinct).into_iter().collect()
     }
     /// Explicit C# Player.Character binding; never infer character from a cross-color deck.
@@ -356,12 +377,18 @@ impl Combat {
             self.unported("owner character pool");
             return SmallVec::new();
         };
-        let Some(pool) = character_pool(name, self.players.len() > 1, card_type, rarity)
-            .or_else(|| character_pool(name, false, card_type, rarity)) else {
+        let Some(character) = Character::ALL.into_iter().find(|&ch| crate::character::CardPool::from(ch) == name) else {
             self.unported("owner character pool");
             return SmallVec::new();
         };
-        self.generate_pool_cards(owner, pool, count, distinct)
+        let Some(mut pool) = character_combat_pool(character, self.players.len() > 1) else {
+            self.unported("owner character pool");
+            return SmallVec::new();
+        };
+        pool.retain(|&id| card_info(id, false).is_some_and(|info|
+            card_type.is_none_or(|kind| info.card_type == kind)
+                && rarity.is_none_or(|rarity| info.rarity == rarity)));
+        self.generate_pool_cards(owner, &pool, count, distinct)
     }
 
     /// r7 `create_cards_from_ids(ids, combat_card_generation_rng, count, distinct=...)`; the
@@ -370,15 +397,15 @@ impl Combat {
                                distinct: bool) -> SmallVec<[KRef; 10]> {
         // fire: cards/factory.py create_cards_from_ids
         let mut out = SmallVec::new();
-        if pool.is_empty() || count == 0 {
-            return out;
-        }
         let mut chosen: SmallVec<[CardId; 10]> = SmallVec::new();
         if distinct {
-            let mut ids: ArrayVec<CardId, 128> = pool.iter().copied().collect();
+            // GetDistinctForCombat -> TakeRandom -> UnstableShuffle seeds a child
+            // even for an empty pool or Take(0).
+            let mut ids: ArrayVec<CardId, 256> = pool.iter().copied().collect();
             self.run.rngs.combat_card_generation.shuffle(&mut ids);
             chosen.extend(ids.into_iter().take(count));
         } else {
+            if pool.is_empty() || count == 0 { return out; }
             for _ in 0..count {
                 let i = self.run.rngs.combat_card_generation.choice_index(pool.len());
                 chosen.push(pool[i]);
@@ -458,19 +485,25 @@ impl Combat {
 
     fn fire_after_card_generated_by(&mut self, k: KRef, creator: Option<CId>) {
         #[cfg(test)]
-        self.hist.card_lifecycle.push(crate::piles::Lifecycle::Generated(k, creator));
+        self.hist.card_lifecycle.push(crate::piles::Lifecycle::Generated(k, creator,
+            self.cards[k as usize].current_upgrade_level(), !self.cards[k as usize].enchantments.is_empty()));
         let by_player = creator.is_some();
         self.fire(Hook::AfterCardGeneratedForCombat, Ev::Generated { card: k, by_player, creator }, None);
         // Monster-model listeners (Aeonglass.AfterCardGeneratedForCombat).
         crate::content::monsters_act3::aeonglass_after_card_generated(self, k);
-        self.fire_card_after_card_generated(k, by_player);
+        self.fire_card_after_card_generated(k, creator);
     }
 
     /// `CombatState.upgrade_card`: re-read the upgraded factory card into this one. Like r7,
     /// building the upgraded template consumes a card instance id.
     pub fn upgrade_card(&mut self, k: KRef) {
         let card = &self.cards[k as usize];
-        if card.upgraded || (self.is_over_or_ending() && !self.is_over) {
+        if self.is_over_or_ending() && !self.is_over {
+            return;
+        }
+        if card.upgraded {
+            // CardModel.UpgradeInternal on a repeatable card (DingyDagger.cs:78).
+            self.cards[k as usize].repeat_upgrade();
             return;
         }
         let id = card.id;
@@ -551,7 +584,7 @@ impl Combat {
 
     /// DampenPower's temporary downgrade. The card keeps its identity/combat vars/enchantments
     /// while its static upgraded fields are replaced by the base factory values.
-    pub(crate) fn downgrade_card_for_dampen(&mut self, k: KRef) -> bool {
+    pub(crate) fn downgrade_card_for_dampen(&mut self, k: KRef, dampen: crate::creature::PRef) -> bool {
         if !self.cards[k as usize].upgraded {
             return false;
         }
@@ -588,7 +621,9 @@ impl Combat {
         c.damage = base.damage;
         c.block = base.block;
         c.upgraded = false;
-        c.keywords = base.keywords;
+        // CardCmd.RemoveAllUpgrades (0.114.0) takes a repeatable card to level 0.
+        c.cv.dampened_repeat_upgrades = std::mem::take(&mut c.repeat_upgrades);
+        c.restore_keywords_after_downgrade(base.keywords);
         c.tags = base.tags;
         c.gen_combat = base.gen_combat;
         c.gen_modifiers = base.gen_modifiers;
@@ -609,7 +644,7 @@ impl Combat {
                 v.1 += block_bonus;
             }
         }
-        c.cv.dampened = true;
+        c.cv.dampened_by = Some(dampen);
         true
     }
 

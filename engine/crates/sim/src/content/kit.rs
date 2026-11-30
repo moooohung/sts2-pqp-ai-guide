@@ -37,7 +37,7 @@ pub fn hit(c: &mut Combat, k: KRef, t: CId) -> i32 {
 /// `n` hits, stopping once the owner or the target is dead.
 pub fn hit_n(c: &mut Combat, k: KRef, t: CId, n: i32) {
     let who = owner(c, k);
-    for _ in 0..n.max(0) {
+    for _ in 0..c.attack_hit_count(k, n).max(0) {
         if c.cr(who).is_dead() || c.cr(t).is_dead() {
             break;
         }
@@ -116,15 +116,11 @@ pub fn self_power(c: &mut Combat, k: KRef, id: PowerId, amount: i32) {
     c.apply_power_to(who, id, amount, None);
 }
 
+/// An OnPlay that ends with an awaited Draw: the play waits for nested Hellraiser plays
+/// or a shuffle selector before finishing. Statements after a Draw use `Combat::draw_then`.
 pub fn draw(c: &mut Combat, k: KRef, n: i32) {
     let who = owner(c, k);
-    // These OnPlay methods end with an awaited Draw; the parent must wait
-    // for nested Hellraiser plays or shuffle selection before finishing.
-    if matches!(c.cards[k as usize].id,CardId::Soul|CardId::Fetch) {
-        c.draw_cards_at_end_of_play(who, n);
-    } else {
-        c.draw_cards(who, n, false);
-    }
+    c.draw_cards_at_end_of_play(who, n);
 }
 
 /// `add_generated_card_to_creature_discard(owner, make_<id>())` (added by the player).
@@ -153,7 +149,8 @@ pub fn increase_block(c: &mut Combat, k: KRef, n: i32) {
 
 /// `exhaust_card(card)` from whatever pile holds it.
 pub fn exhaust(c: &mut Combat, k: KRef) {
-    if c.is_over_or_ending() {
+    // CardCmd.Exhaust (0.113.0, N244): a dead owner's card is not exhausted.
+    if c.is_over_or_ending() || c.cr(c.cards[k as usize].owner).is_dead() {
         return;
     }
     c.move_card_to_pile(k, PileKind::Exhaust, PilePos::Bottom);
@@ -179,6 +176,18 @@ pub fn transform_in_pile(c: &mut Combat, old: KRef, id: CardId, upgraded: bool) 
 /// CardCmd.Transform: remove all originals, add replacements in pile/index order,
 /// finish every From/To callback, THEN notify generated-card listeners for the batch.
 pub fn transform_cards_in_pile(c: &mut Combat, originals: &[KRef], id: CardId, upgraded: bool) -> Vec<KRef> {
+    transform_with(c, originals, |c, who| c.new_card(who, id, upgraded))
+}
+
+/// CardCmd.Transform(original, replacement) with a replacement OnPlay already created
+/// (CardModel.TransformIntoAfterPlay). True when the replacement took its pile slot.
+pub(crate) fn transform_into_created(c: &mut Combat, original: KRef, replacement: KRef) -> bool {
+    transform_with(c, &[original], |_, _| Some(replacement)).first() == Some(&replacement)
+}
+
+fn transform_with(c: &mut Combat, originals: &[KRef],
+    mut replacement: impl FnMut(&mut Combat, CId) -> Option<KRef>) -> Vec<KRef>
+{
     if c.is_over_or_ending() {
         return Vec::new();
     }
@@ -194,7 +203,7 @@ pub fn transform_cards_in_pile(c: &mut Combat, originals: &[KRef], id: CardId, u
             c.unported("transform card without a combat pile");
             return Vec::new();
         };
-        let Some(new) = c.new_card(who, id, upgraded) else { return Vec::new() };
+        let Some(new) = replacement(c, who) else { return Vec::new() };
         c.remove_card_from_piles(old);
         replacements.push((old, new, who, pile, index));
     }
@@ -239,21 +248,29 @@ pub fn intends_to_attack(c: &Combat, t: CId) -> bool {
     ai.intents(mv).iter().any(|i| matches!(i.kind, IntentType::Attack | IntentType::MultiAttack | IntentType::DeathBlow))
 }
 
-/// `stable_shuffle_cards(cards, shuffle_rng)`: sort by (id name, upgraded), then shuffle.
+/// ListExtensions.StableShuffle(CombatCardSelection): List.Sort by CardModel.CompareTo,
+/// then UnstableShuffle (Uproar.cs:34, BeatDown.cs:26, Catastrophe.cs:25, SeekerStrike.cs:36).
 #[path="dotnet_sort.rs"]
 mod dotnet_sort;
 
 pub fn stable_shuffle(c: &mut Combat, cards: &mut [KRef]) {
-    dotnet_sort::sort(cards,|a, b| {
-        let (x, y) = (&c.cards[a as usize], &c.cards[b as usize]);
-        (x.id.name(), x.upgraded).cmp(&(y.id.name(), y.upgraded))
-    });
-    c.run.rngs.shuffle.shuffle(cards);
+    let fault = std::cell::Cell::new(None);
+    let this = &*c;
+    dotnet_sort::sort(cards, |a, b| this.card_model_cmp(a, b)
+        .unwrap_or_else(|reason| { fault.set(Some(reason)); std::cmp::Ordering::Equal }));
+    if let Some(reason) = fault.get() { c.unported(reason); }
+    c.run.rngs.combat_card_selection.shuffle(cards);
 }
 
-/// `order_combat_pile_selector_cards(draw, "draw")` (CardSelectCmd.FromCombatPile order):
-/// stable sort by rarity rank, then card id name, over `who`'s draw pile.
+/// CardSelectCmd.cs:316-319 (0.113.0): Draw pile selectors `orderby Rarity, card`
+/// (stable LINQ). A cost the port cannot resolve keeps pile order.
 pub fn draw_selector_order(c: &Combat, who: CId) -> Vec<KRef> {
+    let mut cards = c.players[who].draw.clone();
+    sort_draw_selector(c, &mut cards);
+    cards
+}
+
+pub fn sort_draw_selector(c: &Combat, cards: &mut [KRef]) {
     let rank = |r: CardRarity| match r {
         CardRarity::Basic => 1u8,
         CardRarity::Common => 2,
@@ -265,12 +282,8 @@ pub fn draw_selector_order(c: &Combat, who: CId) -> Vec<KRef> {
         CardRarity::Curse => 9,
         CardRarity::Quest => 10,
     };
-    let mut cards = c.players[who].draw.clone();
-    cards.sort_by_key(|&k| {
-        let card = &c.cards[k as usize];
-        (rank(card.rarity), card.id.name())
-    });
-    cards
+    cards.sort_by(|&a, &b| rank(c.cards[a as usize].rarity).cmp(&rank(c.cards[b as usize].rarity))
+        .then_with(|| c.card_model_cmp(a, b).unwrap_or(std::cmp::Ordering::Equal)));
 }
 
 /// `insert_card_into_draw_pile(card, random_position=False)`: onto the top of the draw pile.

@@ -17,7 +17,7 @@ fn combat(seats: u8) -> Combat {
 // PossessStrength, Ravenous, Reattach, Shrink, SteamEruption, Stock,
 // Surprise, Surrounded.
 // ShouldPowerBeRemovedAfterOwnerDeath: Adaptable, DieForYou, Minion,
-// MockInvincibleOnDeath, PainfulStabs, Reattach, SteamEruption.
+// MockInvincibleOnDeath, Reattach, SteamEruption.
 // ShouldPowerBeRemovedOnDeath: Illusion (54-61); applies globally via Hook:1994.
 // ShouldOwnerDeathTriggerFatal: Minion (20-23), Reattach (97-100).
 // MockInvincibleOnDeath.IsMock=true is excluded from real game content and

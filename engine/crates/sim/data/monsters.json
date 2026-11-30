@@ -8389,7 +8389,7 @@
     "states": {
      "JAB_MOVE": {
       "kind": "move",
-      "follow_up": "RADIATE_MOVE",
+      "follow_up": "JAB_MOVE_2",
       "must_perform_once": false,
       "intents": [
        [
@@ -8401,20 +8401,14 @@
       ],
       "in_logs": true
      },
-     "RADIATE_MOVE": {
+     "JAB_MOVE_2": {
       "kind": "move",
       "follow_up": "WHIRLWIND_MOVE",
       "must_perform_once": false,
       "intents": [
        [
         "ATTACK",
-        11,
-        1,
-        0
-       ],
-       [
-        "DEFEND",
-        0,
+        15,
         1,
         0
        ]
@@ -8447,13 +8441,13 @@
         0
        ],
        [
-        "BUFF",
+        "DEBUFF",
         0,
         1,
         0
        ],
        [
-        "DEFEND",
+        "BUFF",
         0,
         1,
         0
@@ -8479,7 +8473,7 @@
     "states": {
      "JAB_MOVE": {
       "kind": "move",
-      "follow_up": "RADIATE_MOVE",
+      "follow_up": "JAB_MOVE_2",
       "must_perform_once": false,
       "intents": [
        [
@@ -8491,20 +8485,14 @@
       ],
       "in_logs": true
      },
-     "RADIATE_MOVE": {
+     "JAB_MOVE_2": {
       "kind": "move",
       "follow_up": "WHIRLWIND_MOVE",
       "must_perform_once": false,
       "intents": [
        [
         "ATTACK",
-        13,
-        1,
-        0
-       ],
-       [
-        "DEFEND",
-        0,
+        17,
         1,
         0
        ]
@@ -8537,13 +8525,13 @@
         0
        ],
        [
-        "BUFF",
+        "DEBUFF",
         0,
         1,
         0
        ],
        [
-        "DEFEND",
+        "BUFF",
         0,
         1,
         0
@@ -8569,7 +8557,7 @@
     "states": {
      "JAB_MOVE": {
       "kind": "move",
-      "follow_up": "RADIATE_MOVE",
+      "follow_up": "JAB_MOVE_2",
       "must_perform_once": false,
       "intents": [
        [
@@ -8581,20 +8569,14 @@
       ],
       "in_logs": true
      },
-     "RADIATE_MOVE": {
+     "JAB_MOVE_2": {
       "kind": "move",
       "follow_up": "WHIRLWIND_MOVE",
       "must_perform_once": false,
       "intents": [
        [
         "ATTACK",
-        11,
-        1,
-        0
-       ],
-       [
-        "DEFEND",
-        0,
+        15,
         1,
         0
        ]
@@ -8627,13 +8609,13 @@
         0
        ],
        [
-        "BUFF",
+        "DEBUFF",
         0,
         1,
         0
        ],
        [
-        "DEFEND",
+        "BUFF",
         0,
         1,
         0
@@ -9576,11 +9558,11 @@
      199,
      199
     ],
-    "initial": "TARGETING_RETICLE_MOVE",
+    "initial": "CALCULATING_MOVE",
     "states": {
-     "TARGETING_RETICLE_MOVE": {
+     "CALCULATING_MOVE": {
       "kind": "move",
-      "follow_up": "PRECISION_BEAM_MOVE",
+      "follow_up": "PRECISE_SMASH_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -9592,7 +9574,7 @@
       ],
       "in_logs": true
      },
-     "PRECISION_BEAM_MOVE": {
+     "PRECISE_SMASH_MOVE": {
       "kind": "move",
       "follow_up": "CHARGE_UP_MOVE",
       "must_perform_once": false,
@@ -9606,9 +9588,23 @@
       ],
       "in_logs": true
      },
+     "PRECISE_SMASH_MOVE_2": {
+      "kind": "move",
+      "follow_up": null,
+      "must_perform_once": false,
+      "intents": [
+       [
+        "ATTACK",
+        18,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     },
      "CHARGE_UP_MOVE": {
       "kind": "move",
-      "follow_up": "LASER_MOVE",
+      "follow_up": "ROCKET_CLAW_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -9620,7 +9616,7 @@
       ],
       "in_logs": true
      },
-     "LASER_MOVE": {
+     "ROCKET_CLAW_MOVE": {
       "kind": "move",
       "follow_up": "RECHARGE_MOVE",
       "must_perform_once": false,
@@ -9636,7 +9632,7 @@
      },
      "RECHARGE_MOVE": {
       "kind": "move",
-      "follow_up": "TARGETING_RETICLE_MOVE",
+      "follow_up": "CALCULATING_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -9666,11 +9662,11 @@
      209,
      209
     ],
-    "initial": "TARGETING_RETICLE_MOVE",
+    "initial": "CALCULATING_MOVE",
     "states": {
-     "TARGETING_RETICLE_MOVE": {
+     "CALCULATING_MOVE": {
       "kind": "move",
-      "follow_up": "PRECISION_BEAM_MOVE",
+      "follow_up": "PRECISE_SMASH_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -9682,7 +9678,7 @@
       ],
       "in_logs": true
      },
-     "PRECISION_BEAM_MOVE": {
+     "PRECISE_SMASH_MOVE": {
       "kind": "move",
       "follow_up": "CHARGE_UP_MOVE",
       "must_perform_once": false,
@@ -9696,9 +9692,23 @@
       ],
       "in_logs": true
      },
+     "PRECISE_SMASH_MOVE_2": {
+      "kind": "move",
+      "follow_up": null,
+      "must_perform_once": false,
+      "intents": [
+       [
+        "ATTACK",
+        20,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     },
      "CHARGE_UP_MOVE": {
       "kind": "move",
-      "follow_up": "LASER_MOVE",
+      "follow_up": "ROCKET_CLAW_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -9710,7 +9720,7 @@
       ],
       "in_logs": true
      },
-     "LASER_MOVE": {
+     "ROCKET_CLAW_MOVE": {
       "kind": "move",
       "follow_up": "RECHARGE_MOVE",
       "must_perform_once": false,
@@ -9726,7 +9736,7 @@
      },
      "RECHARGE_MOVE": {
       "kind": "move",
-      "follow_up": "TARGETING_RETICLE_MOVE",
+      "follow_up": "CALCULATING_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -9756,11 +9766,11 @@
      209,
      209
     ],
-    "initial": "TARGETING_RETICLE_MOVE",
+    "initial": "CALCULATING_MOVE",
     "states": {
-     "TARGETING_RETICLE_MOVE": {
+     "CALCULATING_MOVE": {
       "kind": "move",
-      "follow_up": "PRECISION_BEAM_MOVE",
+      "follow_up": "PRECISE_SMASH_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -9772,7 +9782,7 @@
       ],
       "in_logs": true
      },
-     "PRECISION_BEAM_MOVE": {
+     "PRECISE_SMASH_MOVE": {
       "kind": "move",
       "follow_up": "CHARGE_UP_MOVE",
       "must_perform_once": false,
@@ -9786,9 +9796,23 @@
       ],
       "in_logs": true
      },
+     "PRECISE_SMASH_MOVE_2": {
+      "kind": "move",
+      "follow_up": null,
+      "must_perform_once": false,
+      "intents": [
+       [
+        "ATTACK",
+        18,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     },
      "CHARGE_UP_MOVE": {
       "kind": "move",
-      "follow_up": "LASER_MOVE",
+      "follow_up": "ROCKET_CLAW_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -9800,7 +9824,7 @@
       ],
       "in_logs": true
      },
-     "LASER_MOVE": {
+     "ROCKET_CLAW_MOVE": {
       "kind": "move",
       "follow_up": "RECHARGE_MOVE",
       "must_perform_once": false,
@@ -9816,7 +9840,7 @@
      },
      "RECHARGE_MOVE": {
       "kind": "move",
-      "follow_up": "TARGETING_RETICLE_MOVE",
+      "follow_up": "CALCULATING_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -11234,7 +11258,7 @@
      },
      "BURROW_MOVE": {
       "kind": "move",
-      "follow_up": "BELOW_MOVE",
+      "follow_up": "FROM_BELOW_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -11252,14 +11276,14 @@
       ],
       "in_logs": true
      },
-     "BELOW_MOVE": {
+     "FROM_BELOW_MOVE": {
       "kind": "move",
-      "follow_up": "BELOW_MOVE",
+      "follow_up": "FROM_BELOW_MOVE",
       "must_perform_once": false,
       "intents": [
        [
         "ATTACK",
-        23,
+        24,
         1,
         0
        ]
@@ -11307,7 +11331,7 @@
      },
      "BURROW_MOVE": {
       "kind": "move",
-      "follow_up": "BELOW_MOVE",
+      "follow_up": "FROM_BELOW_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -11325,14 +11349,14 @@
       ],
       "in_logs": true
      },
-     "BELOW_MOVE": {
+     "FROM_BELOW_MOVE": {
       "kind": "move",
-      "follow_up": "BELOW_MOVE",
+      "follow_up": "FROM_BELOW_MOVE",
       "must_perform_once": false,
       "intents": [
        [
         "ATTACK",
-        26,
+        28,
         1,
         0
        ]
@@ -11380,7 +11404,7 @@
      },
      "BURROW_MOVE": {
       "kind": "move",
-      "follow_up": "BELOW_MOVE",
+      "follow_up": "FROM_BELOW_MOVE",
       "must_perform_once": false,
       "intents": [
        [
@@ -11398,14 +11422,14 @@
       ],
       "in_logs": true
      },
-     "BELOW_MOVE": {
+     "FROM_BELOW_MOVE": {
       "kind": "move",
-      "follow_up": "BELOW_MOVE",
+      "follow_up": "FROM_BELOW_MOVE",
       "must_perform_once": false,
       "intents": [
        [
         "ATTACK",
-        23,
+        24,
         1,
         0
        ]
@@ -11854,7 +11878,7 @@
     "monster_id": "AXEBOT",
     "hp": [
      70,
-     78
+     70
     ],
     "initial": "HAMMER_UPPERCUT_MOVE",
     "states": {
@@ -11923,8 +11947,8 @@
    "a10": {
     "monster_id": "AXEBOT",
     "hp": [
-     76,
-     86
+     80,
+     80
     ],
     "initial": "HAMMER_UPPERCUT_MOVE",
     "states": {
@@ -11993,8 +12017,8 @@
    "a8": {
     "monster_id": "AXEBOT",
     "hp": [
-     76,
-     86
+     80,
+     80
     ],
     "initial": "HAMMER_UPPERCUT_MOVE",
     "states": {
@@ -22865,6 +22889,168 @@
     "hp": [
      9999,
      9999
+    ],
+    "initial": "NOTHING_MOVE",
+    "states": {
+     "NOTHING_MOVE": {
+      "kind": "move",
+      "follow_up": "NOTHING_MOVE",
+      "must_perform_once": false,
+      "intents": [
+       [
+        "UNKNOWN",
+        0,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     }
+    },
+    "powers": []
+   }
+  },
+  "create_byrdine_monster": {
+   "module": "shared",
+   "params": [
+    "rng"
+   ],
+   "a0": {
+    "monster_id": "BYRDINE_MONSTER",
+    "hp": [
+     9999,
+     9999
+    ],
+    "initial": "NOTHING_MOVE",
+    "states": {
+     "NOTHING_MOVE": {
+      "kind": "move",
+      "follow_up": "NOTHING_MOVE",
+      "must_perform_once": false,
+      "intents": [
+       [
+        "UNKNOWN",
+        0,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     }
+    },
+    "powers": []
+   },
+   "a10": {
+    "monster_id": "BYRDINE_MONSTER",
+    "hp": [
+     9999,
+     9999
+    ],
+    "initial": "NOTHING_MOVE",
+    "states": {
+     "NOTHING_MOVE": {
+      "kind": "move",
+      "follow_up": "NOTHING_MOVE",
+      "must_perform_once": false,
+      "intents": [
+       [
+        "UNKNOWN",
+        0,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     }
+    },
+    "powers": []
+   },
+   "a8": {
+    "monster_id": "BYRDINE_MONSTER",
+    "hp": [
+     9999,
+     9999
+    ],
+    "initial": "NOTHING_MOVE",
+    "states": {
+     "NOTHING_MOVE": {
+      "kind": "move",
+      "follow_up": "NOTHING_MOVE",
+      "must_perform_once": false,
+      "intents": [
+       [
+        "UNKNOWN",
+        0,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     }
+    },
+    "powers": []
+   }
+  },
+  "create_wuppy": {
+   "module": "shared",
+   "params": [
+    "rng"
+   ],
+   "a0": {
+    "monster_id": "WUPPY",
+    "hp": [
+     50,
+     50
+    ],
+    "initial": "NOTHING_MOVE",
+    "states": {
+     "NOTHING_MOVE": {
+      "kind": "move",
+      "follow_up": "NOTHING_MOVE",
+      "must_perform_once": false,
+      "intents": [
+       [
+        "UNKNOWN",
+        0,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     }
+    },
+    "powers": []
+   },
+   "a10": {
+    "monster_id": "WUPPY",
+    "hp": [
+     50,
+     50
+    ],
+    "initial": "NOTHING_MOVE",
+    "states": {
+     "NOTHING_MOVE": {
+      "kind": "move",
+      "follow_up": "NOTHING_MOVE",
+      "must_perform_once": false,
+      "intents": [
+       [
+        "UNKNOWN",
+        0,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     }
+    },
+    "powers": []
+   },
+   "a8": {
+    "monster_id": "WUPPY",
+    "hp": [
+     50,
+     50
     ],
     "initial": "NOTHING_MOVE",
     "states": {

@@ -9,12 +9,19 @@ use crate::card::{CardAffliction, CId, KRef};
 use crate::combat::{Combat, EndReward, MAX_HAND_SIZE, PLAYER, PileKind, PilePos, Props};
 use crate::creature::{PRef, Side};
 use crate::powers::*;
+use crate::relics::relic_hook_mask;
 use crate::tables::*;
 use arrayvec::ArrayVec;
 use smallvec::SmallVec;
 
+pub(crate) mod fool_dispatch;
+mod power_catalog;
 #[cfg(test)]
 mod engine_tests;
+#[cfg(test)]
+mod b0113_dispatch_tests;
+#[cfg(test)]
+mod enemy_move_death_tests;
 #[cfg(test)]
 mod smog_tests;
 #[cfg(test)]
@@ -211,7 +218,7 @@ pub enum Ev {
     /// after_energy_spent(card, amount).
     EnergySpent { card: KRef, amount: i32 },
     /// after_forge(amount, forger, source card).
-    Forge { forger: CId, amount: i32, source: Option<KRef> },
+    Forge { forger: CId, amount: i32, source: Option<KRef>, from_hammer_time: bool },
     /// C# Hook.AfterSummon(summoner, modified amount).
     Summon { owner: CId, amount: i32 },
     /// after_attack `AttackContext` fields needed by power listeners.
@@ -309,149 +316,12 @@ impl Combat {
 
     /// powers/*.py `before_damage_received(owner, target, dealer, damage, props)`.
     fn power_before_damage_received(&mut self, p: PRef, owner: CId, target: CId, dealer: Option<CId>,
-                                    _damage: i32, props: Props, card_source: Option<KRef>) {
-        match self.powers[p as usize].id {
-            // powers/damage_reactions.py ThornsPower: unpowered damage back at the attacker,
-            // with the active card source cleared while it resolves.
-            PowerId::Thorns => {
-                if target == owner && let Some(d) = dealer {
-                    // ThornsPower.BeforeDamageReceived explicitly includes Omnislice's
-                    // unpowered splash, not just powered attacks.
-                    if props.is_powered_attack()
-                        || card_source.is_some_and(|k| self.cards[k as usize].id == CardId::Omnislice) {
-                        let amount = self.powers[p as usize].amount;
-                        self.record_public_power(p,"trigger",Some(amount),true,true);
-                        let prev = self.active_card.take();
-                        self.deal_damage(Some(owner), d, amount, Props::UNPOWERED);
-                        self.active_card = prev;
-                    }
-                }
-            }
-            _ => self.unported("power before_damage_received"),
+                                    _damage: i32, props: Props, _card_source: Option<KRef>) {
+        match power_catalog::get(self.powers[p as usize].id).before_damage_received {
+            Some(run) => run(self, p, owner, target, dealer, props),
+            None => self.unported("power before_damage_received"),
         }
     }
-}
-
-/// Hooks `relic_event` handles for relic `id`: its r7 combat hooks, plus Permafrost's reset,
-/// which r7 does in the run-level `after_room_entered` and the native combat does at
-/// `BeforeCombatStart` (relics.rs Permafrost arm).
-#[inline]
-fn relic_hook_mask(id: RelicId) -> u128 {
-    let mask = RELIC_INFO[id.index()].hook_mask;
-    // BoomingConch.cs AfterSideTurnStart is missing from the frozen r7 metadata.
-    if id == RelicId::BoomingConch {
-        return mask | (1u128 << Hook::AfterSideTurnStart as u32);
-    }
-    // BoneTea.AfterPlayerTurnStart upgrades the drawn hand, not the empty
-    // pre-draw hand at r7 AfterSideTurnStart.
-    // C# GamblingChip.AfterPlayerTurnStart shares this hook, so inventory
-    // listener order determines whether the selected/refilled hand is upgraded.
-    // r7 relics/shop_event.py:1146-1169 uses AfterSideTurnStart instead;
-    // relics/rare.py:309-328 keeps GamblingChip in AfterPlayerTurnStart.
-    if id == RelicId::BoneTea {
-        return 1u128 << Hook::AfterPlayerTurnStart as u32;
-    }
-    // Metronome.AfterRoomEntered(CombatRoom) resets before any orb channels.
-    // AfterOrbChanneled uses the owner-bearing channel_orb dispatch.
-    if id == RelicId::Metronome {
-        return mask | (1u128 << Hook::BeforeCombatStart as u32);
-    }
-    // Models/Relics/Pantograph.cs:27 heals in BeforeCombatStart; its C#
-    // AfterRoomEntered callback changes only visual status.
-    if id == RelicId::Pantograph {
-        return 1u128 << Hook::BeforeCombatStart as u32;
-    }
-    // Models/Relics/PhialHolster.cs:26 / RoyalStamp.cs:32 / OldCoin.cs:25:
-    // AfterObtained is not replayed for an equipped combat snapshot.
-    // PaelsWing.cs:73,83 modifies reward alternatives only.
-    // Planisphere.cs:23 heals on run-room entry, not combat start/end.
-    if matches!(id, RelicId::PhialHolster | RelicId::RoyalStamp
-        | RelicId::OldCoin | RelicId::PaelsWing | RelicId::Planisphere) {
-        return 0;
-    }
-    // Models/Relics/PrayerWheel.cs:14 modifies run rewards only.
-    // Orrery.cs:19 / Pear.cs:17 / PreciseScissors.cs:18 /
-    // PaelsHorn.cs:17 / PreservedFog.cs:20 only implement AfterObtained.
-    // PaelsFlesh.cs:50-91 callbacks update UI, never grant energy directly;
-    // ModifyMaxEnergy (relics.rs) is its only gameplay effect.
-    if matches!(id, RelicId::PrayerWheel | RelicId::Orrery | RelicId::Pear
-        | RelicId::PreciseScissors | RelicId::PaelsHorn | RelicId::PreservedFog
-        | RelicId::PaelsFlesh) {
-        return 0;
-    }
-    // Models/Relics/Pomander.cs:17 / NutritiousSoup.cs:21 /
-    // NeowsBones.cs:38: AfterObtained only, already represented in entry state.
-    if matches!(id, RelicId::Pomander | RelicId::NutritiousSoup | RelicId::NeowsBones) {
-        return 0;
-    }
-    // Models/Relics/NutritiousOyster.cs:17 only overrides AfterObtained.
-    // Acquisition max HP is handled by the run layer, never combat callbacks.
-    // Likewise Shovel.cs:18 is rest-only; SignetRing.cs:15 and SeaGlass.cs:74
-    // are acquisition-only, with no combat listener.
-    if matches!(id, RelicId::NutritiousOyster | RelicId::PrecariousShears
-        | RelicId::PaelsGrowth | RelicId::Whetstone | RelicId::PandorasBox
-        | RelicId::NeowsTalisman | RelicId::PotionBelt
-        | RelicId::Shovel | RelicId::SignetRing | RelicId::SeaGlass
-        | RelicId::RegalPillow | RelicId::WingCharm | RelicId::PaelsClaw
-        | RelicId::TriBoomerang | RelicId::WongoCustomerAppreciationBadge
-        | RelicId::TouchOfOrobas | RelicId::NewLeaf | RelicId::WhiteBeastStatue
-        | RelicId::TheCourier | RelicId::SilverCrucible | RelicId::SmallCapsule
-        | RelicId::NeowsSacrifice | RelicId::Strawberry | RelicId::PunchDagger
-        | RelicId::ToxicEgg | RelicId::SereTalon | RelicId::TanxsWhistle
-        | RelicId::NeowsTorment) {
-        // Batch b9: acquisition only (NeowsSacrifice.cs:29, Strawberry.cs:17,
-        // PunchDagger.cs:24, SereTalon.cs:31, TanxsWhistle.cs:17,
-        // NeowsTorment.cs:19). ToxicEgg.cs:21 modifies rewards/deck additions,
-        // never cards generated into combat piles.
-        // Batch b8: WongoCustomerAppreciationBadge.cs:5 has no hooks.
-        // TouchOfOrobas.cs:149 / NewLeaf.cs:22 / SmallCapsule.cs:13 are pickups;
-        // WhiteBeastStatue.cs:17 / SilverCrucible.cs:94 are rewards/treasure;
-        // TheCourier.cs:19 is merchant-only.
-        // RegalPillow.cs:19 / WingCharm.cs:24 are rest/reward-only;
-        // PaelsClaw.cs:32 / TriBoomerang.cs:23 are acquisition-only.
-        // Models/Relics/<Name>.cs: AfterObtained (and PaelsGrowth rest options)
-        // only. Imported combat state already contains acquisition effects.
-        return 0;
-    }
-    // Models/Relics/Regalite.cs:37,47: generation, not entering combat.
-    if id == RelicId::Regalite {
-        return (1u128 << Hook::AfterCardGeneratedForCombat as u32)
-            | (1u128 << Hook::BeforeSideTurnStart as u32)
-            | (1u128 << Hook::AfterCombatEnd as u32);
-    }
-    // FuneraryMask.cs creates Souls in BeforeHandDraw, not r7's side-start hook.
-    if id == RelicId::FuneraryMask {
-        return (mask & !(1u128 << Hook::AfterSideTurnStart as u32))
-            | (1u128 << Hook::BeforeHandDraw as u32);
-    }
-    // Original FurCoat also affects newly added enemies. Bookmark is dispatched
-    // with the retained-card snapshot at AfterFlush, never r7's AfterTurnEnd.
-    if id == RelicId::FurCoat {
-        return mask | (1u128 << Hook::AfterCreatureAddedToCombat as u32);
-    }
-    if id == RelicId::Bookmark {
-        return mask & !(1u128 << Hook::AfterTurnEnd as u32);
-    }
-    // C# CombatManager.RunAutoPrePlayPhase: after all setup, side hooks and orbs.
-    if id == RelicId::HistoryCourse {
-        return (mask & !(1u128 << Hook::AfterPlayerTurnStartEarly as u32))
-            | (1u128 << Hook::AfterAutoPrePlayPhaseEntered as u32);
-    }
-    // UnsettlingLamp.BeforePowerAmountChanged selects the first eligible source
-    // before ModifyPowerAmountGivenMultiplicative, including Artifact filtering.
-    if id == RelicId::UnsettlingLamp {
-        return mask | (1u128 << Hook::BeforePowerAmountChanged as u32);
-    }
-    // Models/Relics/PollinousCore.cs:88 increments for the owner's hand draw,
-    // not BeforeSideTurnStart as in r7.
-    if id == RelicId::PollinousCore {
-        return (mask & !(1u128 << Hook::BeforeSideTurnStart as u32))
-            | (1u128 << Hook::BeforeHandDraw as u32);
-    }
-    // LetterOpener.BeforeCombatStart resets SkillsPlayedThisTurn in C#.
-    if matches!(id, RelicId::Permafrost | RelicId::LetterOpener | RelicId::VelvetChoker) {
-        mask | (1u128 << Hook::BeforeCombatStart as u32)
-    } else { mask }
 }
 
 impl Combat {
@@ -482,6 +352,11 @@ impl Combat {
     /// Generic fire-and-forget hook over powers then relics; `owner_filter` mirrors the
     /// `if owner is drawing_owner` checks of the r7 dispatcher.
     pub fn fire(&mut self, hook: Hook, ev: Ev, owner_filter: Option<CId>) {
+        // Listeners await their own commands, not the hooked code's AttackCommand.
+        self.in_attack_scope(|c| c.fire_listeners(hook, ev, owner_filter));
+    }
+
+    fn fire_listeners(&mut self, hook: Hook, ev: Ev, owner_filter: Option<CId>) {
         if hook == Hook::AfterDamageReceived && owner_filter.is_none() {
             // Hook.cs:306-322 awaits each listener before continuing the hit.
             let mut frame = DamageReceivedWalk { walk: self.start_listener_walk(hook), ev,
@@ -550,6 +425,14 @@ impl Combat {
 
     /// Power bodies of fire-and-forget hooks.
     fn power_event(&mut self, p: PRef, owner: CId, hook: Hook, ev: Ev) {
+        // 0.113.0 Fool powers receive the side-turn participants explicitly
+        // (Hook.BeforeSideTurnStart/AfterSideTurnEnd); only IsModelValidForHooks applies here.
+        if fool_dispatch::is_fool_power(self.powers[p as usize].id) {
+            if !(self.players.is_player(owner) && !self.players[owner].hooks_active) {
+                self.fool_power_event(p, owner, hook, ev);
+            }
+            return;
+        }
         if matches!(ev, Ev::Side(Side::Player)) && self.players.is_player(owner)
             && !self.is_player_taking_turn(owner)
             && matches!(hook, Hook::BeforeSideTurnStart | Hook::AfterSideTurnStart |
@@ -577,10 +460,8 @@ impl Combat {
         }
         match hook {
             Hook::AfterAutoPrePlayPhaseEntered => {
-                if self.powers[p as usize].id == PowerId::Mayhem {
-                    if matches!(ev, Ev::Creature(player) if player == owner) {
-                        self.auto_play_from_draw(owner, self.powers[p as usize].amount.max(0) as usize, false);
-                    }
+                if let Some(run) = power_catalog::get(self.powers[p as usize].id).auto_pre_play {
+                    run(self, p, owner, ev);
                 } else { self.unported("power auto-pre-play phase"); }
             }
             Hook::BeforeSideTurnStart => {
@@ -702,20 +583,9 @@ impl Combat {
                     self.unported("after_current_hp_changed args");
                     return;
                 };
-                if self.powers[p as usize].id == PowerId::NecroMastery {
-                    // Models/Powers/NecroMasteryPower.AfterCurrentHpChanged uses actual
-                    // negative HP delta, including direct kills, not attack damage/overkill.
-                    if delta < 0 && self.osty(owner) == Some(creature) {
-                        let amount = -delta * self.powers[p as usize].amount;
-                        let props = Props::UNBLOCKABLE.or(Props::UNPOWERED);
-                        for e in self.hittable_enemies() {
-                            let damage = self.modify_damage(amount, Some(owner), e, props, None);
-                            self.apply_damage(e, damage, props, Some(owner));
-                        }
-                    }
-                } else {
-                    self.unported("after_current_hp_changed");
-                }
+                if let Some(run) = power_catalog::get(self.powers[p as usize].id).hp_changed {
+                    run(self, p, owner, creature, delta);
+                } else { self.unported("after_current_hp_changed"); }
             }
             Hook::AfterCombatEnd => {
                 self.power_after_combat_end(p, owner);
@@ -789,13 +659,14 @@ impl Combat {
             }
             // c2: core/hooks.py fire_after_card_generated_for_combat (powers)
             Hook::AfterCardGeneratedForCombat => {
-                let Ev::Generated { card, by_player, creator } = ev else {
+                let Ev::Generated { card, creator, .. } = ev else {
                     self.unported("after_card_generated_for_combat args");
                     return;
                 };
-                if !self.necro_after_card_generated(p, owner, card, creator)
-                    && !self.defect_after_card_generated(p, owner, card, by_player)
-                    && !self.regent_after_card_generated(p, owner, card, by_player)
+                if let Some(run) = power_catalog::get(self.powers[p as usize].id).after_card_generated {
+                    run(self, p, owner, card, creator);
+                } else if !self.defect_after_card_generated(p, owner, card, creator)
+                    && !self.regent_after_card_generated(p, owner, creator)
                 {
                     self.unported("power after_card_generated_for_combat");
                 }
@@ -810,649 +681,66 @@ impl Combat {
     }
 
     fn power_before_side_turn_start(&mut self, p: PRef, owner: CId, side: Side) {
-        let amount = self.powers[p as usize].amount;
-        match self.powers[p as usize].id {
-            PowerId::ChainsOfBinding => {
-                if side == self.cr(owner).side {
-                    self.set_power_private_int(owner, PowerId::ChainsOfBinding, 0, 0);
-                    self.set_power_private_int(owner, PowerId::ChainsOfBinding, 1, 0);
-                }
-            }
-            PowerId::Plating => {
-                if side == Side::Player && self.cr(owner).side == Side::Enemy && self.round == 1 {
-                    self.power_gain_unpowered_block(owner, amount);
-                }
-            }
-            // Frozen r7 powers/monster.py HardenedShellPower.before_side_turn_start:
-            // reset the private damage-taken tracker for every side turn.
-            PowerId::HardenedShell => {
-                self.powers[p as usize].vars[0] = 0;
-                self.cr_mut(owner).hp_display_infinite = false;
-            }
-            // powers/damage_modifiers.py AggressionPower.before_side_turn_start
-            PowerId::Aggression => {
-                if side == self.cr(owner).side {
-                    let mut candidates: Vec<KRef> = self.players[owner]
-                        .discard
-                        .iter()
-                        .copied()
-                        .filter(|&k| {
-                            self.cards[k as usize].owner == owner
-                                && self.cards[k as usize].card_type == CardType::Attack
-                        })
-                        .collect();
-                    self.run.rngs.combat_card_selection.shuffle(&mut candidates);
-                    for k in candidates.into_iter().take(amount.max(0) as usize) {
-                        let pl = &mut self.players[owner];
-                        if let Some(pos) = pl.discard.iter().position(|&q| q == k) {
-                            pl.discard.remove(pos);
-                        }
-                        if pl.hand.len() < MAX_HAND_SIZE {
-                            pl.hand.push(k);
-                        } else {
-                            pl.discard.push(k);
-                        }
-                        if self.card_pile(k) != PileKind::Discard {
-                            self.fire_after_card_changed_piles(k, PileKind::Discard, None);
-                        }
-                        let card = &self.cards[k as usize];
-                        if !card.upgraded
-                            && card_info(card.id, card.upgraded).is_some_and(|i| i.upgradable)
-                        {
-                            self.upgrade_card(k);
-                        }
-                    }
-                }
-            }
-            // C# SlothPower resets only when the owner participates in turn start.
-            PowerId::Sloth => {
-                if side == self.cr(owner).side { self.powers[p as usize].vars[0]=0; }
-            }
-            // C# VoidFormPower.BeforeSideTurnStart: reset the cards-played counter.
-            PowerId::VoidForm => {
-                if side == self.cr(owner).side {
-                    self.powers[p as usize].vars[0] = 0;
-                }
-            }
-            _ => {
-                if !self.chars_before_side_turn_start(p, owner, side) && !self.defect_before_side_turn_start(p, owner, side) {
+        match power_catalog::get(self.powers[p as usize].id).before_side_turn_start {
+            Some(run) => run(self, p, owner, side),
+            None => {
+                if !self.defect_before_side_turn_start(p, owner, side) {
                     self.unported("before_side_turn_start");
                 }
-            }
+            },
         }
     }
 
     fn power_before_turn_end_very_early(&mut self, p: PRef, owner: CId, side: Side) {
-        match self.powers[p as usize].id {
-            PowerId::Asleep => {
-                if side == self.cr(owner).side && self.powers[p as usize].amount <= 1 {
-                    if let Some(plating) = self.find_power(owner, PowerId::Plating) {
-                        self.remove_power(owner, plating);
-                    }
-                }
-            }
-            _ => self.unported("before_turn_end_very_early"),
+        match power_catalog::get(self.powers[p as usize].id).before_turn_end_very_early {
+            Some(run) => run(self, p, owner, side),
+            None => self.unported("before_turn_end_very_early"),
         }
     }
 
     fn power_before_turn_end_early(&mut self, p: PRef, owner: CId, side: Side) {
-        let amount = self.powers[p as usize].amount;
-        match self.powers[p as usize].id {
-            PowerId::Regen => {
-                // RegenPower.BeforeSideTurnEndEarly precedes orb passives.
-                if side == self.cr(owner).side && self.cr(owner).is_alive() {
-                    self.heal(owner,amount);
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    if self.powers[p as usize].amount<=0 {self.remove_power(owner,p);}
-                }
-            }
-            PowerId::Plating => {
-                if side == self.cr(owner).side {
-                    self.power_gain_unpowered_block(owner, amount);
-                }
-            }
-            _ => self.unported("before_turn_end_early"),
+        match power_catalog::get(self.powers[p as usize].id).before_turn_end_early {
+            Some(run) => run(self, p, owner, side),
+            None => self.unported("before_turn_end_early"),
         }
     }
 
     fn power_before_turn_end(&mut self, p: PRef, owner: CId, side: Side) {
-        match self.powers[p as usize].id {
-            // DoomPower.BeforeSideTurnEnd: enemy Doom triggers BEFORE other side-end effects.
-            PowerId::Doom => {
-                if side == Side::Enemy {
-                    self.doom_side_end(owner, side);
-                }
-            }
-            PowerId::ChainsOfBinding => {
-                // powers/remaining_a.py:493-508.
-                self.set_power_private_int(owner, PowerId::ChainsOfBinding, 0, 0);
-                self.set_power_private_int(owner, PowerId::ChainsOfBinding, 1, 0);
-                for k in self.pile_cards(owner) {
-                    if self.cards[k as usize].owner == owner
-                        && self.cards[k as usize].cv.affliction == Some(CardAffliction::Bound)
-                    {
-                        self.cards[k as usize].cv.affliction = None;
-                        self.cards[k as usize].cv.affliction_amount = 0;
-                        self.cards[k as usize].bound = false;
-                    }
-                }
-            }
-            PowerId::TheBomb => {
-                // fire: powers/turn_effects.py:661-674
-                if side != self.cr(owner).side {
-                    return;
-                }
-                if self.powers[p as usize].amount > 1 {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    return;
-                }
-                let damage = self.powers[p as usize].payload;
-                let enemies = self.hittable_enemies();
-                for enemy in enemies {
-                    self.deal_damage(Some(owner), enemy, damage, Props::UNPOWERED);
-                }
-                if self.cr(owner).powers.contains(&p) || self.cr(owner).extra.contains(&p) {
-                    self.remove_power(owner, p);
-                }
-            }
-            PowerId::Stampede => {
-                if side != self.cr(owner).side {
-                    return;
-                }
-                self.stampede_autoplays(p, owner, 0);
-            }
-            _ => {
+        match power_catalog::get(self.powers[p as usize].id).before_turn_end {
+            Some(run) => run(self, p, owner, side),
+            None => {
                 if !self.defect_before_turn_end(p, owner, side) {
                     self.unported("before_turn_end");
                 }
-            }
+            },
         }
     }
 
     fn power_after_side_turn_start(&mut self, p: PRef, owner: CId, side: Side) {
-        let amount = self.powers[p as usize].amount;
-        match self.powers[p as usize].id {
-            PowerId::DemonForm => {
-                if side == self.cr(owner).side {
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Strength,
-                        amount,
-                        None,
-                        None,
-                        false,
-                        false,
-                    );
-                }
-            }
-            PowerId::DrawCardsNextTurn => {
-                if side == self.cr(owner).side && amount != 0 {
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::EnergyNextTurn => {
-                if side == self.cr(owner).side && self.cr(owner).is_player && amount != 0 {
-                    if amount > 0 && !self.is_over_or_ending() {
-                        self.players[owner].energy += amount;
-                    }
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Plating => {
-                if side == self.cr(owner).side && self.round != 1 {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-self.plating_decrement(owner));
-                }
-            }
-            PowerId::Rampart => {
-                // RampartPower.cs:23 excludes every player-only extra turn.
-                if side == Side::Player && self.extra_turn_players == 0 {
-                    let enemies = self.enemies.clone();
-                    for enemy in enemies {
-                        if self.cr(enemy).is_alive()
-                            && self.cr(enemy).monster_id == "TURRET_OPERATOR"
-                        {
-                            self.power_gain_unpowered_block(enemy, amount);
-                        }
-                    }
-                }
-            }
-            // SlowPower.AfterSideTurnStart resets only when Owner participates;
-            // player-only extra turns must not reset an enemy's accumulated Slow.
-            PowerId::Slow => {
-                if self.cr(owner).side == side { self.powers[p as usize].vars[0] = 0; }
-            }
-            PowerId::Clarity => {
-                if side == self.cr(owner).side {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                }
-            }
-            PowerId::BlockNextTurn => {
-                if side == self.cr(owner).side && self.cr(owner).block == 0 {
-                    self.power_gain_unpowered_block(owner, amount);
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Radiance => {
-                if side == self.cr(owner).side
-                    && self.cr(owner).is_player
-                    && self.power_private_int(owner, PowerId::Radiance, 0) != self.round as i32
-                {
-                    if !self.is_over_or_ending() {self.players[owner].energy += 1;}
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    self.powers[p as usize].vars[0]=self.round as i32;
-                    if self.powers[p as usize].amount <= 0
-                        && self.cr(owner).power_list().contains(&p)
-                    {
-                        self.remove_power(owner, p);
-                    }
-                }
-            }
-            PowerId::Sandpit => {
-                // C# SandpitPower.AfterSideTurnStartLate: every Sandpit instance loses one at
-                // the start of the enemy side. PowerCmd.Decrement removes that exact instance
-                // immediately at zero (including instances held in Creature::extra).
-                if side == Side::Enemy {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    if self.powers[p as usize].should_remove()
-                        && self.cr(owner).power_list().contains(&p)
-                    {
-                        self.remove_power(owner, p);
-                    }
-                }
-            }
-            _ => {
-                if !self.chars_after_side_turn_start(p, owner, side)
-                    && !self.defect_after_side_turn_start(p, owner, side)
+        match power_catalog::get(self.powers[p as usize].id).after_side_turn_start {
+            Some(run) => run(self, p, owner, side),
+            None => {
+                if !self.defect_after_side_turn_start(p, owner, side)
                     && !self.regent_after_side_turn_start(p, owner, side)
                 {
                     self.unported("after_side_turn_start");
                 }
-            }
+            },
         }
     }
 
     fn power_after_turn_end(&mut self, p: PRef, owner: CId, side: Side) {
-        let amount = self.powers[p as usize].amount;
-        match self.powers[p as usize].id {
-            PowerId::Hellraiser => {
-                if side == self.cr(owner).side {self.powers[p as usize].vars[0]=0;}
-            }
-            PowerId::MagicBomb => {
-                // MagicBombPower.cs:21-28 is instanced and removes this exact
-                // bomb after its owner's side ends, only while its caster lives.
-                if side == self.cr(owner).side
-                    && self.powers[p as usize].applier.is_some_and(|a| self.cr(a).is_alive()) {
-                    self.deal_damage(Some(owner), owner, amount, Props::UNPOWERED);
-                    self.remove_power(owner, p);
-                }
-            }
-            PowerId::EscapeArtist => {
-                if side == self.cr(owner).side && amount > 1 {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                }
-            }
-            // powers/common.py ShrinkPower.after_turn_end
-            PowerId::Shrink => {
-                if amount >= 0 && side == self.cr(owner).side {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                }
-            }
-            PowerId::FeedingFrenzy => {
-                if side == self.cr(owner).side {
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Strength,
-                        -amount,
-                        None,
-                        None,
-                        false,
-                        false,
-                    );
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Hatch => {
-                if side == Side::Enemy {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                }
-            }
-            // C# HighVoltagePower.AfterSideTurnEnd: Amount Strength at its owner's side turn end.
-            PowerId::HighVoltage => {
-                if side == self.cr(owner).side {
-                    self.creature_apply_power(owner, PowerId::Strength, amount, Some(owner), None, false, false);
-                }
-            }
-            PowerId::BattlewornDummyTimeLimit => {
-                // powers/remaining_a.py:278-288.
-                if side == self.cr(owner).side {
-                    if amount > 1 {
-                        self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    } else {
-                        self.escape_monster(owner);
-                        self.powers[p as usize].amount = 0;
-                    }
-                }
-            }
-            PowerId::NoDraw => {
-                self.powers[p as usize].amount = 0;
-            }
-            PowerId::OneTwoPunch => {
-                if side == self.cr(owner).side {
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Rage => {
-                if side == self.cr(owner).side {
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Ritual => {
-                if side == self.cr(owner).side {
-                    if self.powers[p as usize].skip_next_tick {
-                        self.powers[p as usize].skip_next_tick = false;
-                    } else {
-                        self.creature_apply_power(
-                            owner,
-                            PowerId::Strength,
-                            amount,
-                            Some(owner),
-                            None,
-                            false,
-                            false,
-                        );
-                    }
-                }
-            }
-            PowerId::Rebound => {
-                if side == self.cr(owner).side {
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::SetupStrike => {
-                if side == self.cr(owner).side {
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Strength,
-                        -amount,
-                        None,
-                        None,
-                        false,
-                        false,
-                    );
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Territorial => {
-                if side == self.cr(owner).side {
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Strength,
-                        amount,
-                        None,
-                        None,
-                        false,
-                        false,
-                    );
-                }
-            }
-            PowerId::FlexPotion => {
-                if side == self.cr(owner).side {
-                    self.creature_apply_power(
-                        owner, PowerId::Strength, -amount, Some(owner), None, false, false,
-                    );
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Skittish => {
-                if side != self.cr(owner).side {
-                    self.powers[p as usize].skip_next_tick = false;
-                }
-            }
-            PowerId::FlameBarrier => {
-                if side != self.cr(owner).side {
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::RetainHand => {
-                if side == self.cr(owner).side {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                }
-            }
-            PowerId::Smoggy => {
-                // SmoggyPower.cs:46-59 clears only Smog, for participating Owner.
-                if side == self.cr(owner).side {
-                    self.clear_power_affliction(owner, CardAffliction::Smog, false);
-                }
-            }
-            PowerId::SpeedPotion => {
-                if side == self.cr(owner).side {
-                    self.creature_apply_power(
-                        owner, PowerId::Dexterity, -amount, Some(owner), None, false, false,
-                    );
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Duplication => {
-                if side == self.cr(owner).side {
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Constrict => {
-                if side == self.cr(owner).side {
-                    self.deal_damage(Some(owner), owner, amount, Props::UNPOWERED);
-                }
-            }
-            PowerId::Demise => {
-                if side == self.cr(owner).side {
-                    self.deal_damage(
-                        None,
-                        owner,
-                        amount,
-                        Props::UNBLOCKABLE.or(Props::UNPOWERED),
-                    );
-                }
-            }
-            PowerId::Grapple => {
-                self.powers[p as usize].amount = 0;
-            }
-            PowerId::Nemesis => {
-                if side == self.cr(owner).side {
-                    let apply = self.power_private_int(owner, PowerId::Nemesis, 0) == 0;
-                    self.set_power_private_int(owner, PowerId::Nemesis, 0, i32::from(apply));
-                    if apply {
-                        if let Some(intangible) = self.creature_apply_power(
-                            owner,
-                            PowerId::Intangible,
-                            1,
-                            Some(owner),
-                            None,
-                            false,
-                            false,
-                        ) {
-                            self.powers[intangible as usize].skip_next_tick = true;
-                        }
-                    } else if let Some(intangible) = self.find_power(owner, PowerId::Intangible) {
-                        self.remove_power(owner, intangible);
-                    }
-                }
-            }
-            PowerId::Asleep => {
-                if side == self.cr(owner).side {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    if self.powers[p as usize].amount <= 0 {
-                        if let Some(plating) = self.find_power(owner, PowerId::Plating) {
-                            self.remove_power(owner, plating);
-                        }
-                        self.remove_power(owner, p);
-                        if self.cr(owner).monster_id == "LAGAVULIN_MATRIARCH" {
-                            if !self.power_set_enemy_state(owner, "SLASH_MOVE") {
-                                self.unported("asleep natural wake state");
-                            }
-                        } else {
-                            self.stun_enemy(owner);
-                        }
-                    }
-                }
-            }
-            PowerId::Slumber => {
-                if side == self.cr(owner).side {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    if self.powers[p as usize].amount <= 0 {
-                        self.remove_power(owner, p);
-                        if self.cr(owner).monster_id == "SLUMBERING_BEETLE" {
-                            if let Some(plating) = self.find_power(owner, PowerId::Plating) {
-                                self.remove_power(owner, plating);
-                            }
-                            if !self.power_set_enemy_state(owner, "ROLL_OUT_MOVE") {
-                                self.unported("slumber natural wake state");
-                            }
-                        }
-                    }
-                }
-            }
-            PowerId::Juggling => {
-                if side == self.cr(owner).side {
-                    self.set_power_private_int(owner, PowerId::Juggling, 0, 0);
-                }
-            }
-            PowerId::DarkEmbrace => {
-                if side == Side::Player {
-                    let exhausted = self.power_private_int(owner, PowerId::DarkEmbrace, 0);
-                    if exhausted > 0 {
-                        let draw = self.powers[p as usize].amount * exhausted;
-                        self.set_power_private_int(owner, PowerId::DarkEmbrace, 0, 0);
-                        self.draw_cards(owner, draw, false);
-                    }
-                }
-            }
-            PowerId::Tender => {
-                if side == Side::Player {
-                    let cards_played = self.power_private_int(owner, PowerId::Tender, 0);
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Strength,
-                        cards_played,
-                        None,
-                        None,
-                        false,
-                        false,
-                    );
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Dexterity,
-                        cards_played,
-                        None,
-                        None,
-                        false,
-                        false,
-                    );
-                    self.set_power_private_int(owner, PowerId::Tender, 0, 0);
-                }
-            }
-            PowerId::Strangle => {
-                // C# StranglePower.AfterSideTurnEnd: only the owner's participants expire.
-                if side == self.cr(owner).side {
-                    self.remove_power(owner, p);
-                }
-            }
-            PowerId::Tainted => {
-                // powers/tainted.py: after the enemy side ends, Tainted expires.
-                if side == Side::Enemy && self.cr(owner).powers.contains(&p) {
-                    self.remove_power(owner, p);
-                }
-            }
-            PowerId::NoBlock => {
-                // powers/block_modifiers.py:71-89.
-                if side == Side::Enemy {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                }
-            }
-            PowerId::Tangled => {
-                // powers/remaining_c.py:1421-1432.
-                if side == self.cr(owner).side {
-                    self.powers[p as usize].amount = 0;
-                    self.clear_power_affliction(owner, CardAffliction::Entangled, false);
-                }
-            }
-            PowerId::Ringing => {
-                // powers/remaining_c.py:304-310.
-                if side == self.cr(owner).side {
-                    self.powers[p as usize].amount = 0;
-                    self.clear_power_affliction(owner, CardAffliction::Ringing, false);
-                }
-            }
-            _ => {
+        match power_catalog::get(self.powers[p as usize].id).after_turn_end {
+            Some(run) => run(self, p, owner, side),
+            None => {
                 if !self.chars_after_turn_end(p, owner, side)
                     && !self.defect_after_turn_end(p, owner, side)
                     && !self.regent_after_turn_end(p, owner, side)
                 {
                     self.unported("after_turn_end");
                 }
-            }
+            },
         }
-    }
-
-    fn smog_afflict_card(&mut self, owner:CId, k:KRef) {
-        let card=&mut self.cards[k as usize];
-        if card.owner==owner && card.card_type==CardType::Skill
-            && card.cv.affliction.is_none() && !card.bound {
-            card.cv.affliction=Some(CardAffliction::Smog);
-            card.cv.affliction_amount=1; // CardCmd.Afflict<Smog>(card, 1m).
-        }
-    }
-
-    fn vital_spark_afflict_skill(&mut self, k: KRef, amount: i32, stack: bool) {
-        if self.cards[k as usize].card_type != CardType::Skill {
-            return;
-        }
-        let cv = &mut self.cards[k as usize].cv;
-        match cv.affliction {
-            Some(CardAffliction::Tainted) if stack => cv.affliction_amount += amount,
-            Some(_) => {}
-            None => {
-                cv.affliction = Some(CardAffliction::Tainted);
-                cv.affliction_amount = amount;
-            }
-        }
-    }
-
-    fn hex_afflict_card(&mut self, k: KRef) {
-        // powers/remaining_b.py:415-428 + cards/base.py:402-412.
-        if self.cards[k as usize].cv.affliction.is_some() || self.cards[k as usize].bound {
-            return;
-        }
-        let added_ethereal = !self.cards[k as usize].is_ethereal();
-        let card = &mut self.cards[k as usize];
-        card.cv.affliction = Some(CardAffliction::Hexed);
-        card.cv.affliction_amount = 0;
-        if added_ethereal {
-            card.keywords |= KW_ETHEREAL;
-            card.cv.affliction_added_ethereal = true;
-        }
-    }
-
-    fn tangled_afflict_card(&mut self, owner: CId, k: KRef) {
-        // powers/remaining_c.py:1359-1377.
-        let card = &mut self.cards[k as usize];
-        if card.owner != owner
-            || card.card_type != CardType::Attack
-            || card.cv.affliction.is_some()
-            || card.bound
-        {
-            return;
-        }
-        card.cv.affliction = Some(CardAffliction::Entangled);
-        card.cv.affliction_amount = 1; // TangledPower.cs:30,38 Afflict<Entangled>(1m).
-    }
-
-    fn ringing_afflict_card(&mut self, owner: CId, k: KRef) {
-        // RingingPower.cs AfterApplied / AfterCardEnteredCombat: Afflict<Ringing>(1m).
-        let card = &mut self.cards[k as usize];
-        if card.owner != owner || card.cv.affliction.is_some() || card.bound {
-            return;
-        }
-        card.cv.affliction = Some(CardAffliction::Ringing);
-        card.cv.affliction_amount = 1;
     }
 
     fn clear_power_affliction(
@@ -1480,366 +768,67 @@ impl Combat {
     }
 
     fn power_on_card_drawn(&mut self, p: PRef, owner: CId, k: KRef) {
-        match self.powers[p as usize].id {
-            // C# ConfusedPower.AfterCardDrawn / NextEnergyCost: canonical, not current cost.
-            PowerId::Confused => {
-                let card = &self.cards[k as usize];
-                if card.owner == owner
-                    && card_info(card.id, false).is_some_and(|info| info.cost >= 0 || info.x_cost)
-                {
-                    let cost = self.run.rngs.combat_energy_costs.next_int(0, 3) as i32;
-                    // SetThisCombat appends an absolute modifier after earlier discounts.
-                    // Writing only Card.cost would leave the ordered cost model unchanged.
-                    self.cards[k as usize].set_energy_cost(cost, crate::card::CostExpiry::Combat, false);
-                }
-            }
-            PowerId::Automation => {
-                // powers/remaining_a.py:233-254.
-                if self.cards[k as usize].owner != owner {
-                    return;
-                }
-                let energy = self.automation_on_draw(owner);
-                if energy <= 0 {
-                    return;
-                }
-                if !self.players.is_player(owner) {
-                    self.unported("automation non-player energy");
-                } else if self.cr(owner).is_alive() && !self.is_over_or_ending() {
-                    self.players[owner].energy += energy;
-                }
-            }
-            PowerId::ChainsOfBinding => {
-                // powers/remaining_a.py:482-492.
-                if self.cards[k as usize].owner != owner || self.side != self.cr(owner).side {
-                    return;
-                }
-                let count = self.power_private_int(owner, PowerId::ChainsOfBinding, 0);
-                if count >= self.powers[p as usize].amount {
-                    return;
-                }
-                let card = &mut self.cards[k as usize];
-                if card.cv.affliction.is_some() || card.bound {
-                    return;
-                }
-                card.cv.affliction = Some(CardAffliction::Bound);
-                card.cv.affliction_amount = 0;
-                card.bound = true;
-                self.set_power_private_int(owner, PowerId::ChainsOfBinding, 0, count + 1);
-            }
-            _ => {
-                if !self.chars_on_card_drawn(p, owner, k) && !self.defect_on_card_drawn(p, owner, k) {
+        match power_catalog::get(self.powers[p as usize].id).on_card_drawn {
+            Some(run) => run(self, p, owner, k),
+            None => {
+                if !self.defect_on_card_drawn(p, owner, k) {
                     self.unported("on_card_drawn");
                 }
-            }
+            },
         }
     }
 
     fn power_before_combat_start(&mut self, p: PRef, _owner: CId) {
-        match self.powers[p as usize].id {
-            PowerId::Galvanic => {
-                for k in self.all_players_pile_cards() {
-                    self.galvanic_afflict_card(k);
-                }
-            }
-            PowerId::VitalSpark => {
-                // powers/remaining_c.py VitalSparkPower.before_combat_start.
-                let amount = self.powers[p as usize].amount;
-                for k in self.all_players_pile_cards() {
-                    self.vital_spark_afflict_skill(k, amount, true);
-                }
-            }
-            _ => self.unported("before_combat_start"),
+        match power_catalog::get(self.powers[p as usize].id).before_combat_start {
+            Some(run) => run(self, p),
+            None => self.unported("before_combat_start"),
         }
     }
 
     fn power_before_card_played(&mut self, p: PRef, owner: CId, k: KRef) {
-        match self.powers[p as usize].id {
-            PowerId::ChainsOfBinding => {
-                // powers/remaining_a.py:517-527.
-                if !self.cards[k as usize].cv.is_clone
-                    && self.cards[k as usize].owner == owner
-                    && self.cards[k as usize].bound
-                {
-                    self.set_power_private_int(owner, PowerId::ChainsOfBinding, 1, 1);
-                }
-            }
-            // powers/monster.py:1180-1211 SurroundedPower.before_card_played.
-            PowerId::Surrounded => {
-                if self.cards[k as usize].owner != owner {
-                    return;
-                }
-                let target = self.pending_play.last().and_then(|frame| frame.target);
-                self.power_surrounded_face_target(owner, target);
-            }
-            PowerId::FreeAttack => {
-                if self.cards[k as usize].owner == owner
-                    && self.cards[k as usize].card_type == CardType::Attack
-                    && self.powers[p as usize].amount > 0
-                {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    if self.powers[p as usize].amount <= 0 {
-                        self.remove_power(owner, p);
-                    }
-                }
-            }
-            // C# SlothPower.BeforeCardPlayed: the power's own lifetime counter.
-            PowerId::Sloth => {
-                if self.cards[k as usize].owner == owner { self.powers[p as usize].vars[0]+=1; }
-            }
-            PowerId::Rupture => {
-                if self.cards[k as usize].owner == owner && self.side == self.cr(owner).side {
-                    self.set_power_private_int(owner, PowerId::Rupture, 0, k as i32 + 1);
-                    self.set_power_private_int(owner, PowerId::Rupture, 1, 0);
-                }
-            }
-            PowerId::Strangle => {
-                // C# StranglePower.BeforeCardPlayed: snapshot per card and per applier.
-                if self.powers[p as usize].applier.is_some_and(|a|
-                    self.players.is_player(a) && self.cards[k as usize].owner == a)
-                {
-                    if self.strangle_cards.iter().any(|&(power, card, _)| power == p && card == k) {
-                        self.unported("Strangle duplicate in-flight card");
-                    } else {
-                        self.strangle_cards.push((p, k, self.powers[p as usize].amount));
-                    }
-                }
-            }
-            _ => {
-                if !self.chars_before_card_played(p, owner, k)
-                    && !self.defect_before_card_played(p, owner, k)
+        match power_catalog::get(self.powers[p as usize].id).before_card_played {
+            Some(run) => run(self, p, owner, k),
+            None => {
+                if !self.defect_before_card_played(p, owner, k)
                     && !self.regent_before_card_played(p, owner, k)
                 {
                     self.unported("before_card_played");
                 }
-            }
+            },
         }
     }
 
     fn power_before_potion_used(&mut self, p: PRef, owner: CId) {
-        match self.powers[p as usize].id {
-            // powers/monster.py:1213-1220 SurroundedPower.before_potion_used. The potion
-            // fire site exposes its resolved target through Combat::active_target.
-            PowerId::Surrounded => self.power_surrounded_face_target(owner, self.active_target),
-            _ => self.unported("before_potion_used"),
-        }
-    }
-
-    fn power_surrounded_face_target(&mut self, owner: CId, target: Option<CId>) {
-        let Some(target) = target else { return };
-        if self.has_power(target, PowerId::BackAttackLeft) {
-            self.set_power_private_int(owner, PowerId::Surrounded, 0, 1);
-        } else if self.has_power(target, PowerId::BackAttackRight) {
-            self.set_power_private_int(owner, PowerId::Surrounded, 0, 0);
+        match power_catalog::get(self.powers[p as usize].id).before_potion_used {
+            Some(run) => run(self, p, owner),
+            None => self.unported("before_potion_used"),
         }
     }
 
     fn power_after_turn_end_late(&mut self, p: PRef, owner: CId, side: Side) {
-        let amount = self.powers[p as usize].amount;
-        match self.powers[p as usize].id {
-            PowerId::Disintegration => {
-                if side == self.cr(owner).side {
-                    let props = Props::UNPOWERED;
-                    let damage = self.calculate_damage(amount, Some(owner), owner, props);
-                    self.apply_damage(owner, damage, props, Some(owner));
-                    self.flush_pending_attack();
-                }
-            }
-            _ => self.unported("after_turn_end_late"),
+        match power_catalog::get(self.powers[p as usize].id).after_turn_end_late {
+            Some(run) => run(self, p, owner, side),
+            None => self.unported("after_turn_end_late"),
         }
     }
 
     fn power_after_card_played(&mut self, p: PRef, owner: CId, k: KRef) {
-        let amount = self.powers[p as usize].amount;
-        match self.powers[p as usize].id {
-            PowerId::Galvanic => {
-                if self.cards[k as usize].cv.affliction == Some(CardAffliction::Galvanized) {
-                    let target = self.cards[k as usize].owner;
-                    self.deal_damage(None, target, amount, Props::UNPOWERED.or(Props::MOVE));
-                }
-            }
-            PowerId::Enrage => {
-                if self.cards[k as usize].card_type == CardType::Skill {
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Strength,
-                        amount,
-                        None,
-                        None,
-                        false,
-                        false,
-                    );
-                }
-            }
-            PowerId::Rage => {
-                if self.cards[k as usize].owner == owner
-                    && self.cards[k as usize].card_type == CardType::Attack
-                {
-                    self.power_gain_unpowered_block(owner, amount);
-                }
-            }
-            PowerId::Slow => self.powers[p as usize].vars[0] += 1,
-            PowerId::Smoggy => {
-                // SmoggyPower.cs:22-36: afflict every un-afflicted owner Skill.
-                if self.cards[k as usize].owner == owner
-                    && self.cards[k as usize].card_type == CardType::Skill {
-                    for card in self.pile_cards(owner) { self.smog_afflict_card(owner, card); }
-                }
-            }
-            PowerId::CurlUp => {
-                let tracked = self.power_private_int(owner, PowerId::CurlUp, 0);
-                if tracked == k as i32 + 1 {
-                    self.set_power_private_int(owner, PowerId::CurlUp, 0, 0);
-                    self.power_gain_unpowered_block(owner, amount);
-                    self.remove_power(owner, p);
-                }
-            }
-            PowerId::Juggling => {
-                if self.cards[k as usize].owner == owner
-                    && self.cards[k as usize].card_type == CardType::Attack
-                {
-                    let count = self.power_private_int(owner, PowerId::Juggling, 0) + 1;
-                    self.set_power_private_int(owner, PowerId::Juggling, 0, count);
-                    if count == 3 {
-                        let copies = self.powers[p as usize].amount.max(0);
-                        for _ in 0..copies {
-                            let iid = self.run.new_card_id();
-                            let clone = self.cards[k as usize].clone_with_id(iid);
-                            let g = self.cards.len() as KRef;
-                            self.card_hook_mask |= CARD_HOOKS[clone.id.index()];
-                            self.cards.push(clone);
-                            self.add_generated_card(g, PileKind::Hand, PilePos::None, true);
-                        }
-                    }
-                }
-            }
-            PowerId::Rupture => {
-                if self.cards[k as usize].owner == owner {
-                    let tracked = self.power_private_int(owner, PowerId::Rupture, 0);
-                    if tracked == k as i32 + 1 {
-                        let pending = self.power_private_int(owner, PowerId::Rupture, 1);
-                        self.set_power_private_int(owner, PowerId::Rupture, 0, 0);
-                        self.set_power_private_int(owner, PowerId::Rupture, 1, 0);
-                        if pending > 0 {
-                            self.creature_apply_power(
-                                owner,
-                                PowerId::Strength,
-                                pending,
-                                Some(owner),
-                                None,
-                                false,
-                                false,
-                            );
-                        }
-                    }
-                }
-            }
-            PowerId::Tender => {
-                if self.cards[k as usize].owner == owner
-                    && self.pending_play.last().is_some_and(|frame| frame.remaining == 0)
-                {
-                    let cards_played = self.power_private_int(owner, PowerId::Tender, 0) + 1;
-                    self.set_power_private_int(owner, PowerId::Tender, 0, cards_played);
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Strength,
-                        -1,
-                        None,
-                        None,
-                        false,
-                        false,
-                    );
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Dexterity,
-                        -1,
-                        None,
-                        None,
-                        false,
-                        false,
-                    );
-                }
-            }
-            PowerId::Strangle => {
-                // C# StranglePower.AfterCardPlayed removes the snapshot before damage.
-                if let Some(i) = self.strangle_cards.iter().position(|&(power, card, _)| power == p && card == k) {
-                    let (_, _, recorded) = self.strangle_cards.remove(i);
-                    self.deal_damage(None, owner, recorded, Props::UNBLOCKABLE.or(Props::UNPOWERED));
-                }
-            }
-            // powers/remaining_c.py VitalSparkPower.after_card_played.
-            PowerId::VitalSpark => {
-                if self.cards[k as usize].cv.affliction == Some(CardAffliction::Tainted) {
-                    let target = self.cards[k as usize].owner;
-                    self.apply_power_to(target, PowerId::Tainted, amount, None);
-                }
-            }
-            PowerId::WitheringPresence => {
-                // powers/monster.py:1676-1691; C# WitheringPresencePower.AfterCardPlayed: only a
-                // card of this instance's Target player counts; the Wither goes to that player.
-                let player = self.cards[k as usize].owner;
-                if self.powers[p as usize].target != Some(player) {
-                    return;
-                }
-                let mut left = self.powers[p as usize].vars[0];
-                if left <= 0 {
-                    left = 6;
-                }
-                left -= 1;
-                if left <= 0 {
-                    if let Some(g) = self.new_card(player, CardId::Wither, false) {
-                        self.add_generated_card(g, PileKind::Hand, PilePos::None, false);
-                    }
-                    left = 6;
-                }
-                self.powers[p as usize].vars[0] = left;
-            }
-            _ => {
-                if !self.chars_after_card_played(p, owner, k)
-                    && !self.defect_after_card_played(p, owner, k)
+        match power_catalog::get(self.powers[p as usize].id).after_card_played {
+            Some(run) => run(self, p, owner, k),
+            None => {
+                if !self.defect_after_card_played(p, owner, k)
                     && !self.regent_after_card_played(p, owner, k)
                 {
                     self.unported("after_card_played");
                 }
-            }
+            },
         }
     }
 
     fn power_after_card_entered_combat(&mut self, p: PRef, _owner: CId, k: KRef) {
-        match self.powers[p as usize].id {
-            PowerId::Galvanic => self.galvanic_afflict_card(k),
-            PowerId::Smoggy => {
-                // SmoggyPower.cs:38-44 uses plays STARTED this turn, including
-                // the currently resolving Skill that generated the new card.
-                if self.hist.play_start_cards.iter().any(|&played|
-                    self.cards[played as usize].owner == _owner
-                    && self.cards[played as usize].card_type == CardType::Skill) {
-                    self.smog_afflict_card(_owner,k);
-                }
-            }
-            PowerId::Hex => {
-                let owner = self.powers[p as usize].owner;
-                if self.cards[k as usize].owner == owner {
-                    self.hex_afflict_card(k);
-                }
-            }
-            PowerId::Tangled => {
-                let owner = self.powers[p as usize].owner;
-                self.tangled_afflict_card(owner, k);
-            }
-            PowerId::Ringing => {
-                let owner = self.powers[p as usize].owner;
-                self.ringing_afflict_card(owner, k);
-            }
-            // powers/remaining_c.py VitalSparkPower.after_card_entered_combat.
-            PowerId::VitalSpark => {
-                if self.cards[k as usize].cv.affliction.is_none()
-                    && self.cards[k as usize].card_type == CardType::Skill
-                {
-                    self.cards[k as usize].cv.affliction = Some(CardAffliction::Tainted);
-                    self.cards[k as usize].cv.affliction_amount = self.powers[p as usize].amount;
-                }
-            }
-            _ => self.unported("after_card_entered_combat"),
+        match power_catalog::get(self.powers[p as usize].id).after_card_entered_combat {
+            Some(run) => run(self, p, _owner, k),
+            None => self.unported("after_card_entered_combat"),
         }
     }
 
@@ -1850,24 +839,9 @@ impl Combat {
         k: KRef,
         exhausted_by_ethereal: bool,
     ) {
-        match self.powers[p as usize].id {
-            PowerId::FeelNoPain => {
-                let amount = self.powers[p as usize].amount;
-                self.power_gain_unpowered_block(owner, amount);
-            }
-            PowerId::DarkEmbrace => {
-                if self.cards[k as usize].owner != owner {
-                    return;
-                }
-                if exhausted_by_ethereal {
-                    let count = self.power_private_int(owner, PowerId::DarkEmbrace, 0) + 1;
-                    self.set_power_private_int(owner, PowerId::DarkEmbrace, 0, count);
-                } else {
-                    let amount = self.powers[p as usize].amount;
-                    self.draw_cards(owner, amount, false);
-                }
-            }
-            _ => self.unported("after_card_exhausted"),
+        match power_catalog::get(self.powers[p as usize].id).after_card_exhausted {
+            Some(run) => run(self, p, owner, k, exhausted_by_ethereal),
+            None => self.unported("after_card_exhausted"),
         }
     }
 
@@ -1902,9 +876,9 @@ impl Combat {
     }
 
     pub(crate) fn resume_exhaust_walk(&mut self, walk: &mut ExhaustWalk) -> bool {
-        // Hook.cs:164-174 awaits listeners in order. JossPaper.cs:125-130
-        // reduces its counter only after the suspended Draw has completed.
-        if let Some(r) = walk.joss_modulo.take() { self.run.relics[r].counter %= 5; }
+        // Hook.cs:164-174 awaits listeners in order. JossPaper.cs:128 already
+        // took its remainder before the (possibly suspended) Draw.
+        walk.joss_modulo = None;
         while let Some(listener) = walk.listeners.get(walk.next).copied() {
             walk.next += 1;
             match listener {
@@ -1915,14 +889,7 @@ impl Combat {
                 }
                 TurnStartListener::Relic(r) => {
                     if !self.run.relics[r].enabled { continue; }
-                    if self.run.relics[r].id == RelicId::JossPaper {
-                        if self.relic_joss_after_exhaust(r, walk.card, walk.ethereal) {
-                            if self.pending_choice.is_some() { walk.joss_modulo = Some(r); }
-                            else { self.run.relics[r].counter %= 5; }
-                        }
-                    } else {
-                        self.relic_event(r, Hook::AfterCardExhausted, Ev::Card(walk.card));
-                    }
+                    self.relic_exhaust_listener(r, walk.card, walk.ethereal);
                 }
                 _ => unreachable!(),
             }
@@ -1932,31 +899,13 @@ impl Combat {
     }
 
     fn power_after_energy_reset(&mut self, p: PRef, owner: CId, reset_owner: CId) {
-        let amount = self.powers[p as usize].amount;
-        match self.powers[p as usize].id {
-            PowerId::EnergyNextTurn => {
-                if reset_owner == owner && self.cr(owner).is_player && amount != 0 {
-                    // PlayerCmd.GainEnergy gains nothing once CombatManager.IsEnding (e.g. a
-                    // Lightning Rod evoke earlier in this AfterEnergyReset killed the last enemy).
-                    if amount > 0 && !self.is_over_or_ending() {
-                        self.players[owner].energy += amount;
-                    }
-                    self.powers[p as usize].amount = 0;
-                }
-            }
-            PowerId::Radiance => {
-                if reset_owner == owner && self.cr(owner).is_player {
-                    if !self.is_over_or_ending() {self.players[owner].energy += 1;}
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    // The listener snapshot survives combat-end power removal.
-                    self.powers[p as usize].vars[0]=self.round as i32;
-                }
-            }
-            _ => {
+        match power_catalog::get(self.powers[p as usize].id).after_energy_reset {
+            Some(run) => run(self, p, owner, reset_owner),
+            None => {
                 if !self.defect_after_energy_reset(p, owner) && !self.regent_after_energy_reset(p, owner) {
                     self.unported("after_energy_reset");
                 }
-            }
+            },
         }
     }
 
@@ -1971,222 +920,13 @@ impl Combat {
         applier: Option<CId>,
         source: Option<KRef>,
     ) {
-        match self.powers[p as usize].id {
-            PowerId::Dampen => {
-                if owner == target
-                    && changed_id == PowerId::Dampen
-                    && delta > 0
-                    && self.powers[p as usize].payload == 0
-                {
-                    self.powers[p as usize].payload = 1;
-                    let cards = self.pile_cards(owner);
-                    for k in cards {
-                        if self.cards[k as usize].upgraded {
-                            if self.downgrade_card_for_dampen(k)
-                                && self.has_power(owner, PowerId::Hex)
-                            {
-                                self.cards[k as usize].keywords |= KW_ETHEREAL;
-                            }
-                        }
-                    }
-                }
-            }
-            PowerId::FeedingFrenzy => {
-                if target == owner
-                    && changed_id == PowerId::FeedingFrenzy
-                    && delta != 0
-                    && !self.consume_ignore_next_instance(p)
-                {
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Strength,
-                        delta,
-                        applier,
-                        source,
-                        false,
-                        false,
-                    );
-                }
-            }
-            PowerId::Ritual => {
-                if target == owner
-                    && changed_id == PowerId::Ritual
-                    && delta > 0
-                    && self.cr(owner).side == Side::Enemy
-                    && self.powers[p as usize].amount == delta
-                {
-                    self.powers[p as usize].skip_next_tick = true;
-                }
-            }
-            PowerId::SetupStrike => {
-                if target == owner
-                    && changed_id == PowerId::SetupStrike
-                    && delta != 0
-                    // TemporaryStrengthPower.cs:124: initial application was
-                    // already handled by BeforeApplied, before attachment.
-                    && delta != self.powers[p as usize].amount
-                    && !self.consume_ignore_next_instance(p)
-                {
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Strength,
-                        delta,
-                        applier,
-                        source,
-                        false,
-                        false,
-                    );
-                }
-            }
-            PowerId::Vicious => {
-                if delta > 0 && applier == Some(owner) && changed_id == PowerId::Vulnerable {
-                    let amount = self.powers[p as usize].amount;
-                    self.draw_cards(owner, amount, false);
-                }
-            }
-            PowerId::FlexPotion => {
-                if target == owner
-                    && changed_id == PowerId::FlexPotion
-                    && delta != 0
-                    // TemporaryStrengthPower.BeforeApplied already applied the
-                    // first stack's Strength before this power was attached.
-                    && delta != self.powers[p as usize].amount
-                    && !self.consume_ignore_next_instance(p)
-                {
-                    self.creature_apply_power(
-                        owner, PowerId::Strength, delta, applier, source, false, false,
-                    );
-                }
-            }
-            PowerId::SpeedPotion => {
-                if target == owner
-                    && changed_id == PowerId::SpeedPotion
-                    && delta != 0
-                    && !self.consume_ignore_next_instance(p)
-                {
-                    self.creature_apply_power(
-                        owner, PowerId::Dexterity, delta, applier, source, false, false,
-                    );
-                }
-            }
-            // C# TankPower.AfterApplied is handled only on fresh application in Combat.
-            // GuardedPower.AfterApplied only sets the localized applier name.
-            PowerId::Tank | PowerId::Guarded => {}
-            // Rust stores Grapple's applier on the primary power. In solo play every stack comes
-            // from the same Ironclad, so no per-applier instance list is needed.
-            PowerId::Grapple => {}
-            PowerId::PossessSpeed => {
-                if applier == Some(owner)
-                    && changed_id == PowerId::Dexterity
-                    && delta < 0
-                    && self.cr(target).is_player
-                {
-                    self.record_stolen_power(p, target, -delta);
-                }
-            }
-            PowerId::PossessStrength => {
-                if applier == Some(owner)
-                    && changed_id == PowerId::Strength
-                    && delta < 0
-                    && self.cr(target).is_player
-                {
-                    self.record_stolen_power(p, target, -delta);
-                }
-            }
-            PowerId::MagicBomb => {} // No C# AfterPowerAmountChanged override.
-            PowerId::Illusion => {
-                // powers/monster.py:657-670 IllusionPower.after_power_amount_changed.
-                if target == owner
-                    && changed_id == PowerId::Illusion
-                    && self.powers[p as usize].amount > 0
-                    && !self.has_power(owner, PowerId::Minion)
-                {
-                    self.creature_apply_power(
-                        owner, PowerId::Minion, 1, applier, source, false, false,
-                    );
-                }
-            }
-            PowerId::Automation => {
-                // powers/remaining_a.py:218-232. Every positive application becomes an
-                // independent 10-card countdown; r7 leaves the visible amount at that delta.
-                if target == owner && changed_id == PowerId::Automation && delta > 0 {
-                    // C# AutomationPower.Data starts at 10; frozen r7's
-                    // representative cards_left survives _add_instance.
-                    if self.powers[p as usize].vars[0] == 0 {
-                        self.powers[p as usize].vars[0] = 10;
-                    }
-                    self.automation_add_instance(owner, delta);
-                    self.powers[p as usize].amount = delta;
-                }
-            }
-            PowerId::Hex => {
-                // powers/remaining_b.py:397-413.
-                if target == owner
-                    && changed_id == PowerId::Hex
-                    && delta > 0
-                    && self.power_private_int(owner, PowerId::Hex, 0) == 0
-                {
-                    self.set_power_private_int(owner, PowerId::Hex, 0, 1);
-                    for k in self.pile_cards(owner) {
-                        if self.cards[k as usize].owner == owner {
-                            self.hex_afflict_card(k);
-                        }
-                    }
-                }
-            }
-            PowerId::Tangled => {
-                // powers/remaining_c.py:1384-1400.
-                if target == owner
-                    && changed_id == PowerId::Tangled
-                    && delta > 0
-                    && self.power_private_int(owner, PowerId::Tangled, 0) == 0
-                {
-                    self.set_power_private_int(owner, PowerId::Tangled, 0, 1);
-                    for k in self.pile_cards(owner) {
-                        self.tangled_afflict_card(owner, k);
-                    }
-                }
-            }
-            PowerId::Ringing => {
-                // powers/remaining_c.py:284-295.
-                if target == owner && changed_id == PowerId::Ringing && delta > 0 {
-                    for k in self.pile_cards(owner) {
-                        self.ringing_afflict_card(owner, k);
-                    }
-                }
-            }
-            PowerId::Juggling => {
-                if target == owner && changed_id == PowerId::Juggling && delta > 0 {
-                    let attacks = self
-                        .hist
-                        .played_this_turn
-                        .iter()
-                        .filter(|&&(actor, played)| {
-                            actor == owner
-                                && self.cards[played as usize].card_type == CardType::Attack
-                        })
-                        .count() as i32;
-                    self.set_power_private_int(owner, PowerId::Juggling, 0, attacks);
-                }
-            }
-            PowerId::VitalSpark => {
-                // powers/remaining_c.py VitalSparkPower.after_power_amount_changed.
-                if target == owner && changed_id == PowerId::VitalSpark {
-                    let amount = self.powers[p as usize].amount;
-                    for k in self.all_players_pile_cards() {
-                        if self.cards[k as usize].cv.affliction == Some(CardAffliction::Tainted) {
-                            self.cards[k as usize].cv.affliction_amount = amount;
-                        }
-                    }
-                }
-            }
-            _ => {
-                if !self.chars_after_power_amount_changed(p, owner, target, changed_id, delta, applier, source)
-                    && !self.defect_after_power_amount_changed(p, owner, target, changed_id, delta, applier, source)
-                {
+        match power_catalog::get(self.powers[p as usize].id).after_power_amount_changed {
+            Some(run) => run(self, p, owner, target, changed_id, delta, applier, source),
+            None => {
+                if !self.defect_after_power_amount_changed(p, owner, target, changed_id, delta, applier, source) {
                     self.unported("after_power_amount_changed");
                 }
-            }
+            },
         }
     }
 
@@ -2201,182 +941,9 @@ impl Combat {
         blocked_damage: i32,
         props: Props,
     ) {
-        match self.powers[p as usize].id {
-            // C# TheGambitPower.AfterDamageReceived: remove before normal (preventable) Kill.
-            PowerId::TheGambit => {
-                if target == owner && damage > 0 && props.is_powered_attack() {
-                    self.remove_power(owner, p);
-                    self.kill_creature(owner);
-                }
-            }
-            // C# ReflectPower.AfterDamageReceived: reflect blocked damage, not HP lost.
-            PowerId::Reflect => {
-                if target == owner && props.is_powered_attack() && let Some(dealer) = dealer {
-                    if blocked_damage > 0 {
-                        self.deal_damage(Some(owner), dealer, blocked_damage, Props::UNPOWERED);
-                    }
-                }
-            }
-            PowerId::FlameBarrier => {
-                if target == owner && let Some(d) = dealer && props.is_powered_attack() {
-                    let amount = self.powers[p as usize].amount;
-                    self.deal_damage(Some(owner), d, amount, Props::UNPOWERED);
-                }
-            }
-            PowerId::Inferno => {
-                if target == owner && damage > 0 && self.side == self.cr(owner).side {
-                    let amount = self.powers[p as usize].amount;
-                    let enemies = self.hittable_enemies();
-                    for enemy in enemies {
-                        self.deal_damage(Some(owner), enemy, amount, Props::UNPOWERED);
-                    }
-                }
-            }
-            // Frozen r7 powers/monster.py HardenedShellPower.after_damage_received:
-            // track actual HP loss, including damage received after its cap modifier ran.
-            PowerId::HardenedShell => {
-                if target == owner && damage > 0 {
-                    self.powers[p as usize].vars[0] += damage;
-                    if self.powers[p as usize].vars[0] >= self.powers[p as usize].amount {
-                        self.cr_mut(owner).hp_display_infinite = true;
-                    }
-                }
-            }
-            PowerId::CurlUp => {
-                if target == owner
-                    && props.is_powered_attack()
-                    && dealer.is_some()
-                    && self.power_private_int(owner, PowerId::CurlUp, 0) == 0
-                    && let Some(k) = self.active_card
-                {
-                    self.set_power_private_int(owner, PowerId::CurlUp, 0, k as i32 + 1);
-                }
-            }
-            // SlipperyPower.AfterDamageReceived: only hp actually lost (`UnblockedDamage >= 1`).
-            PowerId::Slippery => {
-                if target == owner && damage >= 1 {
-                    self.powers[p as usize].amount -= 1;
-                    if self.powers[p as usize].amount <= 0 {
-                        self.remove_power(owner, p);
-                    }
-                }
-            }
-            PowerId::Shriek => {
-                if target == owner
-                    && damage > 0
-                    && self.cr(owner).hp <= self.powers[p as usize].amount
-                {
-                    self.remove_power(owner, p);
-                    if self.cr(owner).monster_id == "TERROR_EEL" {
-                        if !self.power_stun_enemy_with_follow_up(owner, "TERROR_MOVE", crate::monster::StunMove::Nothing) {
-                            self.unported("shriek stun state");
-                        }
-                    } else {
-                        self.stun_enemy(owner);
-                    }
-                }
-            }
-            PowerId::Plow => {
-                if target == owner
-                    && damage > 0
-                    && self.cr(owner).hp <= self.powers[p as usize].amount
-                {
-                    if let Some(strength) = self.find_power(owner, PowerId::Strength) {
-                        self.remove_power(owner, strength);
-                    }
-                    self.remove_power(owner, p);
-                    if !self.power_stun_enemy_with_follow_up(owner, "BEAST_CRY_MOVE", crate::monster::StunMove::Nothing) {
-                        self.stun_enemy(owner);
-                    }
-                }
-            }
-            PowerId::Flutter => {
-                if target == owner && damage > 0 && props.is_powered_attack() {
-                    self.powers[p as usize].amount -= 1;
-                    if self.powers[p as usize].amount <= 0 {
-                        self.remove_power(owner, p);
-                        // C# FlutterPower.AfterDamageReceived supplies
-                        // StateLog.Last().GetNextState(), not Last().Id.
-                        let next = self.cr(owner).ai.as_ref().and_then(|ai|
-                            ai.log.last().map(|&last| ai.follow_up(last)));
-                        if let Some(next) = next {
-                            self.stun_enemy_with_move(owner, crate::monster::StunMove::Nothing, Some(next));
-                        } else {
-                            self.unported("Flutter requires logged move follow-up");
-                        }
-                    }
-                }
-            }
-            PowerId::Asleep => {
-                if target == owner && damage > 0 {
-                    if let Some(plating) = self.find_power(owner, PowerId::Plating) {
-                        self.remove_power(owner, plating);
-                    }
-                    self.remove_power(owner, p);
-                    if self.cr(owner).monster_id == "LAGAVULIN_MATRIARCH" {
-                        if !self.power_stun_enemy_with_follow_up(owner, "SLASH_MOVE", crate::monster::StunMove::Nothing) {
-                            self.unported("asleep damage wake stun");
-                        }
-                    } else {
-                        self.stun_enemy(owner);
-                    }
-                }
-            }
-            PowerId::Slumber => {
-                if target == owner && damage > 0 {
-                    self.powers[p as usize].amount -= 1;
-                    if self.powers[p as usize].amount <= 0 {
-                        self.remove_power(owner, p);
-                        if self.cr(owner).monster_id == "SLUMBERING_BEETLE" {
-                            if !self.power_stun_enemy_with_follow_up(
-                                owner, "ROLL_OUT_MOVE", crate::monster::StunMove::BeetleWakeUp,
-                            ) {
-                                self.unported("slumber damage wake stun");
-                            }
-                        }
-                    }
-                }
-            }
-            PowerId::PersonalHive => {
-                // C# PersonalHivePower: Dazed for the dealing player (Osty's owner for Osty).
-                let player = dealer.and_then(|d| if self.players.is_player(d) { Some(d) } else { self.cr(d).pet_owner });
-                if let Some(player) = player
-                    && target == owner
-                    && props.is_powered_attack()
-                {
-                    let amount = self.powers[p as usize].amount.max(0);
-                    for _ in 0..amount {
-                        let _ = self.create_card_in_pile(
-                            player,
-                            CardId::Dazed,
-                            false,
-                            PileKind::Draw,
-                            PilePos::Random,
-                        );
-                    }
-                }
-            }
-            PowerId::Rupture => {
-                if target == owner && damage > 0 && self.side == self.cr(owner).side {
-                    let amount = self.powers[p as usize].amount;
-                    let tracked = self.power_private_int(owner, PowerId::Rupture, 0);
-                    if self.active_card.is_some_and(|k| tracked == k as i32 + 1) {
-                        let pending = self.power_private_int(owner, PowerId::Rupture, 1) + amount;
-                        self.set_power_private_int(owner, PowerId::Rupture, 1, pending);
-                    } else {
-                        self.creature_apply_power(
-                            owner,
-                            PowerId::Strength,
-                            amount,
-                            Some(owner),
-                            None,
-                            false,
-                            false,
-                        );
-                    }
-                }
-            }
-            _ => self.unported("after_damage_received"),
+        match power_catalog::get(self.powers[p as usize].id).after_damage_received {
+            Some(run) => run(self, p, owner, target, dealer, damage, blocked_damage, props),
+            None => self.unported("after_damage_received"),
         }
     }
 
@@ -2390,47 +957,11 @@ impl Combat {
         total_damage: i32,
         props: Props,
     ) {
-        match self.powers[p as usize].id {
-            PowerId::Imbalanced => {
-                // fire: core/damage.py:201 + powers/remaining_b.py:533-538.
-                let fully_blocked = !props.has(Props::UNBLOCKABLE)
-                    && (self.last_damage.blocked > 0 || self.cr(target).block > 0)
-                    && damage == 0;
-                if dealer == Some(owner) && fully_blocked {
-                    if self.cr(owner).monster_id == "BOWLBUG_ROCK" {
-                        self.note_bowlbug_rock_fully_blocked(owner);
-                    } else {
-                        self.stun_enemy(owner);
-                    }
-                }
-            }
-            PowerId::PaperCuts => {
-                if dealer == Some(owner)
-                    && self.cr(target).is_player
-                    && props.is_powered_attack()
-                    && damage > 0
-                {
-                    let amount = self.powers[p as usize].amount.max(0);
-                    let old_hp = self.cr(target).hp;
-                    let new_max = (self.cr(target).max_hp - amount).max(1);
-                    let new_hp = self.cr(target).hp.min(new_max);
-                    self.cr_mut(target).max_hp = new_max;
-                    self.cr_mut(target).hp = new_hp;
-                    if target == PLAYER {
-                        self.run.max_hp = new_max;
-                        self.run.hp = self.run.hp.min(new_max);
-                    }
-                    if new_hp != old_hp && !self.is_over {
-                        // r7 core/creature.py:350-357 lose_max_hp.
-                        self.fire(Hook::AfterCurrentHpChanged, Ev::HpChanged { creature: target, delta: new_hp - old_hp }, None);
-                    }
-                }
-            }
-            _ => {
-                if !self.chars_after_damage_given(p, owner, target, dealer, damage, total_damage, props) {
-                    self.unported("after_damage_given");
-                }
-            }
+        match power_catalog::get(self.powers[p as usize].id).after_damage_given {
+            Some(run) => run(self, p, owner, target, dealer, damage, total_damage, props),
+            None => {
+                self.unported("after_damage_given");
+            },
         }
     }
 
@@ -2438,54 +969,13 @@ impl Combat {
         if owner != turn_owner {
             return;
         }
-        match self.powers[p as usize].id {
-            PowerId::Entropy => {
-                // C# EntropyPower.AfterPlayerTurnStart: select Amount from this player's hand.
-                let hand = self.players[owner].hand.to_vec();
-                let amount = self.powers[p as usize].amount.max(0) as u16;
-                self.request_multi_card_choice_for_player(owner, &hand, crate::combat::PileKind::Hand,
-                    crate::choice::Resolver { src: crate::choice::ChoiceSrc::Card(CardId::Entropy),
-                        k: 0, target: Some(owner), step: 0, arg: 0 },
-                    amount, Some(amount), false);
-            }
-            // C# RollingBoulderPower.AfterPlayerTurnStart / DoDamage: each instance grows by 5.
-            PowerId::RollingBoulder => {
-                let amount = self.powers[p as usize].amount;
-                self.power_damage_all_enemies(owner, amount);
-                self.powers[p as usize].amount += 5;
-            }
-            PowerId::Inferno => {
-                let damage = self.power_self_damage(p);
-                if damage > 0 {
-                    self.deal_damage(
-                        Some(owner),
-                        owner,
-                        damage,
-                        Props::UNBLOCKABLE.or(Props::UNPOWERED),
-                    );
-                }
-            }
-            PowerId::CrimsonMantle => {
-                if !self.cr(owner).is_player {
-                    return;
-                }
-                let damage = self.power_self_damage(p);
-                if damage > 0 {
-                    self.deal_damage(
-                        Some(owner),
-                        owner,
-                        damage,
-                        Props::UNBLOCKABLE.or(Props::UNPOWERED),
-                    );
-                }
-                let amount = self.powers[p as usize].amount;
-                self.power_gain_unpowered_block(owner, amount);
-            }
-            _ => {
-                if !self.chars_after_player_turn_start(p, owner) && !self.defect_after_player_turn_start(p, owner) {
+        match power_catalog::get(self.powers[p as usize].id).after_player_turn_start {
+            Some(run) => run(self, p, owner, turn_owner),
+            None => {
+                if !self.defect_after_player_turn_start(p, owner) {
                     self.unported("after_player_turn_start");
                 }
-            }
+            },
         }
     }
 
@@ -2498,42 +988,9 @@ impl Combat {
         props: Props,
         card: Option<KRef>,
     ) {
-        match self.powers[p as usize].id {
-            // GigantificationPower.BeforeAttack binds the first qualifying command.
-            // Active stack depth identifies it until the matching AfterAttack pops it.
-            PowerId::Gigantification => {
-                if props.is_powered_attack() && card.is_some_and(|k|
-                    self.cards[k as usize].owner == owner && self.cards[k as usize].card_type == CardType::Attack)
-                    && self.powers[p as usize].vars[0] == 0
-                {
-                    self.powers[p as usize].vars[0] = self.attack_stack.len() as i32;
-                    self.powers[p as usize].vars[1] = card.unwrap() as i32 + 1;
-                }
-            }
-            PowerId::Vigor => {
-                if attacker != Some(owner)
-                    || !props.is_powered_attack()
-                    || self.power_private_int(owner, PowerId::Vigor, 1) != 0
-                {
-                    return;
-                }
-                // r7 tracks the AttackCommand object. Attack-stack depth is the exact command
-                // identity needed here: nested attacks have a different depth and cannot consume
-                // or receive this Vigor instance.
-                self.set_power_private_int(
-                    owner,
-                    PowerId::Vigor,
-                    1,
-                    self.attack_stack.len() as i32,
-                );
-                self.set_power_private_int(
-                    owner,
-                    PowerId::Vigor,
-                    2,
-                    self.powers[p as usize].amount,
-                );
-            }
-            _ => self.unported("before_attack"),
+        match power_catalog::get(self.powers[p as usize].id).before_attack {
+            Some(run) => run(self, p, owner, attacker, props, card),
+            None => self.unported("before_attack"),
         }
     }
 
@@ -2546,96 +1003,9 @@ impl Combat {
         props: Props,
         card: Option<KRef>,
     ) {
-        match self.powers[p as usize].id {
-            // GigantificationPower.AfterAttack: only the bound command consumes one,
-            // not every hit, nested command, or every point of Amount.
-            PowerId::Gigantification => {
-                if self.powers[p as usize].vars[0] != 0
-                    && self.powers[p as usize].vars[0] == self.attack_stack.len() as i32 + 1
-                {
-                    self.powers[p as usize].vars[0] = 0;
-                    self.powers[p as usize].vars[1] = 0;
-                    self.modify_power_instance(p, -1, None, None);
-                }
-            }
-            PowerId::Suck => {
-                if attacker != Some(owner) || !props.is_powered_attack() {
-                    return;
-                }
-                let qualifying = self.power_private_int(owner, PowerId::Suck, 1);
-                self.set_power_private_int(owner, PowerId::Suck, 1, 0);
-                // PowerCmd.Apply does nothing once the combat is over (every player died).
-                if qualifying > 0 && !self.is_over && !self.is_combat_ending_live() {
-                    let amount = self.powers[p as usize].amount * qualifying;
-                    self.creature_apply_power(
-                        owner, PowerId::Strength, amount, Some(owner), None, false, false,
-                    );
-                }
-            }
-            PowerId::Skittish => {
-                let was_hit = self.power_private_int(owner, PowerId::Skittish, 1) != 0;
-                self.set_power_private_int(owner, PowerId::Skittish, 1, 0);
-                if self.powers[p as usize].skip_next_tick || !props.has(Props::MOVE) || card.is_none() {
-                    return;
-                }
-                if was_hit {
-                    self.powers[p as usize].skip_next_tick = true;
-                    let amount = self.powers[p as usize].amount;
-                    self.power_gain_unpowered_block(owner, amount);
-                }
-            }
-            PowerId::PainfulStabs => {
-                if attacker != Some(owner) || !props.is_powered_attack() {
-                    return;
-                }
-                // PainfulStabsPower.cs:34-63 groups ALL results in first-receiver
-                // encounter order, then adds Amount Wounds per unblocked hit.
-                let mut receivers: Vec<(CId, i32)> = Vec::new();
-                for &(receiver, unblocked) in &self.completed_attack_results {
-                    if !self.players.is_player(receiver) { continue; }
-                    if let Some((_, hits)) = receivers.iter_mut().find(|(c, _)| *c == receiver) {
-                        *hits += i32::from(unblocked > 0);
-                    } else {
-                        receivers.push((receiver, i32::from(unblocked > 0)));
-                    }
-                }
-                for (receiver, hits) in receivers {
-                    // CardPileCmd.AddToCombatAndPreview:1065-1069 returns BEFORE
-                    // allocating cards when this attack killed the recipient.
-                    if self.cr(receiver).is_dead() { continue; }
-                    for _ in 0..(hits * self.powers[p as usize].amount).max(0) {
-                        let _ = self.create_card_in_pile(receiver, CardId::Wound, false,
-                            PileKind::Discard, PilePos::Bottom);
-                    }
-                }
-            }
-            PowerId::Vigor => {
-                if attacker != Some(owner) || !props.is_powered_attack() {
-                    return;
-                }
-                let tracked_depth = self.power_private_int(owner, PowerId::Vigor, 1);
-                if tracked_depth == 0 || tracked_depth != self.attack_stack.len() as i32 + 1 {
-                    return;
-                }
-                if self.is_over_or_ending() {
-                    return;
-                }
-                let amount_when_started = self.power_private_int(owner, PowerId::Vigor, 2);
-                self.set_power_private_int(owner, PowerId::Vigor, 1, 0);
-                self.set_power_private_int(owner, PowerId::Vigor, 2, 0);
-                if amount_when_started != 0 {
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Vigor,
-                        -amount_when_started,
-                        Some(owner),
-                        None,
-                        false,
-                        false,
-                    );
-                }
-            }
-            _ => self.unported("after_attack"),
+        match power_catalog::get(self.powers[p as usize].id).after_attack {
+            Some(run) => run(self, p, owner, attacker, target, props, card),
+            None => self.unported("after_attack"),
         }
     }
 
@@ -2645,127 +1015,32 @@ impl Combat {
     pub(crate) fn power_record_attack_damage_result(
         &mut self,
         dealer: Option<CId>,
-        target: CId,
         props: Props,
-        unblocked: i32,
+        hit: crate::combat::AttackHit,
     ) {
         let Some(dealer) = dealer else {
             return;
         };
-        if let Some(attack) = self.attack_stack.last_mut() {
-            attack.results.push((target, unblocked));
+        let (target, unblocked) = (hit.receiver, hit.unblocked);
+        // AttackCommand.AddResultsInternal: only the issuing code's own command.
+        let scope = self.attack_scope;
+        if let Some(attack) = self.attack_stack.iter_mut().rev().find(|a| a.scope == scope) {
+            attack.results.push(hit);
         }
-        if props.is_powered_attack()
-            && unblocked > 0
-            && self.cr(target).side != self.cr(dealer).side
-            && let Some(s) = self.find_power(dealer, PowerId::Suck)
-        {
-            let pw = &mut self.powers[s as usize];
-            if pw.vars[2] != 2 {
-                pw.vars[1] += 1;
-                if pw.vars[2] == 1 {
-                    pw.vars[2] = 2;
-                }
-            }
-        }
-        if self.active_card.is_some()
-            && props.has(Props::MOVE)
-            && unblocked != 0
-            && self.find_power(target, PowerId::Skittish).is_some()
-        {
-            self.set_power_private_int(target, PowerId::Skittish, 1, 1);
-        }
+        self.suck_record_attack_hit(dealer, target, unblocked, props);
     }
 
     fn power_after_block_gained(&mut self, p: PRef, owner: CId, creature: CId, amount: i32) {
-        match self.powers[p as usize].id {
-            PowerId::BeaconOfHope => {
-                // C# BeaconOfHopePower.AfterBlockGained: share half the block during
-                // the owner's side, with a per-instance recursion guard.
-                if creature != owner || amount < 2 || self.side != self.cr(owner).side
-                    || self.powers[p as usize].vars[0] != 0
-                {
-                    return;
-                }
-                self.powers[p as usize].vars[0] = 1;
-                for player in 0..self.players.len() as CId {
-                    if player != owner && self.cr(player).is_alive() {
-                        self.power_gain_unpowered_block(player, amount / 2);
-                    }
-                }
-                self.powers[p as usize].vars[0] = 0;
-            }
-            PowerId::Juggernaut => {
-                if creature != owner
-                    || amount <= 0
-                    || self.cr(owner).is_dead()
-                    || self.is_over_or_ending()
-                {
-                    return;
-                }
-                let enemies = self.hittable_enemies();
-                if enemies.is_empty() {
-                    return;
-                }
-                let index = self.run.rngs.combat_targets.choice_index(enemies.len());
-                let target = enemies[index];
-                let props = Props::UNPOWERED;
-                let damage = self.calculate_damage(
-                    self.powers[p as usize].amount,
-                    Some(owner),
-                    target,
-                    props,
-                );
-                self.apply_damage(target, damage, props, Some(owner));
-                self.flush_pending_attack();
-            }
-            PowerId::Grapple => {
-                if amount > 0 && self.powers[p as usize].applier == Some(creature) {
-                    let damage = self.powers[p as usize].amount;
-                    self.deal_damage(Some(owner), owner, damage, Props::UNPOWERED);
-                }
-            }
-            _ => self.unported("after_block_gained"),
+        match power_catalog::get(self.powers[p as usize].id).after_block_gained {
+            Some(run) => run(self, p, owner, creature, amount),
+            None => self.unported("after_block_gained"),
         }
     }
 
     fn power_after_block_cleared(&mut self, p: PRef, owner: CId, creature: CId) {
-        match self.powers[p as usize].id {
-            // C# SelfFormingClayPower.AfterBlockCleared.
-            PowerId::SelfFormingClay => {
-                if creature == owner {
-                    let amount = self.powers[p as usize].amount;
-                    self.power_gain_unpowered_block(owner, amount);
-                    self.remove_power(owner, p);
-                }
-            }
-            PowerId::BlockNextTurn => {
-                if creature == owner {
-                    let amount = self.powers[p as usize].amount;
-                    self.power_gain_unpowered_block(owner, amount);
-                    self.powers[p as usize].amount = 0;
-                    if self.cr(owner).power_list().contains(&p) {
-                        self.remove_power(owner, p);
-                    }
-                }
-            }
-            PowerId::ToricToughness => {
-                // powers/remaining_c.py:1622-1635. Each instance carries its own
-                // SetBlock value in payload and decrements independently.
-                if creature == owner {
-                    let block = self.powers[p as usize].payload;
-                    if block > 0 {
-                        self.power_gain_unpowered_block(owner, block);
-                    }
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    if self.powers[p as usize].amount <= 0
-                        && self.cr(owner).power_list().contains(&p)
-                    {
-                        self.remove_power(owner, p);
-                    }
-                }
-            }
-            _ => self.unported("after_block_cleared"),
+        match power_catalog::get(self.powers[p as usize].id).after_block_cleared {
+            Some(run) => run(self, p, owner, creature),
+            None => self.unported("after_block_cleared"),
         }
     }
 
@@ -2780,40 +1055,6 @@ impl Combat {
             index as u8
         };
         self.stun_enemy_with_move(owner, body, Some(follow_up))
-    }
-
-    fn power_set_enemy_state(&mut self, owner: CId, state_id: &str) -> bool {
-        let state = {
-            let Some(ai) = self.cr(owner).ai.as_ref() else {
-                return false;
-            };
-            let Some(index) = ai.def().states.iter().position(|s| s.id == state_id) else {
-                return false;
-            };
-            index as u8
-        };
-        if let Some(ai) = self.cr_mut(owner).ai.as_mut() {
-            // C# MonsterModel.SetMoveImmediate cannot replace an unperformed
-            // must-perform move (including an injected STUNNED).
-            if !ai.can_transition_away(ai.current) {
-                return true;
-            }
-            // C# RollMove after a performed injected stun first selects its
-            // explicit SNORE/SLEEP follow-up, even if WakeUpMove just ran.
-            // Rust's early roll already made precisely that selection.
-            if ai.rolled_stun_follow_up {
-                return true;
-            }
-            // Natural Asleep/Slumber wake: Rust rolled the sleeping move before
-            // AfterSideTurnEnd. C# rolls after WakeUpMove at player StartTurn,
-            // so replace that premature log entry, not append a second roll.
-            ai.log.pop();
-            ai.current = state;
-            ai.next_unset = false;
-            ai.log_selected_move(state);
-            return true;
-        }
-        false
     }
 
     #[inline]
@@ -2847,6 +1088,14 @@ impl Combat {
 
     // ───────────────────────────── value pipelines ─────────────────────────────
 
+    /// CreatureCmd.Damage with neither dealer nor cardSource still calls the
+    /// damage hooks. `deal_damage(None, ...)` itself accepts precomputed loss.
+    pub(crate) fn deal_sourceless_damage(&mut self, target: CId, base: i32, props: Props) {
+        let (damage, fault) = self.query_damage(base, None, Some(target), props, None, None, false);
+        self.apply_query_fault(fault);
+        self.deal_damage(None, target, damage, props);
+    }
+
     /// `hooks.modify_damage` (Hook.ModifyDamageInternal).
     pub fn modify_damage(
         &mut self,
@@ -2857,6 +1106,14 @@ impl Combat {
         card: Option<KRef>,
     ) -> i32 {
         let (amount, fault) = self.query_damage(base, dealer, Some(target), props, card, self.active_card, false);
+        self.apply_query_fault(fault);
+        amount
+    }
+
+    /// Hook.ModifyDamage for a CreatureCmd.Damage without a card source, such as an orb hit.
+    pub(crate) fn modify_sourceless_damage(&mut self, base: i32, dealer: Option<CId>, target: CId,
+        props: Props) -> i32 {
+        let (amount, fault) = self.query_damage(base, dealer, Some(target), props, None, None, false);
         self.apply_query_fault(fault);
         amount
     }
@@ -2913,12 +1170,17 @@ impl Combat {
         }
         for c in self.all_creatures() {
             for p in self.listeners_of(c, Hook::ModifyDamageMultiplicative) {
-                damage *= self.power_damage_multiplicative(p, c, dealer, target, props, source_card, &mut fault);
+                damage = self.apply_power_damage_multiplier(damage, p, c, dealer, target, props, source_card, &mut fault);
             }
         }
         // relic fire: core/hooks.py:162
         for r in 0..self.run.relics.len() {
             damage *= self.query_relic_damage_multiplicative(r, self.run.relics[r].owner, dealer, target, props, card, &mut fault);
+        }
+        // Card listeners after relics (CombatState.IterateHookListeners): WahHammer's own
+        // ModifyDamageMultiplicative when it is the card source.
+        if let Some(k) = source_card {
+            damage *= crate::content::cards_fool::damage_multiplier(self, k, target);
         }
         let mut cap = f64::INFINITY;
         for c in self.all_creatures() {
@@ -2932,6 +1194,19 @@ impl Combat {
         ((damage.floor() as i32).max(0), fault)
     }
 
+    /// ModifyDamageHookType.Cap: keep damage caps without additive/multiplicative hooks.
+    pub(crate) fn cap_damage(&mut self, amount: i32, dealer: Option<CId>, target: CId, props: Props) -> i32 {
+        let mut fault = None;
+        let mut cap = f64::INFINITY;
+        for c in self.all_creatures() {
+            for p in self.listeners_of(c, Hook::ModifyDamageCap) {
+                cap = cap.min(self.power_damage_cap(p, c, dealer, Some(target), props, &mut fault));
+            }
+        }
+        if let Some(reason) = fault { self.unported(reason); }
+        ((amount as f64).min(cap).floor() as i32).max(0)
+    }
+
     /// `cards/ironclad.py:_calculate_untargeted_card_damage` / r7 `modify_damage`
     /// with `target=None`. Target-side listeners are neutral, while dealer/card/relic
     /// modifiers still see the exhausted card as the active source.
@@ -2941,6 +1216,7 @@ impl Combat {
         dealer: CId,
         card: KRef,
     ) -> i32 {
+        use power_catalog::Untargeted;
         if self.cr(dealer).is_dead() && !self.cr(dealer).is_player {
             return 0;
         }
@@ -2954,23 +1230,11 @@ impl Combat {
 
         for c in self.all_creatures() {
             for p in self.listeners_of(c, Hook::ModifyDamageAdditive) {
-                match self.powers[p as usize].id {
-                    PowerId::Strength | PowerId::Vigor | PowerId::Accuracy
-                    | PowerId::PhantomBlades | PowerId::Calcify => {
-                        let mut fault = None;
-                        damage += self.power_damage_additive(p, c, Some(dealer), Some(PLAYER), props,
-                            Some(card), false, &mut fault) as f64;
-                        if let Some(reason) = fault { self.unported(reason); }
+                match power_catalog::get(self.powers[p as usize].id).untargeted_add {
+                    Some(run) => damage += run(self, p, c, dealer, card) as f64,
+                    None if fool_dispatch::is_fool_power(self.powers[p as usize].id) => {
+                        damage += self.fool_damage_additive(p, Some(dealer), props, Some(card)).unwrap_or(0) as f64;
                     }
-                    PowerId::OneForAll => {
-                        if self.cards[card as usize].owner == c
-                            && !self.cards[card as usize].x_cost
-                            && self.modified_card_cost(c, card) == 0
-                        {
-                            damage += self.powers[p as usize].amount as f64;
-                        }
-                    }
-                    PowerId::Tainted => {}
                     _ => self.unported("untargeted damage additive"),
                 }
             }
@@ -2980,18 +1244,17 @@ impl Combat {
         }
         for c in self.all_creatures() {
             for p in self.listeners_of(c, Hook::ModifyDamageMultiplicative) {
-                match self.powers[p as usize].id {
-                    PowerId::Weak | PowerId::Shrink | PowerId::DoubleDamage
-                    | PowerId::Lethality | PowerId::Gigantification => {
+                match power_catalog::get(self.powers[p as usize].id).untargeted_mul {
+                    Untargeted::Query => {
                         let mut fault = None;
-                        damage *= self.power_damage_multiplicative(p, c, Some(dealer), None, props,
+                        damage = self.apply_power_damage_multiplier(damage, p, c, Some(dealer), None, props,
                             Some(card), &mut fault);
                         if let Some(reason) = fault { self.unported(reason); }
                     }
-                    PowerId::Vulnerable | PowerId::Colossus | PowerId::Soar | PowerId::Slow
-                    | PowerId::Flutter | PowerId::Tank | PowerId::Guarded | PowerId::Covered
-                    | PowerId::Intercept | PowerId::Surrounded | PowerId::Tracking
-                    | PowerId::Conqueror | PowerId::Flanking | PowerId::Knockdown | PowerId::Hang => {}
+                    Untargeted::Neutral => {}
+                    _ if fool_dispatch::is_fool_power(self.powers[p as usize].id) => {
+                        damage *= self.fool_damage_multiplicative(p, None, Some(dealer), props, Some(card)).unwrap_or(1.0);
+                    }
                     _ => self.unported("untargeted damage multiplicative"),
                 }
             }
@@ -3002,9 +1265,8 @@ impl Combat {
         // All currently ported caps are target-side and therefore neutral for target=None.
         for c in self.all_creatures() {
             for p in self.listeners_of(c, Hook::ModifyDamageCap) {
-                match self.powers[p as usize].id {
-                    PowerId::HardToKill | PowerId::Intangible => {}
-                    _ => self.unported("untargeted damage cap"),
+                if !power_catalog::get(self.powers[p as usize].id).neutral_untargeted_cap {
+                    self.unported("untargeted damage cap");
                 }
             }
         }
@@ -3023,46 +1285,26 @@ impl Combat {
         preview: bool,
         fault: &mut Option<&'static str>,
     ) -> i32 {
-        let pw = &self.powers[p as usize];
-        match pw.id {
-            PowerId::Strength => {
-                if dealer == Some(owner) && props.is_powered_attack() {
-                    pw.amount
-                } else {
-                    0
-                }
-            }
-            PowerId::Vigor => {
-                let tracked_depth = self.power_private_int(owner, PowerId::Vigor, 1);
-                if dealer == Some(owner)
-                    && props.is_powered_attack()
-                    // C# VigorPower.ModifyDamageAdditive also applies when
-                    // commandToModify is null (intent/read-only previews).
-                    && (tracked_depth == 0 || tracked_depth == self.attack_stack.len() as i32)
-                {
-                    self.powers[p as usize].amount
-                } else {
-                    0
-                }
-            }
-            PowerId::Tainted => {
-                // powers/tainted.py TaintedPower.modify_damage_additive.
-                if target == Some(owner) && props.is_powered_attack() {
-                    pw.amount
-                } else {
-                    0
-                }
-            }
-            _ => {
-                if let Some(v) = self.chars_damage_additive(p, owner, dealer, target.unwrap_or(PLAYER), props, source_card)
-                    .or_else(|| self.defect_damage_additive(p, owner, dealer, props, source_card, preview, fault))
-                {
+        match power_catalog::get(self.powers[p as usize].id).damage_additive {
+            Some(run) => run(self, p, owner, dealer, target, props, source_card, preview, fault),
+            None => {
+                if let Some(v) = self.fool_damage_additive(p, dealer, props, source_card) {
                     return v;
                 }
                 fault.get_or_insert("damage additive");
                 0
-            }
+            },
         }
+    }
+
+    fn apply_power_damage_multiplier(&self, damage: f64, p: PRef, owner: CId,
+        dealer: Option<CId>, target: Option<CId>, props: Props, card: Option<KRef>,
+        fault: &mut Option<&'static str>) -> f64 {
+        if self.powers[p as usize].id == PowerId::Shrink {
+            // Apply the decimal percentage before division, so 90 * 7 / 10 stays 63.
+            return if dealer == Some(owner) && props.is_powered_attack() { damage * 7.0 / 10.0 } else { damage };
+        }
+        damage * self.power_damage_multiplicative(p, owner, dealer, target, props, card, fault)
     }
 
     fn power_damage_multiplicative(
@@ -3075,129 +1317,17 @@ impl Combat {
         source_card: Option<KRef>,
         fault: &mut Option<&'static str>,
     ) -> f64 {
-        let id = self.powers[p as usize].id;
-        match id {
-            PowerId::Vulnerable => {
-                if target == Some(owner) && props.is_powered_attack() {
-                    let mut m = VULNERABLE_MULTIPLIER;
-                    // VulnerablePower.ModifyDamageMultiplicative calls PaperPhrog,
-                    // then dealer (or PetOwner) Cruelty, then Debilitate. PaperPhrog
-                    // belongs to the dealer's Player, not an attacking pet's owner.
-                    // VulnerablePower.ModifyDamageMultiplicative looks up
-                    // dealer.Player.GetRelic<PaperPhrog>(), not any party relic.
-                    if let Some(dealer) = dealer
-                        && self.players.is_player(dealer) && target != Some(dealer)
-                        && self.query_relic_owner_has_enabled(dealer, RelicId::PaperPhrog, fault)
-                    {
-                        m += 0.25;
-                    }
-                    if let Some(cr) = dealer.and_then(|d| self.find_power(d, PowerId::Cruelty)
-                        .or_else(|| self.cr(d).pet_owner.and_then(|o| self.find_power(o, PowerId::Cruelty))))
-                    {
-                        m += self.powers[cr as usize].amount as f64 / 100.0;
-                    }
-                    if self.has_power(owner, PowerId::Debilitate) {
-                        m += m - 1.0;
-                    }
-                    m
-                } else {
-                    1.0
-                }
-            }
-            PowerId::Weak => {
-                if dealer == Some(owner) && props.is_powered_attack() {
-                    // Keep these C# decimal percentages integral until the final
-                    // division: 60% with Debilitate is 20%, not 19.999...%.
-                    let mut percent = WEAK_MULTIPLIER * 100.0;
-                    // WeakPower.cs:36 -> PaperKrane.cs:16: target.Player's relic,
-                    // not the weakened dealer's relic or a pet owner's inventory.
-                    if let Some(target) = target
-                        && self.players.is_player(target)
-                        && self.query_relic_owner_has_enabled(target, RelicId::PaperKrane, fault) {
-                        percent -= 15.0;
-                    }
-                    if self.has_power(owner, PowerId::Debilitate) {
-                        // Models/Powers/DebilitatePower.cs:39.
-                        percent -= 100.0 - percent;
-                    }
-                    percent / 100.0
-                } else {
-                    1.0
-                }
-            }
-            // powers/common.py ShrinkPower.modify_damage_multiplicative
-            PowerId::Shrink => {
-                if dealer == Some(owner) && props.is_powered_attack() { 0.7 } else { 1.0 }
-            }
-            PowerId::Colossus => {
-                if target == Some(owner)
-                    && props.is_powered_attack()
-                    && dealer.is_some_and(|d| self.has_power(d, PowerId::Vulnerable))
-                {
-                    0.5
-                } else {
-                    1.0
-                }
-            }
-            PowerId::Soar => {
-                if target == Some(owner) && props.is_powered_attack() {
-                    0.5
-                } else {
-                    1.0
-                }
-            }
-            PowerId::Slow => {
-                if target == Some(owner) && props.is_powered_attack() {
-                    1.0 + 0.1 * self.powers[p as usize].vars[0] as f64
-                } else {
-                    1.0
-                }
-            }
-            PowerId::Flutter => {
-                if target == Some(owner) && props.is_powered_attack() { 0.5 } else { 1.0 }
-            }
-            PowerId::Tank => {
-                if target == Some(owner) && props.is_powered_attack() { 1.5 } else { 1.0 }
-            }
-            // C# GuardedPower.ModifyDamageMultiplicative.
-            PowerId::Guarded => {
-                if target == Some(owner) && props.is_powered_attack() { 0.5 } else { 1.0 }
-            }
-            // C# CoveredPower/InterceptPower.ModifyDamageMultiplicative.
-            PowerId::Covered => {
-                if target == Some(owner) && props.is_powered_attack() { 0.0 } else { 1.0 }
-            }
-            PowerId::Intercept => {
-                if target == Some(owner) && props.is_powered_attack() {
-                    (self.powers[p as usize].vars[0].count_ones() + 1) as f64
-                } else { 1.0 }
-            }
-            // powers/monster.py:1188-1206 SurroundedPower.modify_damage_multiplicative.
-            PowerId::Surrounded => {
-                if target != Some(owner) {
-                    return 1.0;
-                }
-                let Some(dealer) = dealer else { return 1.0 };
-                let facing_left = self.power_private_int(owner, PowerId::Surrounded, 0) != 0;
-                let from_behind = if facing_left {
-                    self.has_power(dealer, PowerId::BackAttackRight)
-                } else {
-                    self.has_power(dealer, PowerId::BackAttackLeft)
-                };
-                if from_behind { 1.5 } else { 1.0 }
-            }
-            _ => {
-                if let Some(v) = self.chars_damage_multiplicative(p, owner, dealer, target, props, source_card) {
-                    return v;
-                }
-                if target.is_none() && id == PowerId::Conqueror { return 1.0; }
-                if let Some(target) = target
-                    && let Some(v) = self.regent_damage_multiplicative(p, owner, target, props, source_card) {
+        let hooks = power_catalog::get(self.powers[p as usize].id);
+        match hooks.damage_multiplicative {
+            Some(run) => run(self, p, owner, dealer, target, props, source_card, fault),
+            None => {
+                if target.is_none() && hooks.untargeted_mul == power_catalog::Untargeted::Neutral { return 1.0; }
+                if let Some(v) = self.fool_damage_multiplicative(p, target, dealer, props, source_card) {
                     return v;
                 }
                 fault.get_or_insert("damage multiplicative");
                 1.0
-            }
+            },
         }
     }
 
@@ -3210,27 +1340,12 @@ impl Combat {
         _props: Props,
         fault: &mut Option<&'static str>,
     ) -> f64 {
-        match self.powers[p as usize].id {
-            PowerId::HardToKill => {
-                if target == Some(owner) {
-                    self.powers[p as usize].amount as f64
-                } else {
-                    f64::INFINITY
-                }
-            }
-            PowerId::Intangible => {
-                if target != Some(owner) {
-                    f64::INFINITY
-                } else {
-                    // IntangiblePower.cs:42 caps damage at 1 BEFORE block.
-                    // TheBoot.cs:26 raises only final nonzero HP loss later.
-                    1.0
-                }
-            }
-            _ => {
+        match power_catalog::get(self.powers[p as usize].id).damage_cap {
+            Some(run) => run(self, p, owner, dealer, target, fault),
+            None => {
                 fault.get_or_insert("damage cap");
                 f64::INFINITY
-            }
+            },
         }
     }
 
@@ -3242,12 +1357,19 @@ impl Combat {
         props: Props,
         card: Option<KRef>,
     ) -> i32 {
-        let (result, modified, modified_relics, fault) = self.query_block(base, target, props, card);
+        // A real gain from a card inside its own play carries that CardPlay
+        // (CreatureCmd.GainBlock(.., cardPlay)); any other gain carries none.
+        let play = card.map_or(0, |k| self.fool_play_id(k));
+        let (result, modified, modified_relics, fault) = self.query_block(base, target, props, card, play);
         self.apply_query_fault(fault);
+        self.fool_mark_block_bonus(props, card, play);
         if modified {
             for c in self.all_creatures() {
                 for p in self.listeners_of(c, Hook::AfterModifyingBlockAmount) {
-                    if self.powers[p as usize].id != PowerId::Fasten { self.unported("after_modifying_block_amount"); }
+                    match power_catalog::get(self.powers[p as usize].id).after_modifying_block {
+                        Some(run) => run(self, p, c),
+                        None => self.unported("after_modifying_block_amount"),
+                    }
                 }
             }
             for r in modified_relics { self.relic_after_modifying_block(r, self.run.relics[r].owner, result, card); }
@@ -3255,9 +1377,10 @@ impl Combat {
         result
     }
 
-    /// BlockVar.UpdatePreview does not execute AfterModifyingBlock callbacks.
+    /// BlockVar.UpdatePreview does not execute AfterModifyingBlock callbacks and passes
+    /// cardPlay = null, even while the source card's own play is suspended.
     pub fn preview_block(&self, base: i32, target: CId, props: Props, card: Option<KRef>) -> Result<i32, &'static str> {
-        let (amount, _, _, fault) = self.query_block(base, target, props, card);
+        let (amount, _, _, fault) = self.query_block(base, target, props, card, 0);
         match fault { Some(reason) => Err(reason), None => Ok(amount) }
     }
 
@@ -3271,7 +1394,8 @@ impl Combat {
         base as f64 + crate::card::enchant::block_additive(&self.cards[k as usize], props) as f64
     }
 
-    fn query_block(&self, base: i32, target: CId, props: Props, card: Option<KRef>)
+    /// Hook.ModifyBlock; `play` is the C# CardPlay identity (0 = null).
+    fn query_block(&self, base: i32, target: CId, props: Props, card: Option<KRef>, play: i32)
         -> (i32, bool, ArrayVec<usize, 32>, Option<&'static str>) {
         let mut fault = None;
         let mut block = base as f64;
@@ -3282,7 +1406,7 @@ impl Combat {
         let mut modified = false;
         for c in self.all_creatures() {
             for p in self.listeners_of(c, Hook::ModifyBlockAdditive) {
-                let d = self.power_block_additive(p, c, target, props, card, &mut fault);
+                let d = self.power_block_additive(p, c, target, props, card, play, &mut fault);
                 block += d as f64;
                 modified |= d != 0;
             }
@@ -3328,38 +1452,15 @@ impl Combat {
         target: CId,
         props: Props,
         card: Option<KRef>,
+        play: i32,
         fault: &mut Option<&'static str>,
     ) -> i32 {
-        let pw = &self.powers[p as usize];
-        match pw.id {
-            // C# FastenPower.ModifyBlockAdditive also permits powered monster-move block.
-            PowerId::Fasten => {
-                if target == owner && props.is_powered_block()
-                    && card.is_none_or(|k| self.cards[k as usize].has_tag(CardTag::Defend))
-                {
-                    pw.amount
-                } else {
-                    0
-                }
-            }
-            PowerId::Dexterity => {
-                if let Some(k) = card {
-                    if self.cards[k as usize].owner != owner {
-                        return 0;
-                    }
-                } else if target != owner {
-                    return 0;
-                }
-                if !props.is_powered_block() {
-                    0
-                } else {
-                    pw.amount
-                }
-            }
-            _ => {
+        match power_catalog::get(self.powers[p as usize].id).block_additive {
+            Some(run) => run(self, p, owner, target, props, card, play, fault),
+            None => {
                 fault.get_or_insert("block additive");
                 0
-            }
+            },
         }
     }
 
@@ -3372,120 +1473,29 @@ impl Combat {
         card: Option<KRef>,
         fault: &mut Option<&'static str>,
     ) -> f64 {
-        match self.powers[p as usize].id {
-            PowerId::Frail => {
-                if target == owner && props.is_powered_block() {
-                    FRAIL_MULTIPLIER
-                } else {
-                    1.0
-                }
-            }
-            PowerId::NoBlock => {
-                if target == owner && props.is_powered_block() && card.is_some() {
-                    0.0
-                } else {
-                    1.0
-                }
-            }
-            PowerId::Unmovable => {
-                if self.cr(target).side == Side::Enemy || !props.is_card_or_monster_move() {
-                    return 1.0;
-                }
-                if card.is_some_and(|k| self.cards[k as usize].owner != owner) {
-                    return 1.0;
-                }
-                let exclude = self.card_play_token(card);
-                let count = self
-                    .hist
-                    .block_this_turn
-                    .iter()
-                    .filter(|ev| {
-                        ev.target == target
-                            && ev.props.is_card_or_monster_move()
-                            && ev.play_token != exclude
-                    })
-                    .count() as i32;
-                if count < self.powers[p as usize].amount {
-                    2.0
-                } else {
-                    1.0
-                }
-            }
-            _ => {
-                if let Some(v) = self.chars_block_multiplicative(p, owner, target) {
-                    return v;
-                }
-                fault.get_or_insert("block multiplicative");
-                1.0
-            }
-        }
-    }
-
-    fn galvanic_afflict_card(&mut self, k: KRef) {
-        if self.cards[k as usize].card_type != CardType::Power {
-            return;
-        }
-        match self.cards[k as usize].cv.affliction {
+        match power_catalog::get(self.powers[p as usize].id).block_multiplicative {
+            Some(run) => run(self, p, owner, target, props, card, fault),
             None => {
-                self.cards[k as usize].cv.affliction = Some(CardAffliction::Galvanized);
-                self.cards[k as usize].cv.affliction_amount = 0;
-            }
-            Some(CardAffliction::Galvanized) => {}
-            Some(_) => {}
+                    fault.get_or_insert("block multiplicative");
+                1.0
+            },
         }
     }
 
     fn power_after_combat_end(&mut self, p: PRef, owner: CId) {
-        match self.powers[p as usize].id {
-            PowerId::ForbiddenGrimoire => {
-                // ForbiddenGrimoirePower.AfterCombatEnd: one owned CardRemovalReward
-                // per Amount, at this listener's position, not an immediate deck mutation.
-                for _ in 0..self.powers[p as usize].amount {
-                    self.end_rewards.push(EndReward::CardRemoval { owner });
-                }
-            }
-            PowerId::Improvement => {
-                if owner != PLAYER {
-                    return;
-                }
-                let amount = self.powers[p as usize].amount.max(0);
-                let mut candidates = Vec::new();
-                for i in 0..self.run.deck.len() {
-                    if self.run.is_deck_card_upgradable(i) {
-                        candidates.push(i);
-                    }
-                }
-                for _ in 0..amount {
-                    if candidates.is_empty() {
-                        break;
-                    }
-                    let pick = self
-                        .run
-                        .rngs
-                        .combat_card_selection
-                        .choice_index(candidates.len());
-                    let deck_index = candidates.remove(pick);
-                    self.run.upgrade_deck_card(deck_index);
-                }
-            }
-            // C# RoyaltiesPower.AfterCombatEnd: room.AddExtraReward(GoldReward(Amount)).
-            PowerId::Royalties => {
-                let amount = self.powers[p as usize].amount.max(0);
-                if owner == PLAYER {
-                    self.run.extra_gold_reward += amount;
-                } else {
-                    self.players[owner].extra_gold_reward += amount;
-                }
-                self.end_rewards.push(EndReward::Gold { owner, amount });
-            }
-            _ => self.unported("after_combat_end"),
+        match power_catalog::get(self.powers[p as usize].id).after_combat_end {
+            Some(run) => run(self, p, owner),
+            None => self.unported("after_combat_end"),
         }
     }
 
     /// C# Hook.ModifyHpLost: BeforeOsty runs on the original target; AfterOsty
     /// runs on the redirected receiver and again on the original target's overkill.
+    /// Powers that changed the amount are added to `modifiers`, the listeners
+    /// ApplyDamageResults later calls AfterModifyingHpLost... on.
     pub(crate) fn modify_hp_lost_phase(
         &mut self, amount: i32, target: CId, dealer: Option<CId>, _props: Props, before: bool,
+        card_source: Option<KRef>, modifiers: &mut Vec<PRef>,
     ) -> i32 {
         let mut result = amount.max(0);
         for hook in [
@@ -3498,44 +1508,12 @@ impl Combat {
             }
             for c in self.all_creatures() {
                 for p in self.listeners_of(c, hook) {
-                    match (hook, self.powers[p as usize].id) {
-                        (Hook::ModifyHpLostBeforeOstyLate, PowerId::HardenedShell) => {
-                            if target == c && result != 0 {
-                                let remaining = (self.powers[p as usize].amount
-                                    - self.powers[p as usize].vars[0])
-                                    .max(0);
-                                result = result.min(remaining);
-                            }
-                        }
-                        (Hook::ModifyHpLost, PowerId::Intangible) => {
-                            if target == c && result != 0 {
-                                // IntangiblePower.cs:19: always one; Boot is
-                                // a distinct, subsequent AfterOstyLate modifier.
-                                result = result.min(1);
-                            }
-                        }
-                        // SlipperyPower.ModifyHpLostAfterOsty: hp loss of 1 or more becomes 1,
-                        // after block and for every damage source (orbs included).
-                        (Hook::ModifyHpLost, PowerId::Slippery) => {
-                            if target == c && result >= 1 {
-                                result = 1;
-                            }
-                        }
-                        (Hook::ModifyHpLostLate, PowerId::Buffer) => {
-                            if target == c
-                                && result > 0
-                                && self.powers[p as usize].amount > 0
-                            {
-                                self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                                result = 0;
-                                if self.powers[p as usize].amount <= 0
-                                    && self.cr(c).power_list().contains(&p)
-                                {
-                                    self.remove_power(c, p);
-                                }
-                            }
-                        }
-                        _ => self.unported("modify_hp_lost"),
+                    if let Some(run) = power_catalog::get(self.powers[p as usize].id).hp_lost {
+                        let before_modifier = result;
+                        result = run(self, p, c, target, hook, result, card_source);
+                        if result != before_modifier { modifiers.push(p); }
+                    } else {
+                        self.unported("modify_hp_lost");
                     }
                 }
             }
@@ -3554,22 +1532,37 @@ impl Combat {
         result.max(0)
     }
 
+    /// Hook.AfterModifyingHpLostAfterOsty inside ApplyDamageResults. BufferPower is its only
+    /// listener with an effect (PowerCmd.Decrement); the others only Flash.
+    pub(crate) fn after_modifying_hp_lost_after_osty(&mut self, modifiers: &[PRef]) {
+        for &p in modifiers {
+            if self.powers[p as usize].id != PowerId::Buffer { continue; }
+            let owner = self.powers[p as usize].owner;
+            if !self.cr(owner).power_list().contains(&p) { continue; }
+            self.set_recorded_power_amount(p, self.powers[p as usize].amount - 1);
+            if self.powers[p as usize].amount <= 0 && self.cr(owner).power_list().contains(&p) {
+                self.remove_power(owner, p);
+            }
+        }
+    }
+
     pub fn modify_hand_draw(&mut self, base: i32, owner: CId) -> i32 {
         let mut draw = base;
+        let mut remove_after: SmallVec<[PRef; 2]> = SmallVec::new();
         // powers (r7 hooks.modify_hand_draw), then relics; late stage the same.
         for p in self.listeners_of(owner, Hook::ModifyHandDraw) {
-            draw = match self.powers[p as usize].id {
-                PowerId::DrawCardsNextTurn => draw + self.powers[p as usize].amount,
-                PowerId::MindRot => (draw - self.powers[p as usize].amount).max(0),
-                PowerId::Clarity => draw + 1,
-                _ => match self.chars_modify_hand_draw(p, draw).or_else(|| self.defect_modify_hand_draw(p, draw)) {
-                    Some(v) => v,
-                    None => {
-                        self.unported("modify_hand_draw");
-                        draw
-                    }
-                },
-            };
+            if let Some(run) = power_catalog::get(self.powers[p as usize].id).hand_draw {
+                let (next, remove) = run(self, p, draw);
+                if remove { remove_after.push(p); }
+                draw = next;
+            } else if let Some(next) = self.chars_modify_hand_draw(p, draw)
+                .or_else(|| self.defect_modify_hand_draw(p, draw))
+                .or_else(|| self.fool_modify_hand_draw(p, owner, draw))
+            {
+                draw = next;
+            } else {
+                self.unported("modify_hand_draw");
+            }
         }
         let mut changed = ArrayVec::<usize, 32>::new();
         // relic fire: core/hooks.py:522
@@ -3591,6 +1584,9 @@ impl Combat {
                 if changed.len() < changed.capacity() { changed.push(r); } else { self.unported("too many draw modifiers"); }
             }
         }
+        for p in remove_after {
+            if self.cr(owner).power_list().contains(&p) { self.remove_power(owner, p); }
+        }
         // relic fire: core/hooks.py:522
         for r in changed { self.relic_after_modifying_hand_draw(r, owner); }
         draw.max(0)
@@ -3600,14 +1596,12 @@ impl Combat {
     pub fn max_energy(&mut self, owner: CId) -> i32 {
         let mut energy = self.players[owner].base_max_energy;
         for p in self.listeners_of(owner, Hook::ModifyMaxEnergy) {
-            energy = match self.powers[p as usize].id {
-                // Models/Powers/DemesnePower.ModifyMaxEnergy.
-                PowerId::Pyre | PowerId::Demesne | PowerId::Friendship => energy + self.powers[p as usize].amount,
-                PowerId::WasteAway => energy - self.powers[p as usize].amount,
-                _ => {
+            energy = match power_catalog::get(self.powers[p as usize].id).max_energy {
+                Some(run) => run(self, p, energy),
+                None => {
                     self.unported("modify_max_energy");
                     energy
-                }
+                },
             };
         }
         // relic fire: core/hooks.py:565 (after power modifiers)
@@ -3622,58 +1616,9 @@ impl Combat {
     /// `TryModifyEnergyCostInCombatLate` (Corruption, FreeAttack/Skill/Power). Relics follow
     /// each pass (`relic_modify_card_cost`).
     pub fn modify_card_cost(&self, owner: CId, k: KRef, mut cost: i32, late: bool) -> i32 {
-        let card_owner = self.cards[k as usize].owner;
-        let card_type = self.cards[k as usize].card_type;
         for &p in &self.cr(owner).powers {
-            let amount = self.powers[p as usize].amount;
-            let modified = match (self.powers[p as usize].id, late) {
-                // Models/Powers/BorrowedTimePower.TryModifyEnergyCostInCombat.
-                (PowerId::BorrowedTime, false) if card_owner == owner => Some(cost + amount),
-                // Models/Powers/VeilpiercerPower.TryModifyEnergyCostInCombatLate:
-                // only Ethereal cards actually in the owner's hand or play pile.
-                (PowerId::Veilpiercer, true) if card_owner == owner
-                    && self.cards[k as usize].is_ethereal()
-                    && (self.players[owner].hand.contains(&k) || self.players[owner].play.contains(&k)) =>
-                {
-                    Some(0)
-                }
-                (PowerId::Corruption, true) if card_owner == owner && card_type == CardType::Skill => {
-                    Some(0)
-                }
-                (PowerId::Curious, false)
-                    if card_owner == owner && card_type == CardType::Power && cost > 0 =>
-                {
-                    Some((cost - amount).max(0))
-                }
-                (PowerId::FreeAttack, true)
-                    if amount > 0 && card_owner == owner && card_type == CardType::Attack =>
-                {
-                    Some(0)
-                }
-                // c1: powers/card_play_effects.py:684-690
-                (PowerId::FreeSkill, true)
-                    if amount > 0 && card_owner == owner && card_type == CardType::Skill =>
-                {
-                    Some(0)
-                }
-                // c2: powers/card_play_effects.py FreePowerPower
-                (PowerId::FreePower, true)
-                    if amount > 0 && card_owner == owner && card_type == CardType::Power
-                        && (self.players[owner].hand.contains(&k) || self.players[owner].play.contains(&k)) =>
-                {
-                    Some(0)
-                }
-                // C# VoidFormPower.TryModifyEnergyCostInCombatLate
-                (PowerId::VoidForm, true) if self.void_form_covers(p, owner, k) => Some(0),
-                (PowerId::Tangled, false)
-                    if card_owner == owner
-                        && card_type == CardType::Attack
-                        && self.cards[k as usize].cv.affliction == Some(CardAffliction::Entangled) =>
-                {
-                    Some(cost + amount)
-                }
-                _ => None,
-            };
+            let modified = power_catalog::get(self.powers[p as usize].id).card_cost
+                .and_then(|run| run(self, p, owner, k, cost, late));
             if let Some(modified) = modified {
                 // CardEnergyCost.GetWithModifiers clamps once after the whole global
                 // pipeline. Curious's own clamp above is part of that power's C# method.
@@ -3694,52 +1639,12 @@ impl Combat {
         pile: PileKind,
         pos: PilePos,
     ) -> (PileKind, PilePos) {
-        let card_owner = self.cards[k as usize].owner;
-        let card_type = self.cards[k as usize].card_type;
-        match self.powers[p as usize].id {
-            PowerId::Nostalgia => {
-                // C# NostalgiaPower.ModifyCardPlayResultLocation; CardModel.OnPlayWrapper
-                // computes the location before recording the current play's starts/repeats.
-                let started = self.hist.play_start_cards.iter().filter(|&&q| {
-                    let card = &self.cards[q as usize];
-                    card.owner == owner && matches!(card.card_type, CardType::Attack | CardType::Skill)
-                }).count();
-                if card_owner == owner && matches!(card_type, CardType::Attack | CardType::Skill)
-                    && pile == PileKind::Discard && (started as i32) < self.powers[p as usize].amount
-                {
-                    (PileKind::Draw, PilePos::Top)
-                } else {
-                    (pile, pos)
-                }
-            }
-            // c2: remaining_a.py FeralPower: a 0-energy Attack returns to the top of the hand
-            // until `amount` of them did this turn (vars[0] = zero-cost attacks returned).
-            PowerId::Feral => {
-                let pw = &self.powers[p as usize];
-                if card_owner == owner && card_type == CardType::Attack && energy_value == 0 && pw.vars[0] < pw.amount {
-                    (PileKind::Hand, PilePos::Top)
-                } else {
-                    (pile, pos)
-                }
-            }
-            PowerId::Corruption => {
-                if card_owner == owner && card_type == CardType::Skill {
-                    (PileKind::Exhaust, pos)
-                } else {
-                    (pile, pos)
-                }
-            }
-            PowerId::Rebound => {
-                if card_owner == owner && pile == PileKind::Discard {
-                    (PileKind::Draw, PilePos::Top)
-                } else {
-                    (pile, pos)
-                }
-            }
-            _ => {
+        match power_catalog::get(self.powers[p as usize].id).modify_card_play_result {
+            Some(run) => run(self, p, owner, k, energy_value, pile, pos),
+            None => {
                 self.unported("modify_card_play_result_pile_type_and_position");
                 (pile, pos)
-            }
+            },
         }
     }
 
@@ -3751,17 +1656,9 @@ impl Combat {
         _pile: PileKind,
         _pos: PilePos,
     ) {
-        match self.powers[p as usize].id {
-            // C# NostalgiaPower.AfterModifyingCardPlayResultLocation only flashes.
-            PowerId::Nostalgia => {}
-            PowerId::Rebound => {
-                self.powers[p as usize].amount -= 1;
-                if self.powers[p as usize].amount <= 0 {
-                    self.remove_power(owner, p);
-                }
-            }
-            PowerId::Feral => self.powers[p as usize].vars[0] += 1,
-            _ => self.unported("after_modifying_card_play_result_pile_or_position"),
+        match power_catalog::get(self.powers[p as usize].id).after_modifying_card_play_result {
+            Some(run) => run(self, p, owner),
+            None => self.unported("after_modifying_card_play_result_pile_or_position"),
         }
     }
 
@@ -3803,87 +1700,30 @@ impl Combat {
     }
 
     fn power_modify_card_play_count(&mut self, p: PRef, owner: CId, k: KRef, count: i32) -> i32 {
-        match self.powers[p as usize].id {
-            // C# TagTeamPower.ModifyCardPlayCount: another player's enemy-targeted
-            // attack consumes each applicable instance; all-enemy attacks need no target.
-            PowerId::TagTeam => {
-                if self.cards[k as usize].card_type == CardType::Attack
-                    && Some(self.cards[k as usize].owner) != self.powers[p as usize].applier
-                    && match self.card_target_type(k) {
-                        TargetType::AnyEnemy => self.active_target == Some(owner),
-                        TargetType::AllEnemies => true,
-                        _ => false,
-                    }
-                {
-                    count + self.powers[p as usize].amount
-                } else {
-                    count
-                }
-            }
-            PowerId::OneTwoPunch => {
-                if self.powers[p as usize].amount > 0
-                    && self.cards[k as usize].owner == owner
-                    && self.cards[k as usize].card_type == CardType::Attack
-                {
-                    count + 1
-                } else {
-                    count
-                }
-            }
-            PowerId::Duplication => {
-                if self.powers[p as usize].amount > 0 && self.cards[k as usize].owner == owner {
-                    count + 1
-                } else {
-                    count
-                }
-            }
-            _ => {
-                if let Some(v) = self.chars_modify_card_play_count(p, owner, k, count)
-                    .or_else(|| self.defect_modify_card_play_count(p, owner, k, count))
+        match power_catalog::get(self.powers[p as usize].id).modify_card_play_count {
+            Some(run) => run(self, p, owner, k, count),
+            None => {
+                if let Some(v) = self.defect_modify_card_play_count(p, owner, k, count)
+                    .or_else(|| self.fool_modify_play_count(p, k, count))
                 {
                     return v;
                 }
                 self.unported("modify_card_play_count");
                 count
-            }
+            },
         }
     }
 
     fn power_after_modifying_card_play_count(&mut self, p: PRef, owner: CId, k: KRef) {
-        match self.powers[p as usize].id {
-            // C# TagTeamPower.AfterModifyingCardPlayCount removes this instance.
-            PowerId::TagTeam => self.remove_power(owner, p),
-            PowerId::OneTwoPunch => {
-                if self.powers[p as usize].amount > 0
-                    && self.cards[k as usize].owner == owner
-                    && self.cards[k as usize].card_type == CardType::Attack
-                {
-                    self.set_recorded_power_amount(p,self.powers[p as usize].amount-1);
-                    if self.powers[p as usize].amount <= 0 {
-                        self.remove_power(owner, p);
-                    }
-                }
-            }
-            PowerId::Duplication => {
-                if self.powers[p as usize].amount > 0 && self.cards[k as usize].owner == owner {
-                    self.creature_apply_power(
-                        owner,
-                        PowerId::Duplication,
-                        -1,
-                        Some(owner),
-                        None,
-                        false,
-                        false,
-                    );
-                }
-            }
-            _ => {
-                if !self.chars_after_modifying_card_play_count(p, owner, k)
-                    && !self.defect_after_modifying_card_play_count(p, owner, k)
+        match power_catalog::get(self.powers[p as usize].id).after_modifying_card_play_count {
+            Some(run) => run(self, p, owner, k),
+            None => {
+                if !self.defect_after_modifying_card_play_count(p, owner, k)
+                    && !self.fool_after_modifying_play_count(p)
                 {
                     self.unported("after_modifying_card_play_count");
                 }
-            }
+            },
         }
     }
 
@@ -3940,14 +1780,11 @@ impl Combat {
 
     pub fn should_draw(&mut self, owner: CId, from_hand_draw: bool) -> bool {
         for p in self.listeners_of(owner, Hook::ShouldDraw) {
-            match self.powers[p as usize].id {
-                PowerId::NoDraw => {
-                    if !from_hand_draw {
-                        return false;
-                    }
-                }
-                _ => self.unported("should_draw"),
-            }
+            let allowed = match power_catalog::get(self.powers[p as usize].id).should_draw {
+                Some(run) => run(from_hand_draw),
+                None => { self.unported("should_draw"); true }
+            };
+            if !allowed { return false; }
         }
         // relic fire: core/hooks.py:762
         for r in 0..self.run.relics.len() {
@@ -3972,32 +1809,14 @@ impl Combat {
         }
     }
 
-    /// C# BurrowedPower.AfterBlockBroken only stuns a Tunneler, not another creature
-    /// granted this power (e.g. via an enemy buff). StillDizzyMove is animation-only.
-    pub(crate) fn power_after_block_broken(&mut self, owner: CId) {
-        let Some(p) = self.find_power(owner, PowerId::Burrowed) else {
-            return;
-        };
-        if !self.cr(owner).ai.as_ref().is_some_and(|ai| ai.kind == MonsterKind::Tunneler) {
-            return;
-        }
-        // C# Creature.StunInternal is a no-op on a dead monster; power removal still runs.
-        if self.cr(owner).is_alive() && !self.power_stun_enemy_with_follow_up(owner, "BITE_MOVE", crate::monster::StunMove::Nothing) {
-            self.unported("burrowed block-broken stun");
-        }
-        self.remove_power(owner, p);
-    }
-
     pub fn should_flush(&mut self, owner: CId) -> bool {
         for c in self.all_creatures() {
             for p in self.listeners_of(c, Hook::ShouldFlush) {
-                match self.powers[p as usize].id {
-                    // WellLaidPlansPower.cs:12-19: only Owner.Player skips
-                    // the whole flush; no retain-count callback or selector.
-                    PowerId::RetainHand | PowerId::WellLaidPlans if c == owner => return false,
-                    PowerId::RetainHand | PowerId::WellLaidPlans => {}
-                    _ => self.unported("should_flush"),
-                }
+                let allowed = match power_catalog::get(self.powers[p as usize].id).should_flush {
+                    Some(run) => run(c, owner),
+                    None => { self.unported("should_flush"); true }
+                };
+                if !allowed { return false; }
             }
         }
         // relic fire: core/hooks.py should_flush (relics after powers)
@@ -4011,39 +1830,11 @@ impl Combat {
 
     /// Optional power playability methods used by r7 `hooks.should_play`.
     pub fn powers_allow_card_play(&self, k: KRef) -> bool {
-        let card_owner = self.cards[k as usize].owner;
-        let card_type = self.cards[k as usize].card_type;
-        if self.cards[k as usize].bound
-            && self.find_power(card_owner, PowerId::ChainsOfBinding).is_some()
-            && self.power_private_int(card_owner, PowerId::ChainsOfBinding, 1) != 0
-        {
-            return false;
-        }
-        if self.cards[k as usize].cv.affliction == Some(CardAffliction::Ringing)
-            && self.find_power(card_owner, PowerId::Ringing).is_some()
-            && self.hist.play_starts_this_turn > 0
-        {
-            return false;
-        }
-        if let Some(sloth) = self.find_power(card_owner, PowerId::Sloth) {
-            // SlothPower counts the owner's plays in BeforeCardPlayed (each play start, so a
-            // Havoc/Cascade card auto-played mid-effect already sees its parent counted).
-            let played = self.powers[sloth as usize].vars[0];
-            if played >= self.powers[sloth as usize].amount {
-                return false;
-            }
-        }
-        if card_type != CardType::Skill {
-            return true;
-        }
-        if self.has_power(card_owner,PowerId::Smoggy)
-            && self.cards[k as usize].cv.affliction == Some(CardAffliction::Smog)
-        {
-            return false;
-        }
-        // Relic vetoes are `relic_should_play` in `can_play_card`; ShouldFlush (Runic Pyramid,
-        // Ringing Triangle) only decides the end-of-turn hand discard.
-        true
+        if !self.fool_should_play(k) { return false; }
+        let owner = self.cards[k as usize].owner;
+        [PowerId::ChainsOfBinding, PowerId::Ringing, PowerId::Sloth, PowerId::Smoggy].into_iter().all(|id| {
+            self.find_power(owner, id).is_none_or(|p| (power_catalog::get(id).allows_play)(self, p, owner, k))
+        })
     }
 
     /// `block_clear_preventer`.
@@ -4051,17 +1842,11 @@ impl Combat {
         let mut should_clear = true;
         for o in self.all_creatures() {
             for p in self.listeners_of(o, Hook::ShouldClearBlock) {
-                match self.powers[p as usize].id {
-                    PowerId::Barricade | PowerId::Burrowed => {
-                        if o == c {
-                            should_clear = false;
-                        }
-                    }
-                    _ => match self.chars_should_clear_block(p, o, c) {
-                        Some(false) => should_clear = false,
-                        Some(true) => {}
-                        None => self.unported("should_clear_block"),
-                    },
+                match power_catalog::get(self.powers[p as usize].id).clear_block
+                    .map(|run| run(o, c)).or_else(|| self.chars_should_clear_block(p, o, c)) {
+                    Some(false) => should_clear = false,
+                    Some(true) => {}
+                    None => self.unported("should_clear_block"),
                 }
             }
         }
@@ -4185,82 +1970,8 @@ impl Combat {
     }
 
     pub fn power_on_removed(&mut self, p: PRef, owner: CId) {
-        match self.powers[p as usize].id {
-            PowerId::Burrowed => self.cr_mut(owner).block = 0,
-            PowerId::Automation => self.automation_clear_instances(owner),
-            PowerId::Dampen => {
-                let dampened: Vec<KRef> = self
-                    .cards
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, card)| card.cv.dampened.then_some(i as KRef))
-                    .collect();
-                let hexed = self.has_power(owner, PowerId::Hex);
-                for k in dampened {
-                    self.upgrade_card(k);
-                    self.cards[k as usize].cv.dampened = false;
-                    if hexed {
-                        self.cards[k as usize].keywords |= KW_ETHEREAL;
-                    }
-                }
-                self.powers[p as usize].payload = 0;
-                self.dampen_clear_casters(owner);
-            }
-            PowerId::ChainsOfBinding => {
-                self.set_power_private_int(owner, PowerId::ChainsOfBinding, 0, 0);
-                self.set_power_private_int(owner, PowerId::ChainsOfBinding, 1, 0);
-            }
-            PowerId::Hex => {
-                self.clear_power_affliction(owner, CardAffliction::Hexed, true);
-                self.set_power_private_int(owner, PowerId::Hex, 0, 0);
-            }
-            PowerId::Tangled => {
-                self.clear_power_affliction(owner, CardAffliction::Entangled, false);
-                self.set_power_private_int(owner, PowerId::Tangled, 0, 0);
-            }
-            PowerId::Ringing => {
-                self.clear_power_affliction(owner, CardAffliction::Ringing, false);
-            }
-            PowerId::DarkEmbrace => {
-                self.set_power_private_int(owner, PowerId::DarkEmbrace, 0, 0)
-            }
-            PowerId::Tender => self.set_power_private_int(owner, PowerId::Tender, 0, 0),
-            PowerId::Strangle => {
-                self.strangle_cards.retain(|&(power, _, _)| power != p);
-            }
-            PowerId::VitalSpark => {
-                // powers/remaining_c.py VitalSparkPower.on_removed.
-                for k in self.all_players_pile_cards() {
-                    if self.cards[k as usize].cv.affliction == Some(CardAffliction::Tainted) {
-                        self.cards[k as usize].cv.affliction = None;
-                        self.cards[k as usize].cv.affliction_amount = 0;
-                    }
-                }
-            }
-            PowerId::Sandpit => {
-                // C# SandpitPower.AfterRemoved: if both owner and bound target are alive, the
-                // target player and that player's Osty are force-killed.
-                let Some(target) = self.powers[p as usize].target else {
-                    self.unported("Sandpit missing target");
-                    return;
-                };
-                if self.cr(owner).is_dead() || self.cr(target).is_dead() {
-                    return;
-                }
-                let osties: Vec<CId> = self
-                    .allies
-                    .iter()
-                    .copied()
-                    .filter(|&c| {
-                        self.cr(c).pet_owner == Some(target) && self.cr(c).monster_id == "OSTY"
-                    })
-                    .collect();
-                self.force_kill_creature(target);
-                for osty in osties {
-                    self.force_kill_creature(osty);
-                }
-            }
-            _ => {}
+        if let Some(run) = power_catalog::get(self.powers[p as usize].id).on_removed {
+            run(self, p, owner);
         }
     }
 
@@ -4273,7 +1984,7 @@ impl Combat {
             for p in list {
                 let meta = self.powers[p as usize].meta();
                 let used_turn_hook = meta.listens(Hook::AfterTurnEnd)
-                    || self.powers[p as usize].id == PowerId::Hellraiser;
+                    || power_catalog::get(self.powers[p as usize].id).force_turn_end;
                 let mut used_legacy = false;
                 if used_turn_hook {
                     self.power_event(p, c, Hook::AfterTurnEnd, Ev::Side(side));
@@ -4298,20 +2009,9 @@ impl Combat {
     /// `on_turn_end_enemy_side`.
     fn power_tick_enemy_side(&mut self, p: PRef) {
         let before=self.powers[p as usize].amount;
-        let pw = &mut self.powers[p as usize];
-        match pw.id {
-            PowerId::Vulnerable
-            | PowerId::Weak
-            | PowerId::Frail
-            | PowerId::Colossus
-            | PowerId::Intangible => {
-                if pw.skip_next_tick {
-                    pw.skip_next_tick = false;
-                } else {
-                    pw.amount -= 1;
-                }
-            }
-            _ => self.unported("on_turn_end_enemy_side"),
+        match power_catalog::get(self.powers[p as usize].id).tick_enemy_side {
+            Some(run) => run(self, p),
+            None => self.unported("on_turn_end_enemy_side"),
         }
         if before!=self.powers[p as usize].amount {
             self.record_public_power(p,"change",Some(before),true,false);
@@ -4359,32 +2059,6 @@ impl Combat {
         ] {
             self.fire(hook, Ev::Side(side), None);
             if self.fault.is_some() { return; }
-        }
-    }
-
-    /// Models/Powers/StampedePower.cs:19-31 re-queries the current hand and samples
-    /// Shuffle once per iteration, awaiting the complete child AutoPlay each time.
-    fn stampede_autoplays(&mut self, p: PRef, owner: CId, mut next_iteration: i32) {
-        // The C# loop condition reads this instance's current Amount on each iteration.
-        while next_iteration < self.powers[p as usize].amount {
-            // StampedePower.cs:24-31 has no ending guard: it still samples Shuffle.
-            // CardCmd.AutoPlay (CardCmd.cs:36-39) then refuses the selected card,
-            // leaving it in hand for subsequent iterations.
-            let candidates: Vec<_> = self.players[owner].hand.iter().copied()
-                .filter(|&k| self.cards[k as usize].card_type == CardType::Attack
-                    && !self.cards[k as usize].is_unplayable()).collect();
-            if candidates.is_empty() { return; }
-            let i = self.run.rngs.shuffle.choice_index(candidates.len());
-            next_iteration += 1;
-            self.auto_play_card(candidates[i], None, false);
-            if self.pending_choice.is_some() {
-                if let Some(walk) = self.pending_turn_end_hooks.as_mut() {
-                    walk.stampede = Some((p, owner, next_iteration));
-                } else {
-                    self.unported("Stampede selector outside a resumable turn-end listener walk");
-                }
-                return;
-            }
         }
     }
 
@@ -4439,6 +2113,15 @@ impl Combat {
                 self.stampede_autoplays(p, owner, next_iteration);
                 continue;
             }
+            // SimpletonPower's awaited AutoPlay loop resumes before the next listener.
+            if walk.tier == 0 && self.players[walk.auto_post_owner].fool.simpleton_pending.iter()
+                .any(|w| w.depth == self.pending_play.len())
+            {
+                let owner = walk.auto_post_owner;
+                self.pending_turn_end_hooks = Some(walk);
+                crate::fool::powers::resume_auto_post_play(self, owner);
+                continue;
+            }
             if walk.detached && (walk.tier > 0 || walk.next == walk.listeners.len()) {
                 // Only the last completed task releases the phase barrier.
                 if self.has_parked_turn_end_tasks() {
@@ -4476,7 +2159,7 @@ impl Combat {
                     if walk.tier == 0 && c != walk.auto_post_owner { continue; }
                     if walk.tier == 0 && !self.is_player_taking_turn(c) { continue; }
                     walk.listeners.extend(self.listeners_of(c, hook).into_iter()
-                        .filter(|&p| (self.powers[p as usize].id == PowerId::Stampede) == (walk.tier == 0))
+                        .filter(|&p| fool_dispatch::is_auto_post_play_power(self.powers[p as usize].id) == (walk.tier == 0))
                         .map(|p| TurnStartListener::Power(c, p)));
                     if walk.tier == 0 {
                         // CombatState.cs:272-327: powers/relics precede cards, and
@@ -4653,10 +2336,20 @@ impl Combat {
                 TurnStartListener::Relic(r) if self.run.relics[r].enabled
                     && self.players[self.run.relics[r].owner].hooks_active =>
                     self.relic_event(r, hook, Ev::Creature(owner)),
-                // Audited C# Models/{Cards,Afflictions,Enchantments,Monsters}:
-                // no concrete class overrides any of these three callbacks.
-                // Keep their snapshot positions and Contains checks; Imbued is
-                // AfterAutoPrePlayPhaseEntered, NOT AfterPlayerTurnStart.
+                // Bombardment.cs:44 is the only AfterAutoPrePlayPhaseEnteredEarly card;
+                // Hook.cs:720-726 awaits it, so a choice it opens suspends this walk.
+                TurnStartListener::Card(k) if self.card_listener_valid(k)
+                    && hook == Hook::AfterAutoPrePlayPhaseEnteredEarly =>
+                    self.fire_card_after_auto_pre_play_early(k, owner),
+                // Imbued.AfterAutoPrePlayPhaseEntered awaits AutoPlay on its own card.
+                // The snapshot cursor survives any selector opened by that play.
+                TurnStartListener::Enchantment(k, crate::identity::EnchantmentId::Imbued)
+                    if hook == Hook::AfterAutoPrePlayPhaseEntered
+                        && self.cards[k as usize].owner == owner && self.players[owner].turn_number <= 1
+                        && self.card_listener_valid(k)
+                        && self.cards[k as usize].enchantments.iter().any(|&(id, _)| id == crate::identity::EnchantmentId::Imbued) => {
+                    self.auto_play_card(k, None, false);
+                }
                 TurnStartListener::Card(k) if self.card_listener_valid(k) => {}
                 TurnStartListener::Affliction(k, a) if self.card_listener_valid(k)
                     && self.cards[k as usize].cv.affliction == Some(a) => {}
@@ -4671,41 +2364,13 @@ impl Combat {
     fn power_before_hand_draw(&mut self, p: PRef, owner: CId, turn_owner: CId) {
         // CreativeAi/SpectrumShift/ForegoneConclusion.BeforeHandDraw explicitly
         // return for another player. Do not mistake those no-ops for unported hooks.
-        if owner != turn_owner && matches!(self.powers[p as usize].id,
-            PowerId::CreativeAi | PowerId::SpectrumShift | PowerId::ForegoneConclusion) {
+        let hooks = power_catalog::get(self.powers[p as usize].id);
+        if owner != turn_owner && hooks.owner_hand_draw_only {
             return;
         }
-        match self.powers[p as usize].id {
-            // CallOfTheVoidPower.BeforeHandDraw: independent one-card samples,
-            // keyword applied before entry, whole generated batch materialized first.
-            PowerId::CallOfTheVoid => {
-                if owner == turn_owner {
-                    let mut generated = Vec::new();
-                    for _ in 0..self.powers[p as usize].amount.max(0) {
-                        generated.extend(self.generate_unlocked_owner_cards(owner, None, 1));
-                    }
-                    for &k in &generated { self.cards[k as usize].keywords |= KW_ETHEREAL; }
-                    for k in generated { self.add_generated_card_by(k, PileKind::Hand, PilePos::Bottom, Some(owner)); }
-                }
-            }
-            PowerId::HelloWorld => {
-                if owner == turn_owner && self.cr(owner).is_player {
-                    let count = self.powers[p as usize].amount.max(0) as usize;
-                    let generated =
-                        self.generate_character_cards(owner, None, Some(CardRarity::Common), count, true);
-                    for k in generated {
-                        self.add_generated_card(k, PileKind::Hand, PilePos::None, false);
-                    }
-                }
-            }
-            _ => {
-                if !self.chars_before_hand_draw(p, owner, turn_owner)
-                    && !(owner == turn_owner
-                        && (self.defect_before_hand_draw(p, owner) || self.regent_before_hand_draw(p, owner)))
-                {
-                    self.unported("before_hand_draw");
-                }
-            }
+        match hooks.before_hand_draw {
+            Some(run) => run(self, p, owner, turn_owner),
+            None => self.unported("before_hand_draw"),
         }
     }
 
@@ -4717,5 +2382,28 @@ impl Combat {
     pub fn fire_after_combat_victory(&mut self) {
         self.fire(Hook::AfterCombatVictoryEarly, Ev::None, None);
         self.fire(Hook::AfterCombatVictory, Ev::None, None);
+    }
+}
+
+impl Combat {
+    pub(crate) fn chars_after_turn_end(&mut self, p: PRef, owner: CId, side: Side) -> bool {
+        match power_catalog::get(self.powers[p as usize].id).character_after_turn_end {
+            Some(run) => { run(self, p, owner, side); true },
+            None => false,
+        }
+    }
+
+    pub(crate) fn chars_modify_hand_draw(&mut self, p: PRef, draw: i32) -> Option<i32> {
+        match power_catalog::get(self.powers[p as usize].id).character_modify_hand_draw {
+            Some(run) => run(self, p, draw),
+            None => None,
+        }
+    }
+
+    pub(crate) fn chars_should_clear_block(&mut self, p: PRef, owner: CId, c: CId) -> Option<bool> {
+        match power_catalog::get(self.powers[p as usize].id).character_should_clear_block {
+            Some(run) => run(self, p, owner, c),
+            None => None,
+        }
     }
 }

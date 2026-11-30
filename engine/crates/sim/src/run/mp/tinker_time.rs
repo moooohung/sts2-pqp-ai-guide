@@ -15,7 +15,7 @@ impl MpRun {
                 let mut card = tinker_time::card(&event, self.roster.next_card_id)?;
                 card.owner = seat as u8;
                 super::super::cards::add(&mut self.roster, &mut self.world.run, seat, card)?;
-                self.finish_event_seat(seat);
+                self.finish_event(seat, event);
             }
         }
         Ok(())

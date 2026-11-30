@@ -24,9 +24,9 @@ internal static class LiveModelData
 
     static Harmony? installed;
 
-    internal static void Install(Harmony harmony)
+    internal static void Install(GamePatcher harmony)
     {
-        installed = harmony;
+        installed = harmony.Harmony;
         // Mod subtypes are enumerable only after ModManager finishes; mods
         // initialize inside it, so observe them once the game builds ModelDb.
         harmony.Patch(AccessTools.Method(typeof(ModelDb), nameof(ModelDb.Init)),
@@ -39,7 +39,14 @@ internal static class LiveModelData
             postfix: new HarmonyMethod(typeof(LiveModelData), nameof(StarsComputed)));
         harmony.Patch(AccessTools.Method(typeof(CardModel), nameof(CardModel.GetKeywordsWithSources)),
             postfix: new HarmonyMethod(typeof(LiveModelData), nameof(KeywordsComputed)));
+        InstallMapOrder(harmony);
     }
+    // Records the game's map point creation order (LiveObservation.MapPointCreated); verification installs it alone.
+    internal static void InstallMapOrder(GamePatcher harmony) =>
+        harmony.Patch(AccessTools.Constructor(typeof(MegaCrit.Sts2.Core.Map.MapPoint), [typeof(int), typeof(int)]),
+            postfix: new HarmonyMethod(typeof(LiveModelData), nameof(MapPointCreated)));
+    // The postfix lives here so that nothing reflects over LiveObservation (live-vocabulary-test refuses it).
+    static void MapPointCreated(MegaCrit.Sts2.Core.Map.MapPoint __instance) => LiveObservation.MapPointCreated(__instance);
     static void ObserveModTypes()
     {
         try { foreach (var type in ModelDb.AllAbstractModelSubtypes) ObserveType(installed!, type); }
@@ -106,7 +113,6 @@ internal static class LiveModelData
     // card read was a tenth of every capture.
     sealed record Getter(PropertyInfo Property, bool GameDeclared, FieldInfo? Backing);
     static readonly System.Collections.Concurrent.ConcurrentDictionary<(Type, string), Getter> getters = new();
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, FieldInfo> cardFields = new();
     static Getter Resolve(Type type, string name) => getters.GetOrAdd((type, name), key => {
         var property = AccessTools.Property(key.Item1, key.Item2);
         var getter = property.GetMethod!;
@@ -116,7 +122,8 @@ internal static class LiveModelData
             BindingFlags.Instance | BindingFlags.NonPublic);
         return new(property, game, backing?.IsDefined(typeof(CompilerGeneratedAttribute)) == true ? backing : null);
     });
-    internal static T Property<T>(AbstractModel model, string name, Func<T> gameRead)
+    internal static T Property<TModel, T>(TModel model,
+        [GameMember(MemberTypes.Property, On = nameof(model), As = nameof(T))] string name, Func<T> gameRead) where TModel : AbstractModel
     {
         FrameCaptureBudget.Check();
         if (!FrameCaptureBudget.Active) return gameRead();
@@ -128,19 +135,36 @@ internal static class LiveModelData
         // play, so reading them here adds no network path of this mod's own (offline gate scope).
         return gameRead();
     }
-    static FieldInfo CardField(string name) => cardFields.GetOrAdd(name, n => AccessTools.Field(typeof(CardModel), n));
-    static T? Field<T>(CardModel card, string name) where T : class => CardField(name).GetValue(card) as T;
-    static T Protected<T>(CardModel card, string name) =>
+    // CardModel's own storage, read without running its lazy getters. Each field is named and typed here, so the
+    // start-up self-check finds it with its type (FieldRefAccess) and charges it to the code that reads it.
+    static class CardStorage
+    {
+        internal static readonly AccessTools.FieldRef<CardModel, DynamicVarSet?> DynamicVars =
+            AccessTools.FieldRefAccess<CardModel, DynamicVarSet?>("_dynamicVars");
+        internal static readonly AccessTools.FieldRef<CardModel, CardEnergyCost?> EnergyCost =
+            AccessTools.FieldRefAccess<CardModel, CardEnergyCost?>("_energyCost");
+        internal static readonly AccessTools.FieldRef<CardModel, bool> StarCostSet =
+            AccessTools.FieldRefAccess<CardModel, bool>("_starCostSet");
+        internal static readonly AccessTools.FieldRef<CardModel, int> BaseStarCost =
+            AccessTools.FieldRefAccess<CardModel, int>("_baseStarCost");
+        internal static readonly AccessTools.FieldRef<CardModel, HashSet<CardKeyword>?> Keywords =
+            AccessTools.FieldRefAccess<CardModel, HashSet<CardKeyword>?>("_keywords");
+        internal static readonly AccessTools.FieldRef<CardModel, HashSet<CardTag>?> Tags =
+            AccessTools.FieldRefAccess<CardModel, HashSet<CardTag>?>("_tags");
+        internal static readonly AccessTools.FieldRef<CardModel, bool> SingleTurnRetain =
+            AccessTools.FieldRefAccess<CardModel, bool>("_hasSingleTurnRetain");
+    }
+    static T Protected<T>(CardModel card, [GameMember(MemberTypes.Property, Type = typeof(CardModel), As = "T")] string name) =>
         Property(card, name, () => (T)Resolve(card.GetType(), name).Property.GetValue(card)!);
     internal static DynamicVarSet Variables(CardModel card)
     {
         if (!FrameCaptureBudget.Active) return card.DynamicVars;
-        return Field<DynamicVarSet>(card, "_dynamicVars") ?? card.DynamicVars;
+        return CardStorage.DynamicVars(card) ?? card.DynamicVars;
     }
     internal static CardEnergyCost Energy(CardModel card)
     {
         if (!FrameCaptureBudget.Active) return card.EnergyCost;
-        if (Field<CardEnergyCost>(card, "_energyCost") is { } cost) return cost;
+        if (CardStorage.EnergyCost(card) is { } cost) return cost;
         // The lazy getter would dispatch CanonicalEnergyCost/HasEnergyCostX.
         int canonical = Protected<int>(card, "CanonicalEnergyCost");
         bool x = Protected<bool>(card, "HasEnergyCostX");
@@ -165,8 +189,8 @@ internal static class LiveModelData
                 : card.GetStarCostWithModifiers();
         if (!FrameCaptureBudget.Active) return card.CurrentStarCost;
         return Property(card, "CurrentStarCost", () => {
-            int baseCost = (bool)CardField("_starCostSet").GetValue(card)!
-                ? (int)CardField("_baseStarCost").GetValue(card)!
+            int baseCost = CardStorage.StarCostSet(card)
+                ? CardStorage.BaseStarCost(card)
                 : Protected<int>(card, "CanonicalStarCost");
             int? temporary = card.TemporaryStarCost?.Cost;
             return temporary is not { } cost || cost == 0 && baseCost < 0 ? baseCost : cost;
@@ -181,19 +205,19 @@ internal static class LiveModelData
             return card.GetKeywordsWithSources(KeywordSources.All);
         }
         if (!FrameCaptureBudget.Active) return card.Keywords;
-        if (Field<HashSet<CardKeyword>>(card, "_keywords") is { } keywords) return keywords;
+        if (CardStorage.Keywords(card) is { } keywords) return keywords;
         return Protected<IEnumerable<CardKeyword>>(card, "CanonicalKeywords").ToHashSet();
     }
     internal static IEnumerable<CardTag> Tags(CardModel card)
     {
         if (!FrameCaptureBudget.Active) return card.Tags;
         return Resolve(card.GetType(), "Tags").Property.GetMethod!.DeclaringType == typeof(CardModel)
-            ? Field<HashSet<CardTag>>(card, "_tags") ?? Protected<HashSet<CardTag>>(card, "CanonicalTags")
+            ? CardStorage.Tags(card) ?? Protected<HashSet<CardTag>>(card, "CanonicalTags")
             : Property(card, "Tags", () => card.Tags).ToArray();
     }
     internal static bool Retained(CardModel card, IReadOnlySet<CardKeyword> keywords) =>
         keywords.Contains(CardKeyword.Retain) ||
-        (bool)CardField("_hasSingleTurnRetain").GetValue(card)!;
+        CardStorage.SingleTurnRetain(card);
     internal static T Item<T>(AbstractModel model, string field, Func<T> read)
     {
         try {

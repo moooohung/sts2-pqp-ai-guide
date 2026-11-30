@@ -18,6 +18,17 @@ impl CpuComponentTimer {
         }
     }
 }
+/// Cache identity of an encoding a full cache did not store; no message touching it is cached.
+pub(super) const UNCACHED:u32=u32::MAX;
+/// Appends `values`, growing `storage` to at most `bound` floats; callers keep
+/// `storage.len()+values.len() <= bound` (an unbounded cache passes `usize::MAX`).
+pub(super) fn push_bounded(storage:&mut Vec<f32>,values:&[f32],bound:usize) {
+    let needed=storage.len()+values.len();
+    if needed>storage.capacity() {
+        storage.reserve_exact(storage.capacity().saturating_mul(2).min(bound).max(needed)-storage.len());
+    }
+    storage.extend_from_slice(values);
+}
 #[derive(PartialEq,Eq,Hash)]
 struct FeatureKey {
     ids:[u32;ID_LANES+2], numbers:[u32;NUMERIC_LANES], ip:u16, fp:u16, flags:u64, present:u64,
@@ -92,29 +103,49 @@ impl Dense {
     }
 }
 pub(super) fn activate(values:&mut [f32]) {
+    // Fixed arithmetic on every target keeps the browser's policy bits identical.
     for x in values {
         let z=(*x/std::f32::consts::SQRT_2).abs();
         let t=1.0/(1.0+0.3275911*z);
         let p=((((1.0614054*t-1.4531521)*t+1.4214138)*t-0.28449672)*t+0.2548296)*t;
-        let erf=1.0-p*(-z*z).exp();
+        let erf=1.0-p*crate::deterministic_math::expf(-z*z);
         let erf=if *x<0. {-erf}else{erf};
         *x=0.5**x*(1.0+erf);
     }
 }
+pub(super) struct SourceV7CpuLayout {
+    pub(super) row_lookup:Vec<i32>,
+    pub(super) flag_bits:Vec<u64>,
+}
 pub struct CpuPolicy {
+    identity:u64,
+    /// The gathered table: E, or E + M·E for a descriptor (v7) policy.
     embedding:Vec<f32>, offsets:Vec<usize>, width:usize, h:usize,
+    /// Weight of the id in the last detail lane (1 before v7).
+    slot_gate:f32,
     encoder:Dense, actor_hidden:Dense, actor:Dense, critic:Dense,
     joint:bool,
     v1_lookup:Option<&'static [i32]>,
+    source_v7:Option<SourceV7CpuLayout>,
     v2:Option<CpuRelationalPolicy>,
     profile:Option<Arc<CpuForwardProfile>>,
 }
 struct CpuRelationalPolicy {
     children:relations::CpuChildAggregation,
     actor_blocks:[Dense;4], actor:Dense, critic_hidden:Dense, critic:Dense,
+    descriptors:Option<CpuDescriptors>,
+}
+/// v7 link block, second round and fan-out; a zero gate skips its block (it adds exactly zero).
+struct CpuDescriptors {
+    links:relations::CpuChildAggregation,
+    children2:relations::CpuChildAggregation,
+    links2:relations::CpuChildAggregation,
+    round2:f32,
+    fanout:f32,
 }
 #[derive(Default)]
 pub struct CpuWorkspace {
+    owner:u64, reuse:usize, keys:Vec<u32>, stream_keys:Vec<u32>, messages:relations::MessageCache,
     encoded:HashMap<FeatureKey,usize>, encodings:Vec<f32>,
     input:Vec<f32>, state:Vec<f32>, context:Vec<f32>, candidate:Vec<f32>,
     actor_input:Vec<f32>, actor_hidden:Vec<f32>, pub logp:Vec<f32>,
@@ -125,22 +156,45 @@ pub struct CpuWorkspace {
     v2_state:Vec<f32>, v2_message:Vec<f32>, v2_degree:Vec<u64>,
     v2_projected:[Vec<bool>;3],
     v2_sources:Vec<f32>,v2_targets:Vec<f32>,v2_contexts:Vec<f32>,
+    v7_messages:Vec<f32>,v7_round:Vec<f32>,v7_fan:Vec<f32>,v7_projected:Vec<f32>,v7_facts:Vec<f32>,
     projection:Option<Box<CpuWorkspace>>,
     stream_state:Vec<f32>,stream_messages:Vec<f32>,
     stream_scratch:Vec<f32>,stream_degree:Vec<u64>,stream_row:Vec<f32>,
 }
 impl CpuWorkspace {
+    /// Keeps exact feature encodings and relation messages of one policy across
+    /// decisions (consecutive states share most rows). Each cache holds at most
+    /// `limit` entries and `limit` hidden-width values at every point, also inside one
+    /// decision: once full, further encodings and messages are computed but not stored,
+    /// and both caches are emptied at the next decision boundary. Default workspaces
+    /// (browser, advisor) keep per-decision storage.
+    pub fn reusing(limit:usize)->Self {Self{reuse:limit,..Self::default()}}
+    /// Most entries a cache may hold during this workspace's next decision.
+    fn cache_limit(&self)->usize {if self.reuse==0 {usize::MAX}else{self.reuse}}
+    /// Feature cache entries, value capacity (floats) and table capacity, then the same for messages;
+    /// each the larger of this workspace and its projection workspace.
+    #[cfg(test)]
+    pub(super) fn cache_footprint(&self)->[usize;6] {
+        let [entries,values,slots]=self.messages.footprint();
+        let own=[self.encoded.len(),self.encodings.capacity(),self.encoded.capacity(),entries,values,slots];
+        match self.projection.as_deref() {
+            Some(nested)=>{let nested=nested.cache_footprint();std::array::from_fn(|i|own[i].max(nested[i]))}
+            None=>own,
+        }
+    }
     pub fn allocation_stats(&self,hidden:usize)->serde_json::Value {
         let floats=[&self.input,&self.state,&self.context,&self.candidate,&self.actor_input,&self.encodings,
             &self.actor_hidden,&self.logp,&self.logits,&self.owners,&self.v2_input,&self.v2_hidden,
             &self.v2_pools,&self.v2_state,&self.v2_message,&self.v2_sources,&self.v2_targets,
-            &self.v2_contexts,&self.stream_state,&self.stream_messages,&self.stream_scratch,&self.stream_row];
+            &self.v2_contexts,&self.v7_messages,&self.v7_round,&self.v7_fan,&self.v7_projected,&self.v7_facts,
+            &self.stream_state,&self.stream_messages,&self.stream_scratch,&self.stream_row];
         let scratch=floats.iter().map(|v|v.capacity()*std::mem::size_of::<f32>()).sum::<usize>()
             +(self.v2_degree.capacity()+self.stream_degree.capacity())*std::mem::size_of::<u64>()
             +self.v2_projected.iter().map(|v|v.capacity()).sum::<usize>();
         serde_json::json!({"scratch_bytes":scratch,"state_rows":self.state.len()/hidden,
             "stream_state_rows":self.stream_state.len()/hidden,
             "feature_cache_entries":self.encoded.len(),"feature_cache_value_bytes":self.encodings.len()*4,
+            "message_cache_entries":self.messages.len(),"message_cache_value_bytes":self.messages.value_bytes(),
             "projection":self.projection.as_ref().map(|w|w.allocation_stats(hidden))})
     }
 }
@@ -166,6 +220,14 @@ impl CpuPolicy {
     }
     /// The only device readbacks: once per policy version, never inside a lane.
     pub fn copy_from(model:&NativePolicy)->Self {
+        let v1_lookup=(!model.is_v2()).then(manifest::v1_lookup);
+        Self::copy_with_table(model,model.cpu_table(),v1_lookup,None)
+    }
+    pub(super) fn from_source_v7(model:&NativePolicy,embedding:Vec<f32>,layout:SourceV7CpuLayout)->Self {
+        Self::copy_with_table(model,embedding,None,Some(layout))
+    }
+    fn copy_with_table(model:&NativePolicy,embedding:Vec<f32>,v1_lookup:Option<&'static [i32]>,
+        source_v7:Option<SourceV7CpuLayout>)->Self {
         let mut offset=0;
         let offsets=REGISTRIES.iter().map(|r|{let old=offset;offset+=r.count;old}).collect();
         let identity=NEXT_POLICY.fetch_add(1,Ordering::Relaxed);
@@ -174,10 +236,12 @@ impl CpuPolicy {
                 calls:AtomicU64::new(0),nanos:AtomicU64::new(0),components:std::array::from_fn(|_|AtomicU64::new(0))});
             CPU_PROFILES.lock().unwrap().push(metrics.clone());metrics
         });
-        Self{profile,
-            embedding:model.embedding.weight.val().into_data().try_to_vec().unwrap(),
+        let scalar=|p:&burn::module::Param<Tensor<1>>|p.val().into_data().try_to_vec::<f32>().unwrap()[0];
+        Self{identity,profile,
+            embedding,
             offsets,width:crate::native_batch::embedding_width(),h:model.hidden,
-            v1_lookup:(!model.is_v2()).then(manifest::v1_lookup),
+            slot_gate:model.descriptors.as_ref().map_or(1.,|d|scalar(&d.slot_gate)),
+            v1_lookup,source_v7,
             encoder:Dense::copy(&model.encoder),actor_hidden:Dense::copy(&model.actor_hidden),
             actor:Dense::copy(&model.actor),critic:Dense::copy(&model.critic),joint:model.is_joint(),
             v2:model.v2.as_ref().map(|v2| {
@@ -188,39 +252,69 @@ impl CpuPolicy {
                 actor_blocks:[actor.block(0..h,false),actor.block(h..2*h,false),
                     actor.block(2*h..3*h,false),actor.block(3*h..8*h+4,true)],
                 actor:Dense::copy(&v2.actor),
-                critic_hidden:Dense::copy(&v2.critic_hidden),critic:Dense::copy(&v2.critic)}})}
+                critic_hidden:Dense::copy(&v2.critic_hidden),critic:Dense::copy(&v2.critic),
+                descriptors:model.descriptors.as_ref().map(|d|CpuDescriptors {
+                    links:relations::CpuChildAggregation::copy_links(&d.links),
+                    children2:relations::CpuChildAggregation::copy_from(&d.children2),
+                    links2:relations::CpuChildAggregation::copy_links(&d.links2),
+                    round2:scalar(&d.round2),fanout:scalar(&d.fanout)})}})}
     }
     fn encode(&self,f:&Features,input:&mut [f32],out:&mut [f32]) {
         input.fill(0.);
-        for id in &f.ids {
+        for (slot,id) in f.ids.iter().enumerate() {
             if id.value==0 {continue;}
             let row=self.offsets[id.namespace as usize-1]+id.value as usize;
-            let row=self.v1_lookup.map_or(row,|lookup|lookup[row] as usize);
+            let row=if let Some(v7)=&self.source_v7 {v7.row_lookup[row] as usize}
+                else {self.v1_lookup.map_or(row,|lookup|lookup[row] as usize)};
             if row==0 {continue;}
-            for (x,&w) in input[..self.width].iter_mut().zip(&self.embedding[row*self.width..][..self.width]) {*x+=w;}
+            let embedding=&self.embedding[row*self.width..][..self.width];
+            if slot+1==f.ids.len() && self.slot_gate!=1. {
+                for (x,&w) in input[..self.width].iter_mut().zip(embedding) {*x+=w*self.slot_gate;}
+            }else{
+                for (x,&w) in input[..self.width].iter_mut().zip(embedding) {*x+=w;}
+            }
         }
-        let mut column=self.width;
-        for lane in 0..NUMERIC_LANES {
-            let i=f.ip&(1<<lane)!=0;let p=f.fp&(1<<lane)!=0;
-            input[column..column+4].copy_from_slice(&[
+        let fresh=f.new_lanes();
+        let lanes=|input:&mut [f32],column:&mut usize,mask:u16| for lane in 0..NUMERIC_LANES {
+            let i=f.ip&mask&(1<<lane)!=0;let p=f.fp&mask&(1<<lane)!=0;
+            input[*column..*column+4].copy_from_slice(&[
                 if i {f.numbers[lane]}else{0.},if p {f.numbers[lane]}else{0.},
                 u8::from(i) as f32,u8::from(p) as f32]);
-            column+=4;
+            *column+=4;
+        };
+        let mut column=self.width;
+        lanes(input,&mut column,!fresh);
+        if let Some(v7)=&self.source_v7 {
+            for &bit in &v7.flag_bits {
+                input[column]=u8::from(f.flags&f.present&bit!=0) as f32;
+                input[column+1]=u8::from(f.present&bit!=0) as f32;
+                column+=2;
+            }
+        } else {
+            for flag in Flag::ALL {
+                input[column]=u8::from(f.flags&f.present&flag.bit()!=0) as f32;
+                input[column+1]=u8::from(f.present&flag.bit()!=0) as f32;
+                column+=2;
+            }
         }
-        for flag in Flag::ALL {
-            input[column]=u8::from(f.flags&f.present&flag.bit()!=0) as f32;
-            input[column+1]=u8::from(f.present&flag.bit()!=0) as f32;
-            column+=2;
-        }
+        if self.v1_lookup.is_none() {lanes(input,&mut column,fresh);}
         self.encoder.forward(input,out);activate(out);
     }
+    /// Returns the encoding's cache identity (zero is the absent-handle row), or
+    /// `UNCACHED` when the cache already holds `limit` entries.
     fn encode_cached(&self,f:&Features,input:&mut [f32],out:&mut [f32],
-        cache:&mut HashMap<FeatureKey,usize>,values:&mut Vec<f32>) {
+        cache:&mut HashMap<FeatureKey,usize>,values:&mut Vec<f32>,limit:usize)->u32 {
         let key=FeatureKey::from(f);
-        if let Some(&offset)=cache.get(&key) {out.copy_from_slice(&values[offset..][..self.h]);return;}
+        if let Some(&offset)=cache.get(&key) {
+            out.copy_from_slice(&values[offset..][..self.h]);
+            return (offset/self.h+1) as u32;
+        }
         self.encode(f,input,out);
-        cache.insert(key,values.len());
-        values.extend_from_slice(out);
+        if cache.len()>=limit {return UNCACHED;}
+        let offset=values.len();
+        cache.insert(key,offset);
+        push_bounded(values,out,limit.saturating_mul(self.h));
+        (offset/self.h+1) as u32
     }
     /// Returns value; legal-only log probabilities are in the reusable workspace.
     pub fn forward(&self,d:&NativeDecision,w:&mut CpuWorkspace)->f32 {
@@ -234,26 +328,47 @@ impl CpuPolicy {
         let mut timing=CpuComponentTimer {last:started,nanos:[0;6]};
         let v2=self.v2.as_ref().filter(|_|residual);
         let projected=if residual {d.projection.as_deref()}else{None};
+        let reuse=w.reuse;
         let projected_value=projected.map(|old|self.forward_mode(old,
-            w.projection.get_or_insert_with(||Box::new(CpuWorkspace::default())),false,false));
-        // Cache only this decision's repeated features, retaining storage rather
-        // than every feature and relation message ever seen by a browser session.
-        w.encoded.clear();w.encodings.clear();
+            w.projection.get_or_insert_with(||Box::new(CpuWorkspace::reusing(reuse))),false,false));
+        // Default workspaces cache only this decision's repeated features, retaining
+        // storage rather than every feature and relation message a browser session saw.
+        // Cached values are the exact bits a recomputation would produce.
+        let limit=w.cache_limit();
         let h=self.h;
+        if w.reuse==0 || w.owner!=self.identity || w.encoded.len()>=w.reuse || w.messages.len()>=w.reuse {
+            // A projection workspace filled by an earlier policy would keep that policy's
+            // width resident even while this policy's decisions carry no projection.
+            if w.owner!=self.identity && projected.is_none() {w.projection=None;}
+            w.encoded.clear();w.encodings.clear();w.messages.clear();w.owner=self.identity;
+            // Capacity retained from a wider policy would exceed this policy's bound.
+            if w.reuse>0 {
+                w.encoded.shrink_to(limit);w.encodings.shrink_to(limit.saturating_mul(h));
+                w.messages.shrink_to(limit,h);
+            }
+        }
         assert!(d.actors.is_empty() || self.joint, "team observations require a joint policy checkpoint");
         w.input.resize(self.encoder.input,0.);
         w.state.resize((d.rows.len()+1)*h,0.);w.state[..h].fill(0.);
         w.context.resize(h,0.);w.context.fill(0.);
         w.owners.resize((MAX_SEATS+1)*h,0.);w.owners.fill(0.);
         let totals=d.pool_totals();
+        w.keys.clear();
         for (i,row) in d.rows.iter().enumerate() {
             let out=&mut w.state[(i+1)*h..][..h];
-            self.encode_cached(row,&mut w.input,out,&mut w.encoded,&mut w.encodings);
+            let key=self.encode_cached(row,&mut w.input,out,&mut w.encoded,&mut w.encodings,limit);
+            w.keys.push(key);
             stream::legacy(d,i,out,&totals,&mut w.context,&mut w.owners);
         }
         timing.mark(0);
         if let Some(v2)=v2 {
-            v2.children.forward(d,&w.state,&mut w.v2_state,&mut w.v2_message,&mut w.v2_degree);
+            let cache=(w.reuse>0).then_some((&mut w.messages,w.keys.as_slice(),limit));
+            v2.children.forward(d,&w.state,&mut w.v2_state,&mut w.v2_message,&mut w.v2_degree,cache);
+            if let Some(descriptors)=v2.descriptors.as_ref().filter(|x|!x.links.closed()) {
+                let cache=(w.reuse>0).then_some((&mut w.messages,w.keys.as_slice(),limit));
+                descriptors.links.forward(d,&w.state,&mut w.v7_messages,&mut w.v2_message,&mut w.v2_degree,cache);
+                for (x,&y) in w.v2_state.iter_mut().zip(&w.v7_messages) {*x+=y;}
+            }
             w.v2_pools.resize(3*h,0.);w.v2_pools.fill(0.);
         }
         self.stream_forward(d,w,v2);
@@ -262,6 +377,15 @@ impl CpuPolicy {
         if projected.is_none() {self.critic.forward(&w.context,&mut value);}
         if let Some(v2)=v2 {
             for (x,&y) in w.v2_state.iter_mut().zip(&w.state) {*x+=y;}
+            if let Some(descriptors)=v2.descriptors.as_ref().filter(|x|x.round2!=0.) {
+                descriptors.children2.forward(d,&w.v2_state,&mut w.v7_round,&mut w.v2_message,&mut w.v2_degree,None);
+                if !descriptors.links2.closed() {
+                    descriptors.links2.forward(d,&w.v2_state,&mut w.v7_messages,&mut w.v2_message,&mut w.v2_degree,None);
+                    for (x,&y) in w.v7_round.iter_mut().zip(&w.v7_messages) {*x+=y;}
+                }
+                self.stream_round2(d,w,&descriptors.children2,descriptors.round2);
+                for (x,&y) in w.v2_state.iter_mut().zip(&w.v7_round) {*x+=y*descriptors.round2;}
+            }
             for (row,&group) in d.groups.iter().enumerate() {
                 if group==0 {continue;}
                 let inv=super::weights::normalized(d.message_mass(row),totals.groups[group as usize]);
@@ -283,9 +407,12 @@ impl CpuPolicy {
         }
         w.candidate.resize(h,0.);w.actor_input.resize(if self.joint {5*h}else{4*h},0.);
         w.actor_hidden.resize(h,0.);w.logp.resize(d.slots.len(),0.);
+        let fanout=v2.and_then(|v2|v2.descriptors.as_ref()).map_or(0.,|x|x.fanout);
+        let fan=if fanout!=0. {d.fan_out()}else{Vec::new()};
+        let mut next_fan=0;
         timing.mark(0);
         for (i,candidate) in d.candidates.iter().enumerate() {
-            self.encode_cached(candidate,&mut w.input,&mut w.candidate,&mut w.encoded,&mut w.encodings);
+            self.encode_cached(candidate,&mut w.input,&mut w.candidate,&mut w.encoded,&mut w.encodings,limit);
             w.actor_input[..h].copy_from_slice(&w.candidate);
             w.actor_input[h..2*h].copy_from_slice(&w.context);
             w.actor_input[2*h..3*h].copy_from_slice(&w.state[d.sources[i]*h..][..h]);
@@ -324,6 +451,18 @@ impl CpuPolicy {
                     }
                     for (x,&y) in w.v2_hidden.iter_mut().zip(projected.iter()) {*x+=y;}
                 }
+                // Target fan-out: the target block is linear, so it projects the mean separately.
+                let start=next_fan;
+                while next_fan<fan.len() && fan[next_fan].0==i {next_fan+=1;}
+                if next_fan>start {
+                    w.v7_fan.resize(h,0.);w.v7_fan.fill(0.);
+                    for &(_,row,weight) in &fan[start..next_fan] {
+                        for (x,&y) in w.v7_fan.iter_mut().zip(&w.v2_state[row*h..][..h]) {*x+=y*weight;}
+                    }
+                    w.v7_projected.resize(h,0.);
+                    v2.actor_blocks[2].forward(&w.v7_fan,&mut w.v7_projected);
+                    for (x,&y) in w.v2_hidden.iter_mut().zip(&w.v7_projected) {*x+=y*fanout;}
+                }
                 activate(&mut w.v2_hidden);
                 let mut residual=[0.];v2.actor.forward(&w.v2_hidden,&mut residual);
                 w.logp[i]+=residual[0];
@@ -332,7 +471,7 @@ impl CpuPolicy {
         }
         w.logits.clone_from(&w.logp);
         let max=w.logp.iter().copied().fold(f32::NEG_INFINITY,f32::max);
-        let denominator=w.logp.iter().map(|x|(*x-max).exp()).sum::<f32>().ln();
+        let denominator=crate::deterministic_math::logf(w.logp.iter().map(|x|crate::deterministic_math::expf(*x-max)).sum::<f32>());
         for x in &mut w.logp {*x=(*x-max)-denominator;}
         timing.mark(5);
         if let Some(started)=started {
@@ -365,6 +504,49 @@ mod tests {
             assert_eq!(workspace.logp,expected_logp);
         }
         assert_eq!(metrics.calls.load(Ordering::Relaxed),2);
+    }
+    #[test]
+    fn reusing_workspace_matches_fresh_bits_across_real_decisions_and_policy_changes() {
+        use sts2_native_obs::{DecisionId,DecisionStatus};
+        use sts2_sim::run::{RunManager,RunOptions,mp::Character};
+        let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
+        let device=Device::flex();device.seed(20261109);
+        let first=CpuPolicy::copy_from(&NativePolicy::init_v2(16,&device));
+        let second=CpuPolicy::copy_from(&NativePolicy::init_v2(16,&device));
+        let mut encoder=super::super::encoder_for_policy(true);
+        let mut obs=Box::new(NativeObsV1::new());
+        let mut next_seed=7u64;
+        let new_game=|seed:u64|(RunManager::new_for_character(seed,RunOptions{ascension:10,saved_wongo_points:Some(0),
+            ..RunOptions::default()},Character::Ironclad),DecisionId{episode:seed,generation:0,actor:0});
+        let (mut game,mut id)=new_game(next_seed);
+        let (mut large,mut small)=(CpuWorkspace::reusing(4096),CpuWorkspace::reusing(64));
+        let (mut steps,mut carried)=(0,0);
+        for step in 0..120 {
+            encoder.encode_solo(&game,id,&mut obs).unwrap();
+            if obs.view().unwrap().status!=DecisionStatus::Actionable {
+                next_seed+=1;
+                (game,id)=new_game(next_seed);
+                encoder.encode_solo(&game,id,&mut obs).unwrap();
+            }
+            let view=obs.view().unwrap();
+            assert_eq!(view.status,DecisionStatus::Actionable);
+            let d=NativeDecision::from_view(view).unwrap();
+            let policy=if step<40 {&first}else{&second};
+            let mut fresh=CpuWorkspace::default();
+            let expected=policy.forward(&d,&mut fresh);
+            let bits=|w:&CpuWorkspace|w.logp.iter().chain(&w.logits).map(|p|p.to_bits()).collect::<Vec<_>>();
+            let before=large.encoded.len();
+            for w in [&mut large,&mut small] {
+                assert_eq!(policy.forward(&d,w).to_bits(),expected.to_bits(),"value at decision {step}");
+                assert_eq!(bits(w),bits(&fresh),"logits at decision {step}");
+            }
+            if step!=40 && large.encoded.len().checked_sub(before).is_some_and(|n|n<fresh.encoded.len()) {carried+=1;}
+            assert!(small.encoded.len()<=64+fresh.encoded.len() && small.messages.len()<=64+2*d.relations.len()
+                +d.streamed.as_ref().map_or(0,|s|s.edges.iter().map(|e|2*e.input.relations.len()).sum()));
+            encoder.dispatch_solo(&mut game,&mut id,&mut obs,d.slots[step%d.slots.len()] as usize).unwrap();
+            steps+=1;
+        }
+        assert!(steps>40 && carried*2>steps,"{carried} of {steps} decisions reused carried encodings");
     }
     #[test]
     fn blocked_dense_preserves_scalar_f32_bits_including_tails() {

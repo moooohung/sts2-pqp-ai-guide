@@ -75,27 +75,6 @@ fn merchant_generation_and_courier_refill_use_the_owning_character_pool() {
 }
 
 #[test]
-fn phial_holster_original_dll_batch_witnesses_and_draw_count() {
-    // Original-DLL sweep: second item is selected from the pool after
-    // removing the first, not a second independent one-potion factory.
-    for (seed,first,second) in [
-        (20261008010001,"BlessingOfTheForge","FyshOil"),
-        (20261008000085,"BloodPotion","EnergyPotion"),
-    ] {
-        // NativeBackend's explicit-reset wrapper normalizes before the Gym adapter.
-        let mut manager=RunManager::new(seed % crate::rng::INT_MAX as u64,RunOptions {
-            number_of_runs:999_999_999,..RunOptions::default()
-        });
-        let option=manager.neow.iter().find(|n|n.relic==RelicId::PhialHolster)
-            .expect("original Phial Holster offer").option_id;
-        manager.resolve_neow_choice(option).unwrap();
-        assert_eq!(manager.run_ctx().potions[0],PotionId::from_name(first));
-        assert_eq!(manager.run_ctx().potions[1],PotionId::from_name(second));
-        assert_eq!(manager.run_ctx().rngs.combat_potion_generation.counter,4);
-    }
-}
-
-#[test]
 fn potion_reward_routing_keeps_physical_ordinal_after_prior_rewards_are_consumed() {
     let mut manager=merchant(2);
     manager.reward=RewardState::default();

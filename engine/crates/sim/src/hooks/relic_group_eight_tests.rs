@@ -40,17 +40,36 @@ fn group_eight_basin_and_helmet_only_consider_owner_plays_and_payments() {
         c.fire_relics(Hook::BeforeTurnEnd, Ev::Side(Side::Player));
         assert_eq!(c.cr(owner).block, 4); assert!(c.fault.is_none());
         let mut c = setup(owner, RelicId::IntimidatingHelmet);
+        c.start_combat();
         for seat in 0..4 {
-            let k = c.new_card(seat, CardId::Bash, false).unwrap();
-            c.cards[k as usize].energy_spent = 1;
-            c.fire_relics(Hook::BeforeCardPlayed, Ev::Card(k));
-            c.cards[k as usize].energy_spent = 2;
-            c.fire_relics(Hook::BeforeCardPlayed, Ev::Card(k));
+            c.players[seat].energy = 3;
+            c.players[seat].hand.clear();
+            for id in [CardId::StrikeIronclad, CardId::Bash] {
+                let k = c.new_card(seat, id, false).unwrap();
+                c.players[seat].hand.push(k);
+                assert!(c.play_card(seat, 0, Some(0)));
+            }
         }
         assert_eq!(c.cr(owner).block, 4);
         for seat in 0..4 { if seat != owner { assert_eq!(c.cr(seat).block, 0); } }
-        assert!(c.fault.is_none());
+        assert!(c.fault.is_none(), "{:?}", c.fault);
     }
+}
+#[test]
+fn intimidating_helmet_counts_an_autoplayed_cards_cost_as_its_energy_value() {
+    // IntimidatingHelmet.cs:26 reads Resources.EnergyValue, which CardCmd.AutoPlay sets to the
+    // card's cost (CardCmd.cs:123-129): Havoc's free Flame Barrier still counts as 2.
+    let mut c = setup(0, RelicId::IntimidatingHelmet);
+    c.start_combat();
+    c.players[0].energy = 3;
+    c.players[0].hand.clear(); c.players[0].draw.clear(); c.players[0].discard.clear();
+    let barrier = c.new_card(0, CardId::FlameBarrierCard, false).unwrap();
+    c.players[0].draw.push(barrier);
+    let havoc = c.new_card(0, CardId::Havoc, false).unwrap();
+    c.players[0].hand.push(havoc);
+    assert!(c.play_card(0, 0, None));
+    assert!(c.fault.is_none(), "{:?}", c.fault);
+    assert_eq!(c.cr(0).block, 12 + 4);
 }
 #[test]
 fn group_eight_ruined_helmet_doubles_only_first_positive_owner_strength() {

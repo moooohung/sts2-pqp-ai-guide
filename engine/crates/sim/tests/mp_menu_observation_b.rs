@@ -29,7 +29,8 @@ fn special_card_is_not_production_admitted_and_proof_retains_owner_identity() {
     run.rewards=Some((0..2).map(|seat|PlayerRewards{
         gold:vec![12],potion:None,cards:Vec::new(),extra_cards:Vec::new(),card_removals:Vec::new(),extra_relics:Vec::new(),
         extra_potions:Vec::new(),special_cards:if seat==1 {vec![Some(card.clone())]}else{Vec::new()},
-        gold_taken:false,potion_taken:false,card_taken:false,completed:false,
+        gold_taken: 0,potion_taken:false,card_taken:false,completed:false,
+        ..PlayerRewards::default()
     }).collect());
     let context=CombatObservationContext{public_act1_boss:[0.;BOSS_FEATURES],choice_prompt:""};
     let mut bindings=Vec::new();
@@ -101,7 +102,20 @@ fn cheese_grid_and_merchant_navigation_are_owned_read_only_and_driver_bound() {
             with_buffers(|b| assert!(write_mp_menu_perspective(&run, owner as u8, &context, b, &mut bindings).is_err()));
             assert!(run.leave_shop(999, owner).is_err());
             run.leave_shop(specs[owner].net_id, owner).unwrap();
-            assert_eq!(run.phase, MpPhase::Map);
+            assert_eq!(run.phase, MpPhase::Shop);
+            assert!(run.native_shop_proceeded(owner));
+            assert!(run.leave_shop(specs[owner].net_id, owner).is_err());
+            // A proceeded seat no longer owns a merchant decision.
+            assert_ne!(sts2_sim::obs::mp_menu::mp_menu_decision_owner(&run, None), Some(owner as u8));
+            for seat in 0..seats {
+                if seat == owner { continue; }
+                assert!(!run.native_shop_proceeded(seat));
+                run.leave_shop(specs[seat].net_id, seat).unwrap();
+            }
+            // Even after every seat proceeds, the MerchantRoom remains until travel.
+            assert_eq!(run.phase, MpPhase::Shop);
+            assert!((0..seats).all(|seat| run.native_shop_proceeded(seat)));
+            assert_eq!(sts2_sim::obs::mp_menu::mp_menu_decision_owner(&run, None), None);
         }
     }
 }
@@ -130,7 +144,8 @@ fn every_seat_has_owned_neow_and_retained_card_reward_bindings() {
             PlayerRewards { gold: vec![12], potion: None, cards: vec![card],
                 extra_cards: Vec::new(), card_removals: Vec::new(),
                 extra_relics: Vec::new(), extra_potions: Vec::new(), special_cards: Vec::new(),
-                gold_taken: false, potion_taken: false, card_taken: false, completed: false }
+                gold_taken: 0, potion_taken: false, card_taken: false, completed: false,
+                ..PlayerRewards::default() }
         }).collect());
         for actor in 0..seats as u8 {
             run.roster.player_mut(actor as usize).unwrap().gold = 200 + actor as i32;

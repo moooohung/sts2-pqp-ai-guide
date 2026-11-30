@@ -12,7 +12,7 @@ fn ordered_export_retains_toggle_order_without_changing_progress_contract() {
     // Construction in this unit test is not evidence of natural reachability.
     run.pending_run_choice = Some(RunCardChoice {
         wire_source: Some("test:ordered"), prompt: "Choose two", options,
-        selected: vec![2, 0], min_choices: 2, max_choices: 2,
+        selected: vec![2, 0], free_slots: Vec::new(), min_choices: 2, max_choices: 2,
         allow_skip: false, single_select: false,
         effect: RunChoiceEffect::RemoveAndAddCard(CardId::UltimateStrike),
         resume: ChoiceResume::MapChoice, reward_cards: Vec::new(),
@@ -72,14 +72,59 @@ fn ordered_choice_transform_effects_follow_returned_order_not_option_order() {
 }
 
 #[test]
-fn ordered_choice_deselect_reselect_moves_card_to_returned_tail() {
+fn astrolabe_pick_after_a_deselect_transforms_in_hash_set_order() {
+    // NDeckTransformSelectScreen's HashSet: pick A, B, unpick A, pick C, D enumerates C, B, D,
+    // and Astrolabe transforms the returned cards in that order.
     let mut run=RunManager::new(7,RunOptions::default());
-    let ids=[run.run_ctx().deck[2].instance_id,run.run_ctx().deck[0].instance_id];
+    run.unported=None;
+    // Each transform excludes its original from the pool, so distinct originals make order visible.
+    for id in [CardId::Anger,CardId::Headbutt,CardId::PommelStrike]{run.add_card_to_deck(id).unwrap();}
+    let deck=&run.run_ctx().deck;
+    // A, B, C, D are deck cards 0, 10, 11, 12 (Strike, Anger, Headbutt, Pommel Strike).
+    let ids=[deck[11].instance_id,deck[10].instance_id,deck[12].instance_id];
+    let click_order=[deck[10].instance_id,deck[11].instance_id,deck[12].instance_id];
+    let mut expected=run.clone();
+    expected.apply_astrolabe_choice(&ids).unwrap();
+    let mut clicked=run.clone();
+    clicked.apply_astrolabe_choice(&click_order).unwrap();
+    assert_ne!(format!("{:?}",expected.run_ctx()),format!("{:?}",clicked.run_ctx()));
+    run.begin_run_card_choice("relic:ASTROLABE","Choose 3 cards to transform and upgrade",
+        &[0,10,11,12],3,3,false,RunChoiceEffect::TransformUpgrade,ChoiceResume::MapChoice);
+    for index in [0,1,0,2,3]{run.resolve_run_choice(index).unwrap();}    assert!(run.pending_run_choice.is_none());
+    assert_eq!(format!("{:?}",run.run_ctx()),format!("{:?}",expected.run_ctx()));
+}
+
+#[test]
+fn deck_screen_at_its_variable_maximum_locks_the_grid_until_confirmed() {
+    // Claws: NDeckTransformSelectScreen opens its preview at MaxSelect, covering the grid.
+    let mut run=RunManager::new(7,RunOptions::default());
+    run.unported=None;
+    run.begin_run_card_choice("relic:CLAWS","Choose up to 2 cards to transform",&[0,1,2],0,2,true,
+        RunChoiceEffect::TransformMaul,ChoiceResume::MapChoice);
+    run.resolve_run_choice(0).unwrap();
+    run.resolve_run_choice(0).unwrap();
+    run.resolve_run_choice(0).unwrap();
+    run.resolve_run_choice(1).unwrap();
+    let choose=|run:&mut RunManager|run.available_actions().iter().filter(|a|a.kind==RunActionKind::Choose).count();
+    assert_eq!(choose(&mut run),0);
+    assert!(run.resolve_run_choice(0).is_err());
+    assert!(run.available_actions().iter().any(|a|a.kind==RunActionKind::ConfirmChoice));
+    // A generated-card grid (NSimpleCardSelectScreen) still unpicks at its maximum.
+    let card=run.run_ctx().deck[0].clone();
+    run.pending_run_choice.as_mut().unwrap().reward_cards=vec![card];
+    assert_eq!(choose(&mut run),2);
+}
+
+#[test]
+fn ordered_choice_deselect_reselect_refills_the_freed_hash_set_slot() {
+    // NDeckCardSelectScreen's HashSet: unpicking 0 frees its slot and picking 0 again refills it.
+    let mut run=RunManager::new(7,RunOptions::default());
+    let ids=[run.run_ctx().deck[0].instance_id,run.run_ctx().deck[2].instance_id];
     run.unported=None;
     run.begin_run_card_choice("test:ordered","Duplicate two",&[0,1,2],2,3,false,
         RunChoiceEffect::Duplicate,ChoiceResume::MapChoice);
     for index in [0,2,0,0]{run.resolve_run_choice(index).unwrap();}
-    assert_eq!(run.pending_run_choice.as_ref().unwrap().selected,[2,0]);
+    assert_eq!(run.pending_run_choice.as_ref().unwrap().selected,[0,2]);
     // Give the originals distinct mutable state so append order is observable.
     run.run_ctx_mut().upgrade_deck_card(2);
     run.confirm_pending_run_choice().unwrap();

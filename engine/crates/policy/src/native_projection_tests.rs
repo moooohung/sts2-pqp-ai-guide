@@ -52,6 +52,26 @@ fn real_cases()->Vec<(NativeDecision,NativeDecision)> {
 }
 
 #[test]
+fn a_dormant_projection_workspace_does_not_keep_a_wider_policys_cache() {
+    let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
+    const LIMIT:usize=4;
+    let device=Device::flex();
+    let wide=CpuPolicy::copy_from(&NativePolicy::init(64,&device).into_relational_warm_start(&device).unwrap());
+    let narrow_model=NativePolicy::init(8,&device).into_relational_warm_start(&device).unwrap();
+    let narrow=CpuPolicy::copy_from(&narrow_model);
+    let cases=real_cases();
+    let (with_projection,without)=(&cases[0].0,&cases[0].1);
+    assert!(with_projection.legacy_projection().is_some() && without.legacy_projection().is_none());
+    let mut workspace=CpuWorkspace::reusing(LIMIT);
+    wide.forward(with_projection,&mut workspace);
+    let mut fresh=CpuWorkspace::default();
+    assert_eq!(narrow.forward(without,&mut workspace).to_bits(),narrow.forward(without,&mut fresh).to_bits());
+    let [_,features,_,_,messages,_]=workspace.cache_footprint();
+    let bound=LIMIT*narrow_model.hidden;
+    assert!(features<=bound && messages<=bound,"{features}, {messages} floats retained over {bound}");
+}
+
+#[test]
 fn exact_projection_preserves_real_state_baseline_through_serialization_and_batch_transport() {
     let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
     let device=Device::flex();

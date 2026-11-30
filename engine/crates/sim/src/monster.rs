@@ -33,10 +33,9 @@ pub struct MonsterAi {
     pub log: ArrayVec<u8, LOG_CAP>,
     pub used: u64,
     pub performed_first: bool,
+    /// `MonsterModel.IsPerformingMove`.
+    pub performing_move: bool,
     pub next_unset: bool,
-    /// Last roll directly resumed an injected stun's follow-up, without evaluating
-    /// the canonical move's conditional branch (relevant to natural sleep wake).
-    pub rolled_stun_follow_up: bool,
     /// `MoveState._performed_at_least_once`, one bit per state index.
     pub performed_once: u64,
     /// Follow-up of an injected stun; `current == STUNNED` while it is pending.
@@ -147,17 +146,10 @@ impl MonsterAi {
                 let total: f64 = weights.iter().sum();
                 // C# RandomBranchState.GetNextState consumes NextFloat even when cooldowns
                 // leave every weight at zero (Flyconid), then selects the first branch.
-                let roll = rng.next_float(total);
-                if total <= 0.0 {
-                    return branches[0].target;
-                }
-                let mut cumulative = 0.0;
+                let mut remaining = rng.next_float(total) as f32;
                 for (b, &w) in branches.iter().zip(&weights) {
-                    if w <= 0.0 {
-                        continue;
-                    }
-                    cumulative += w;
-                    if roll < cumulative {
+                    remaining -= w as f32;
+                    if remaining <= 0.0 {
                         return b.target;
                     }
                 }
@@ -181,7 +173,6 @@ impl MonsterAi {
     pub fn roll_move(&mut self, rng: &mut Rng, ctx: &BranchCtx) -> u8 {
         self.next_unset = false;
         let current = self.current;
-        self.rolled_stun_follow_up = false;
         if !self.is_move(current) {
             self.resolve_to_move(rng, ctx);
             self.log_selected_move(self.current);
@@ -191,7 +182,6 @@ impl MonsterAi {
             return current;
         }
         let next = self.follow_up(current);
-        self.rolled_stun_follow_up = current == STUNNED;
         self.on_exit_state(current);
         self.current = next;
         self.resolve_to_move(rng, ctx);

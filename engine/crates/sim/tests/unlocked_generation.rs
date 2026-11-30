@@ -289,7 +289,7 @@ fn slimed_awaits_shuffle_selection_and_draw_before_exhaust_for_every_seat() {
 }
 
 #[test]
-fn snecko_oil_suspended_draw_without_active_card_fails_closed() {
+fn snecko_oil_suspended_draw_finishes_before_randomizing_the_complete_hand() {
     let mut c = combat();
     c.setup_encounter("SLUDGE_SPINNER_WEAK", &mut sts2_sim::rng::Rng::new(1));
     let q = c.new_card(0, CardId::DefendIronclad, false).unwrap();
@@ -303,6 +303,48 @@ fn snecko_oil_suspended_draw_without_active_card_fails_closed() {
     c.potion_effect(PotionId::Sneckooil, None);
     assert!(c.pending_choice.is_some());
     assert_eq!(c.players[0].hand.len(), 1);
-    assert_eq!(c.fault, Some("caller awaiting suspended draw continuation"));
+    assert_eq!(c.fault, None);
+    assert_eq!(c.run.rngs.combat_energy_costs.counter, 0);
+    assert!(c.resolve_pending_choice(Some(0)));
+    assert_eq!(c.players[0].hand.len(), 4);
+    assert_eq!(c.run.rngs.combat_energy_costs.counter, 4);
+    assert!(c.pending_choice.is_none());
 }
 
+#[test]
+fn snecko_oil_cost_lasts_this_turn_or_until_the_card_is_played() {
+    // SneckoOil.cs: EnergyCost.SetThisTurnOrUntilPlayed. DLL solo seed 20261008000069: a
+    // randomized Perfected Strike, played and retrieved by Neow's Fury, costs 2 again.
+    let mut c = combat();
+    c.setup_encounter("SLUDGE_SPINNER_WEAK", &mut sts2_sim::rng::Rng::new(1));
+    let q = c.new_card(0, CardId::PerfectedStrike, false).unwrap();
+    c.players[0].draw.push(q);
+    c.potion_effect(PotionId::Sneckooil, None);
+    assert_eq!(c.fault, None);
+    assert!(c.players[0].hand.contains(&q));
+    for _ in 0..32 {
+        if c.cards[q as usize].cost != 2 { break; }
+        c.potion_effect(PotionId::Sneckooil, None);
+    }
+    assert_ne!(c.cards[q as usize].cost, 2, "the potion never rolled a cost other than the printed one");
+    c.cards[q as usize].after_card_played_cost_cleanup();
+    assert_eq!(c.cards[q as usize].cost, 2);
+}
+
+#[test]
+fn anointed_takes_draw_pile_rares_through_one_combat_card_selection_shuffle() {
+    // Anointed.cs: rares.TakeRandom(hand space, CombatCardSelection). DLL solo seed
+    // 20261008000035: the stream advances once even with a single rare to take.
+    let mut c = combat();
+    c.setup_encounter("SLUDGE_SPINNER_WEAK", &mut sts2_sim::rng::Rng::new(1));
+    c.combat_started = true;
+    let anointed = c.new_card(0, CardId::Anointed, false).unwrap();
+    let rare = c.new_card(0, CardId::Offering, false).unwrap();
+    let common = c.new_card(0, CardId::StrikeIronclad, false).unwrap();
+    c.players[0].draw.extend([common, rare]);
+    let before = c.run.rngs.combat_card_selection.counter;
+    c.play_card_effect(anointed, None);
+    assert_eq!(c.fault, None);
+    assert_eq!(c.run.rngs.combat_card_selection.counter, before + 1);
+    assert!(c.players[0].hand.contains(&rare) && c.players[0].draw.contains(&common));
+}

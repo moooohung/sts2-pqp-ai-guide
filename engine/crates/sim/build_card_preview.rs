@@ -29,8 +29,11 @@ fn preview_source(card: &Value, name: &str, entry: &str) -> String {
     if matches!(name, "Damage" | "Block") {
         for state in ["base", "up"] {
             let field = name.to_ascii_lowercase();
-            assert!(card[state][&field].is_number() || card[state]["vars"][&field].is_number(),
-                "missing {state} display source: {entry}:{name}");
+            if !card[state][&field].is_number() && !card[state]["vars"][&field].is_number() {
+                // A source-schema change is not an evaluated runtime port. Refuse the
+                // preview until the content owner supplies the new value and behavior.
+                return "Source::Unavailable".to_owned();
+            }
         }
         return format!("Source::{name}");
     }
@@ -38,11 +41,14 @@ fn preview_source(card: &Value, name: &str, entry: &str) -> String {
 }
 
 pub fn emit(out: &std::path::Path, cards: &Value, ids: &[String]) {
-    println!("cargo:rerun-if-changed=data/v2/card.json");
+    super::rerun_if_changed("data/v2/card.json");
     let source: Value = serde_json::from_str(&std::fs::read_to_string("data/v2/card.json").unwrap()).unwrap();
     let mut code = String::from("// Generated from data/v2/card.json; no modifier rules live here.\n");
     code.push_str("fn definitions(id: CardId) -> &'static [Definition] { match id {\n");
     for id in ids {
+        // A declared CardId without an evaluated cards.json entry has no CardInfo either;
+        // its previews arrive with the content owner's evaluated values.
+        if cards["cards"].get(id).is_none() { continue; }
         let entry = cards["cards"][id]["base"]["entry"].as_str().unwrap_or(id);
         let Some(model) = source["models"].as_array().unwrap().iter().find(|m| m["entry"] == entry) else { continue; };
         let members = model["members"].as_array().unwrap();
@@ -74,7 +80,8 @@ pub fn emit(out: &std::path::Path, cards: &Value, ids: &[String]) {
                 let arg = args.last().unwrap();
                 arg.split('|').map(|s| match s.trim() {
                     "ValueProp.Move" => 8, "ValueProp.Unpowered" => 4,
-                    "ValueProp.Unblockable" => 2, other => panic!("unlowered preview props: {entry} {other}"),
+                    "ValueProp.Unblockable" => 2, "ValueProp.FromArrow" => 0x20,
+                    other => panic!("unlowered preview props: {entry} {other}"),
                 }).fold(0, |a, b| a | b)
             };
             let extra_kind = if variant == "CalculatedBlock" { "CalculationExtraVar" } else { "ExtraDamageVar" };

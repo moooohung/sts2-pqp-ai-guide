@@ -124,8 +124,8 @@ public static class RecordingFormat
         "BuyCard" or "BuyPotion" or "BuyRelic" or "RemoveCard" => "Shop",
         "Collect" or "OpenChest" => "Treasure",
         "SkipRelic" when a.reward_index is null => "Treasure",
-        "OpenReward" or "PickCard" or "PickCardBundle" or "RerollCardReward" or
-        "PickPotion" or "PickRelicReward" or "SkipRewards" or "SkipPotion" or
+        "OpenReward" or "PickCard" or "PickCardBundle" or "RerollCardReward" or "SacrificeCardReward" or
+        "PickPotion" or "PickRelicReward" or "PickSpecialCard" or "SkipRewards" or "SkipPotion" or
         "SkipRelic" or "Skip" => "CardReward",
         _ => "Combat"
     };
@@ -202,9 +202,9 @@ public static class RecordingFormat
                     a.index is null or < 0 || a.card is null)
                     throw new ArgumentException("card reward");
                 break;
-            case "RerollCardReward":
+            case "RerollCardReward": case "SacrificeCardReward":
                 if (a.reward_index is null or < 0 || a.reward_type != "card")
-                    throw new ArgumentException("card reward reroll");
+                    throw new ArgumentException("card reward alternative");
                 break;
             case "OpenChest":
                 break;
@@ -214,6 +214,10 @@ public static class RecordingFormat
                 if (a.kind == "SkipRelic" && a.reward_type == "relic" && a.reward_index is null) break;
                 if (a.reward_index is null or < 0 || a.reward_type is null)
                     throw new ArgumentException("reward");
+                break;
+            case "PickSpecialCard":
+                if (a.reward_index is null or < 0 || a.reward_type != "special_card" || a.card is null)
+                    throw new ArgumentException("special card reward");
                 break;
             case "PickPotion":
                 if (a.reward_index is null or < 0 || a.reward_type != "potion" ||

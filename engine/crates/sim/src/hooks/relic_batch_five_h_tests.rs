@@ -57,7 +57,9 @@ fn h5_mask_prefers_noninnate_owner_power_on_owner_turn_one_not_global_round() {
         assert_eq!(c.players[owner].draw.as_slice(), &[innate, attack]);
         assert!(c.players[other].hand.is_empty());
         assert_eq!(c.run.rngs.combat_card_selection.counter, rng + 1);
-        assert_eq!(c.cards[selected as usize].cv.turn_star_cost_override, Some(0));
+        // JeweledMask.cs:31 (0.113.0): SetToFreeThisCombat.
+        assert_eq!(c.cards[selected as usize].cv.combat_star_cost_override, Some(0));
+        assert_eq!(c.cards[selected as usize].local_energy_cost(), 0);
         c.players[owner].turn_number = 2; c.round = 1;
         c.fire_relics(Hook::BeforeHandDraw, Ev::Creature(owner));
         assert_eq!(c.players[owner].draw.as_slice(), &[innate, attack]);
@@ -84,7 +86,7 @@ fn h5_mask_falls_back_to_innate_powers_and_uses_normal_full_hand_destination() {
         assert_eq!(c.players[owner].hand.len(), MAX_HAND_SIZE);
         assert_eq!(c.players[owner].discard.as_slice(), &[expected]);
         assert_eq!(c.run.rngs.combat_card_selection.counter, rng.counter);
-        assert_eq!(c.cards[expected as usize].cv.turn_star_cost_override, Some(0));
+        assert_eq!(c.cards[expected as usize].cv.combat_star_cost_override, Some(0));
         assert!(c.fault.is_none(), "{:?}", c.fault);
     }
 }

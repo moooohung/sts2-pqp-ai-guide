@@ -8,12 +8,14 @@ public static class OriginalRulesSettings
     static readonly string PathName = Path.Combine(Edition.DataDirectory, "original-rules.json");
     static bool? enabled;
     public static event Action? Changed;
+    /// <summary>On only while the original rules run on this game build (GameFeature.OriginalRules, which needs
+    /// Settings): where they are off, the saved choice is kept but never reported or changed.</summary>
     public static bool Enabled
     {
-        get => enabled ??= Load();
+        get => GameFeatures.Enabled(GameFeature.OriginalRules) && (enabled ??= Load());
         set
         {
-            if (Enabled == value) return;
+            if (!GameFeatures.Enabled(GameFeature.OriginalRules) || Enabled == value) return;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(PathName)!);

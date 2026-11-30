@@ -21,7 +21,7 @@ public static class RegisteredModelCensus
                 rows.Add($"[HumanPlayRecorder] model census: mod=unattributed; assembly={Clean(assembly.GetName().Name ?? "unknown")}; models={count}");
         return rows.ToArray();
     }
-    internal static void Install(Harmony harmony) =>
+    internal static void Install(GamePatcher harmony) =>
         harmony.Patch(AccessTools.Method(typeof(RuntimePatchAudit), nameof(RuntimePatchAudit.Capture)),
             postfix: new HarmonyMethod(typeof(RegisteredModelCensus), nameof(Append)));
     static void Append(ref string[] __result) => __result = __result.Concat(Capture()).ToArray();

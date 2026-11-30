@@ -1,0 +1,601 @@
+# Invariant C1 (OBS_FINAL_DESIGN.md §1.1): every (type, member) the original game reads in
+# decision code (census/reads.json, written by tools/obs_census) is either carried by an
+# observation slot, is an effect the descriptor atoms carry, is presentation, or is hidden
+# (hidden.toml). tests/read_census.rs fails with the unmapped list.
+#
+# Keys are reads.json `member` strings ("Type.Member", methods "Type.Method()").
+# Slot values (checked against schema.json):
+#   "<RowKind>.<numeric lane | id slot | flag>"   a field of that row kind
+#   "<RowKind>.model"                              the row's model token
+#   "row:<RowKind>"                                the rows of that kind (collection reads)
+#   "edge:<Relation>"                              reference navigation carried by that relation
+#   "descriptor:<Hook|Command|Read|Scope>"         static meaning carried by descriptor atoms (§2)
+# Exact keys win over [[rule]]s; rules apply in order to "namespace|member".
+
+[slots]
+# Creatures (G:Entities/Creatures/Creature.cs)
+"Creature.CurrentHp" = "Creature.hp"
+"Creature.MaxHp" = "Creature.max_hp"
+"Creature.Block" = "Creature.block"
+"Creature.IsAlive" = "Creature.Alive"
+"Creature.IsDead" = "Creature.Alive"
+"Creature.IsHittable" = "Creature.Targetable"
+"Creature.IsPet" = "Creature.Pet"
+"Creature.IsPlayer" = "Creature.side"
+"Creature.IsMonster" = "Creature.side"
+"Creature.IsEnemy" = "Creature.side"
+"Creature.Side" = "Creature.side"
+"CombatSideExtensions.GetOppositeSide()" = "Creature.side"
+"Creature.IsPrimaryEnemy" = "Creature.model"
+"Creature.IsSecondaryEnemy" = "Creature.model"
+"Creature.Monster" = "Creature.model"
+"Creature.SlotName" = "Creature.creature_index"
+"Creature.Powers" = "row:Power"
+"Creature.GetPower()" = "row:Power"
+"Creature.GetPowerAmount()" = "Power.amount"
+"Creature.GetPowerInstances()" = "row:Power"
+"Creature.HasPower()" = "row:Power"
+"Creature.PetOwner" = "edge:Owner"
+"Creature.Pets" = "edge:Owner"
+"Creature.Player" = "edge:Owner"
+"Creature.CombatState" = "row:Global"
+"DamageResult.BlockedDamage" = "Creature.block"
+"DamageResult.OverkillDamage" = "Creature.hp"
+"DamageResult.TotalDamage" = "Intent.displayed_damage"
+"DamageResult.UnblockedDamage" = "Creature.hp"
+"DamageResult.WasFullyBlocked" = "Creature.block"
+"DamageResult.WasTargetKilled" = "Creature.Alive"
+"DamageResult.Receiver" = "edge:Target"
+"DamageResult.Props" = "descriptor:Command"
+# Players and seats (G:Entities/Players/Player.cs, PlayerCombatState.cs)
+"Player.Character" = "Seat.character"
+"Player.Creature" = "edge:Owner"
+"Player.Deck" = "Card.pile"
+"Player.Gold" = "Seat.gold"
+"Player.Relics" = "row:Relic"
+"Player.GetRelic()" = "row:Relic"
+"Player.GetRelicById()" = "row:Relic"
+"Player.Potions" = "row:Potion"
+"Player.HasOpenPotionSlots" = "Potion.capacity"
+"Player.MaxPotionCount" = "Seat.potion_capacity"
+"Player.IsOstyAlive" = "Creature.Alive"
+"Player.IsOstyMissing" = "Creature.Pet"
+"Player.Osty" = "Creature.Pet"
+"Player.HasEventPet()" = "Creature.Pet"
+"Player.NetId" = "Seat.absolute_seat"
+"Player.PlayerCombatState" = "row:Seat"
+"Player.RunState" = "row:Global"
+"PlayerCombatState.AllCards" = "row:Card"
+"PlayerCombatState.Energy" = "Seat.energy"
+"PlayerCombatState.ExhaustPile" = "Card.pile"
+"PlayerCombatState.Hand" = "Card.pile"
+"PlayerCombatState.GetPet()" = "Creature.Pet"
+"PlayerCombatState.OrbQueue" = "row:Orb"
+"PlayerCombatState.Phase" = "Global.phase"
+"PlayerCombatState.Stars" = "Seat.stars"
+"PlayerCombatState.TurnNumber" = "Seat.readiness_generation"
+"OrbQueue.Capacity" = "Seat.orb_slots"
+"OrbQueue.Orbs" = "row:Orb"
+# Cards (G:Models/CardModel.cs, Entities/Cards)
+"CardModel.Affliction" = "row:Modifier"
+"CardModel.BaseReplayCount" = "Card.replay_count"
+"CardModel.CurrentPlayIndex" = "Card.replay_count"
+"CardModel.BaseStarCost" = "Card.star_cost"
+"CardModel.CanonicalStarCost" = "Card.star_cost"
+"CardModel.HasStarCostX" = "Card.StarXCost"
+"CardModel.CurrentUpgradeLevel" = "Card.upgrades"
+"CardModel.IsUpgraded" = "Card.Upgraded"
+"CardModel.IsUpgradable" = "Card.upgrades"
+"CardModel.EnergyCost" = "Card.energy_cost"
+"CardModel.Enchantment" = "row:Modifier"
+"CardModel.IsSlyThisTurn" = "Card.Sly"
+"CardModel.Owner" = "edge:Owner"
+"CardModel.Pile" = "Card.pile"
+"CardModel.Pool" = "Card.card_pool"
+"CardModel.VisualCardPool" = "Card.card_pool"
+"CardModel.Rarity" = "Card.rarity"
+"CardModel.Tags" = "row:Modifier"
+"CardModel.TargetType" = "Card.target_type"
+"CardModel.Type" = "Card.card_type"
+"CardModel.IsBasicStrikeOrDefend" = "Card.model"
+"CardModel.GainsBlock" = "Card.display_block"
+"CardModel.DynamicVars" = "row:CardPreview"
+"CardModel.DeckVersion" = "Card.model"
+"CardModel.DupeOf" = "Card.model"
+"CardModel.IsDupe" = "Card.model"
+"CardModel.IsClone" = "Card.model"
+"CardModel.IsRemovable" = "Card.model"
+"CardModel.IsTransformable" = "Card.model"
+"CardModel.MultiplayerConstraint" = "Card.model"
+"CardModel.CombatState" = "row:Global"
+"CardModel.RunState" = "row:Global"
+"CardEnergyCost.Canonical" = "Card.energy_cost"
+"CardEnergyCost.CostsX" = "Card.XCost"
+"CardEnergyCost.GetResolved()" = "Card.energy_cost"
+"CardEnergyCost.GetWithModifiers()" = "Card.energy_cost"
+"CardPile.Cards" = "row:Card"
+"CardPile.Get()" = "row:Card"
+"CardPile.GetCards()" = "row:Card"
+"CardPile.IsCombatPile" = "Card.pile"
+"CardPile.IsEmpty" = "PileSummary.total"
+"CardPile.MaxCardsInHand" = "Seat.hand_count"
+"CardPile.Type" = "Card.pile"
+"CardLocation.pileType" = "Card.pile"
+"CardPlay.Card" = "edge:Source"
+"CardPlay.Target" = "edge:Target"
+"CardPlay.Player" = "edge:Owner"
+"CardPlay.IsAutoPlay" = "descriptor:Command"
+"CardPlay.IsFirstInSeries" = "Card.replay_count"
+"CardPlay.IsLastInSeries" = "Card.replay_count"
+"CardPlay.Resources" = "Seat.energy"
+"ResourceInfo.EnergySpent" = "Seat.energy"
+"ResourceInfo.EnergyValue" = "CardPreview.energy_x"
+"ResourceInfo.StarsSpent" = "CardPreview.star_x"
+"PileTypeExtensions.GetPile()" = "Card.pile"
+"CardCreationResult.Card" = "row:Card"
+"CardCreationResult.originalCard" = "row:Card"
+"CardPileAddResult.cardAdded" = "row:Card"
+"CardPileAddResult.success" = "row:Card"
+"AfflictionModel.Amount" = "Modifier.amount"
+"AfflictionModel.Card" = "edge:Parent"
+"EnchantmentModel.Amount" = "Modifier.amount"
+"EnchantmentModel.Card" = "edge:Parent"
+"EnchantmentModel.DynamicVars" = "Modifier.amount"
+"EnchantmentModel.Status" = "Modifier.amount"
+"EnchantmentModel.GainsBlock" = "Modifier.effect"
+# Powers, relics, potions, orbs
+"PowerModel.Amount" = "Power.amount"
+"PowerModel.AmountOnTurnStart" = "Power.display_counter"
+"PowerModel.Applier" = "edge:Source"
+"PowerModel.Owner" = "edge:Owner"
+"PowerModel.Target" = "edge:Target"
+"PowerModel.Type" = "Power.power_type"
+"PowerModel.TypeForCurrentAmount" = "Power.power_type"
+"PowerModel.IsVisible" = "row:Power"
+"PowerModel.DynamicVars" = "row:EffectParameter"
+"PowerModel.CombatState" = "row:Global"
+"ITemporaryPower.InternallyAppliedPower" = "Power.model"
+"RelicModel.Owner" = "edge:Owner"
+"RelicModel.Rarity" = "Relic.rarity"
+"RelicModel.DynamicVars" = "row:EffectParameter"
+"RelicModel.Status" = "Relic.Used"
+"RelicModel.IsMelted" = "Relic.Used"
+"RelicModel.IsWax" = "Relic.model"
+"RelicModel.IsTradable" = "Relic.model"
+"RelicModel.IsAllowedInShops" = "Relic.model"
+"RelicPoolModel.AllRelics" = "Relic.pool"
+"PotionModel.Owner" = "edge:Owner"
+"PotionModel.Rarity" = "Potion.rarity"
+"PotionModel.DynamicVars" = "row:EffectParameter"
+"PotionPoolModel.AllPotions" = "Potion.model"
+"OrbModel.Owner" = "edge:Owner"
+"OrbModel.CombatState" = "row:Global"
+# Monsters: identity and the displayed intent; the rest is hidden.toml
+"MonsterModel.Creature" = "edge:Owner"
+"MonsterModel.CombatState" = "row:Global"
+"MonsterModel.IntendsToAttack" = "Intent.intent_type"
+"MonsterModel.NextMove" = "Intent.intent_type"
+# Combat and run state
+"CombatState.Allies" = "Creature.side"
+"CombatState.Creatures" = "row:Creature"
+"CombatState.Enemies" = "Creature.side"
+"CombatState.EscapedCreatures" = "Creature.Alive"
+"CombatState.PlayerCreatures" = "Creature.side"
+"CombatState.Players" = "row:Seat"
+"CombatState.Encounter" = "Creature.model"
+"CombatState.RunState" = "row:Global"
+"ICombatState.Allies" = "Creature.side"
+"ICombatState.Creatures" = "row:Creature"
+"ICombatState.CurrentSide" = "Global.side"
+"ICombatState.Encounter" = "Creature.model"
+"ICombatState.Enemies" = "Creature.side"
+"ICombatState.GetCreaturesOnSide()" = "Creature.side"
+"ICombatState.GetOpponentsOf()" = "Creature.side"
+"ICombatState.GetTeammatesOf()" = "Seat.relative_seat"
+"ICombatState.HittableEnemies" = "Creature.Targetable"
+"ICombatState.IsLiveCombat()" = "Global.room_type"
+"ICombatState.PlayerCreatures" = "Creature.side"
+"ICombatState.Players" = "row:Seat"
+"ICombatState.RoundNumber" = "Global.turn"
+"ICombatState.RunState" = "row:Global"
+"CombatManager.History" = "row:Card"
+"CombatManager.IsInProgress" = "Global.room_type"
+"CombatManager.IsOverOrEnding" = "Global.phase"
+"CombatManager.IsPartOfPlayerTurn()" = "Global.side"
+"CombatManager.IsPlayerReadyToEndTurn()" = "Seat.Ready"
+"CombatManager.PlayersTakingExtraTurn" = "Global.extra_turn_generation"
+"IRunState.Act" = "Global.act"
+"IRunState.CurrentActIndex" = "Global.act"
+"IRunState.TotalFloor" = "Global.floor"
+"IRunState.CurrentRoomCount" = "Global.floor"
+"IRunState.CurrentMapPoint" = "MapNode.Current"
+"IRunState.CurrentRoom" = "Global.room_type"
+"IRunState.BaseRoom" = "Global.room_type"
+"IRunState.Map" = "row:MapNode"
+"IRunState.MapPointHistory" = "MapNode.Visited"
+"IRunState.CurrentMapPointHistoryEntry" = "MapNode.Visited"
+"IRunState.IsGameOver" = "Global.phase"
+"IRunState.CardMultiplayerConstraint" = "Global.participating_seats"
+"IRunState.ContainsCard()" = "row:Card"
+"IRunState.Acts" = "Boss.act"
+"RunState.BaseRoom" = "Global.room_type"
+"RunState.CurrentActIndex" = "Global.act"
+"RunState.Map" = "row:MapNode"
+"RunState.Players" = "row:Seat"
+"RunState.VisitedMapCoords" = "MapNode.Visited"
+"IPlayerCollection.Players" = "row:Seat"
+"IPlayerCollection.GetPlayer()" = "row:Seat"
+"IPlayerCollection.GetPlayerSlotIndex()" = "Seat.absolute_seat"
+"ActMap.BossMapPoint" = "row:Boss"
+"ActMap.GetAllMapPoints()" = "row:MapNode"
+"ActMap.GetPoint()" = "row:MapNode"
+"ActMap.HasPoint()" = "row:MapNode"
+"MapCoord.col" = "MapNode.x"
+"MapCoord.row" = "MapNode.y"
+"MapPoint.Children" = "edge:MapConnection"
+"MapPoint.parents" = "edge:MapConnection"
+"MapPoint.coord" = "MapNode.x"
+"MapPoint.PointType" = "MapNode.point_type"
+"MapPoint.Quests" = "MapNode.point_type"
+"AbstractRoom.RoomType" = "Global.room_type"
+"CombatRoom.RoomType" = "Global.room_type"
+"CombatRoom.CombatState" = "row:Global"
+"CombatRoom.Encounter" = "Creature.model"
+"CombatRoom.ExtraRewards" = "row:Reward"
+"CombatRoom._extraRewards" = "row:Reward"
+"CombatRoom.IsPreFinished" = "Global.phase"
+"CombatRoom._isPreFinished" = "Global.phase"
+"CombatRoom.ShouldCreateCombat" = "Global.room_type"
+"CombatRoom.ParentEventId" = "Event.event"
+"CombatRoom.ShouldResumeParentEventAfterCombat" = "Event.event"
+"RoomTypeExtensions.IsCombatRoom()" = "Global.room_type"
+"EventRoom.CanonicalEvent" = "Event.event"
+"EventRoom.LocalMutableEvent" = "Event.event"
+"EventRoom.IsPreFinished" = "Event.stage"
+"EventRoom._isPreFinished" = "Event.stage"
+"MerchantRoom.Inventories" = "row:Offer"
+"MerchantRoom.GetLocalInventory()" = "row:Offer"
+"RestSiteRoom.Options" = "row:RestService"
+"EncounterModel.RoomType" = "Global.room_type"
+"EncounterModel.ShouldGiveRewards" = "row:Reward"
+"EncounterModel.MonstersWithSlots" = "Creature.creature_index"
+"EncounterModel.Slots" = "Creature.creature_index"
+"EventModel.Owner" = "edge:Owner"
+"EventModel.DynamicVars" = "EventOption.amount"
+"EventModel.IsFinished" = "Event.stage"
+"EventOption.Relic" = "row:Relic"
+"CharacterModel.CardPool" = "Card.card_pool"
+"CharacterModel.PotionPool" = "Potion.model"
+"CharacterModel.StartingHp" = "Seat.max_hp"
+"Ironclad.CardPool" = "Card.card_pool"
+"CardPoolModel.AllCards" = "Card.card_pool"
+"CardPoolModel.IsColorless" = "Card.card_pool"
+"ModelDb.AllCharacters" = "Seat.character"
+"AbstractModel.Id" = "Card.model"
+"ModelId.Entry" = "Card.model"
+# Rewards (G:Rewards/*)
+"Reward.Player" = "edge:Owner"
+"Reward.RewardType" = "Reward.reward_kind"
+"Reward.RewardsSetIndex" = "Reward.reward_order"
+"Reward.ParentRewardSet" = "row:Reward"
+"Reward.IsPopulated" = "row:Reward"
+"Reward.SuccessfullySelected" = "Reward.Consumed"
+"RewardsSet.Rewards" = "row:Reward"
+"RewardsSet.Player" = "edge:Owner"
+"RewardsSet.Room" = "Global.room_type"
+"RewardsSet._disallowSkipping" = "Reward.Skippable"
+"RewardsSet._allowEmptyRewards" = "Reward.Skippable"
+"RewardsSet._isGenerated" = "row:Reward"
+"RewardsSet.Id" = "Reward.reward_order"
+"CardReward._cards" = "row:Card"
+"CardReward.Cards" = "row:Card"
+"CardReward.Options" = "row:Card"
+"CardReward.OptionCount" = "row:Card"
+"CardReward._hasBeenRerolled" = "Reward.remaining_rerolls"
+"CardReward.RerollOptions" = "Reward.remaining_rerolls"
+"CardReward._cardsWereManuallySet" = "row:Card"
+"GoldReward.Amount" = "Reward.amount"
+"GoldReward._wasGoldStolenBack" = "Reward.amount"
+"LinkedRewardSet._rewards" = "edge:Member"
+"LinkedRewardSet.Rewards" = "edge:Member"
+"PotionReward.Potion" = "row:Potion"
+"PotionReward._wasTaken" = "Reward.Consumed"
+"RelicReward._relic" = "row:Relic"
+"RelicReward._predeterminedRelic" = "row:Relic"
+"RelicReward._rarity" = "Relic.rarity"
+"RelicReward._wasTaken" = "Reward.Consumed"
+"SpecialCardReward._card" = "row:Card"
+"SpecialCardReward._wasTaken" = "Reward.Consumed"
+"SpecialCardReward.RewardType" = "Reward.reward_kind"
+"MerchantCardEntry.CreationResult" = "row:Card"
+"MerchantCardEntry.IsStocked" = "Offer.Sold"
+"MerchantPotionEntry.IsStocked" = "Offer.Sold"
+"MerchantPotionEntry.Model" = "Potion.model"
+"MerchantRelicEntry.IsStocked" = "Offer.Sold"
+"MerchantRelicEntry.Model" = "Relic.model"
+"MerchantInventory.CardRemovalEntry" = "row:Offer"
+"MerchantInventory.CharacterCardEntries" = "row:Offer"
+"MerchantInventory.ColorlessCardEntries" = "row:Offer"
+"MerchantInventory.PotionEntries" = "row:Offer"
+"MerchantInventory.RelicEntries" = "row:Offer"
+"MerchantInventory.Player" = "edge:Owner"
+"HealRestSiteOption.GetHealAmount()" = "RestService.amount"
+"AscensionHelper.GetValueIfAscension()" = "Global.ascension"
+"CardCreationOptions.Source" = "Choice.purpose"
+"CardSelectCmd.Selector" = "Choice.purpose"
+# Dynamic variables: the numbers a model shows (CardPreview / EffectParameter rows)
+"DynamicVar.BaseValue" = "CardPreview.enchanted_base"
+"DynamicVar.IntValue" = "CardPreview.display_value"
+"StringVar.StringValue" = "CardPreview.variable"
+"BlockVar.Props" = "CardPreview.display_value"
+"DamageVar.Props" = "CardPreview.display_value"
+"CalculatedBlockVar.Props" = "CardPreview.display_value"
+"DynamicVarSet.ContainsKey()" = "CardPreview.variable"
+# Combat history: what was played/drawn/dealt this turn and combat (public log)
+"CombatHistory.CardPlaysFinished" = "Card.replay_count"
+"CombatHistory.CardPlaysStarted" = "Card.replay_count"
+"CombatHistory.Entries" = "row:EffectParameter"
+"CombatHistoryEntry.Actor" = "edge:Owner"
+"CombatHistoryEntry.HappenedThisTurn()" = "Global.turn"
+"CombatHistoryEntry.HappenedLastPlayerTurn()" = "Global.turn"
+"CardPlayFinishedEntry.CardPlay" = "row:EffectParameter"
+"CardPlayFinishedEntry.WasEthereal" = "Card.Ethereal"
+"CardPlayStartedEntry.CardPlay" = "row:EffectParameter"
+"CardDrawnEntry.Card" = "row:EffectParameter"
+"CardDrawnEntry.FromHandDraw" = "row:EffectParameter"
+"CardGeneratedEntry.Creator" = "row:EffectParameter"
+"CardAfflictedEntry.Affliction" = "row:Modifier"
+"BlockGainedEntry.CardPlay" = "row:EffectParameter"
+"BlockGainedEntry.Props" = "row:EffectParameter"
+"DamageReceivedEntry.Dealer" = "row:EffectParameter"
+"DamageReceivedEntry.Receiver" = "row:EffectParameter"
+"DamageReceivedEntry.Result" = "row:EffectParameter"
+"EnergySpentEntry.Amount" = "row:EffectParameter"
+"OrbChanneledEntry.Orb" = "row:EffectParameter"
+"PowerReceivedEntry.Applier" = "row:EffectParameter"
+"PowerReceivedEntry.Power" = "row:EffectParameter"
+"StarsModifiedEntry.Amount" = "row:EffectParameter"
+# Run flow (G:Runs/RunState.cs, RunManager.cs, MapLocation.cs, RunLocation.cs)
+"RunManager.State" = "row:Global"
+"RunState.Act" = "Global.act"
+"RunState.Acts" = "Boss.act"
+"RunState.AscensionLevel" = "Global.ascension"
+"IRunState.AscensionLevel" = "Global.ascension"
+"IRunState.GameMode" = "descriptor:Read"
+"AscensionHelper.IsDread()" = "descriptor:Read"
+"AscensionManager.HasLevel()" = "Global.ascension"
+"RunState.CurrentRoom" = "Global.room_type"
+"RunState._currentRooms" = "Global.room_type"
+"RunState.CurrentRoomCount" = "Global.floor"
+"RunState._currentActIndex" = "Global.act"
+"RunState.CurrentMapPoint" = "MapNode.Current"
+"RunState.CurrentMapCoord" = "MapNode.Current"
+"RunState.MapLocation" = "MapNode.Current"
+"RunState.RunLocation" = "MapNode.Current"
+"RunState.CurrentMapPointHistoryEntry" = "MapNode.Visited"
+"RunState.MapPointHistory" = "MapNode.Visited"
+"RunState._mapPointHistory" = "MapNode.Visited"
+"RunState._visitedMapCoords" = "MapNode.Visited"
+"RunState._players" = "row:Seat"
+"RunState._allCards" = "row:Card"
+"RunState.Contains()" = "row:Card"
+"RunState.ContainsCard()" = "row:Card"
+"RunState.IsGameOver" = "Global.phase"
+"MapLocation.actIndex" = "Global.act"
+"MapLocation.coord" = "MapNode.x"
+"MapLocation.Equals()" = "MapNode.Current"
+"MapLocation.CompareTo()" = "MapNode.Current"
+"RunLocation.mapLocation" = "MapNode.Current"
+"RunLocation.Equals()" = "MapNode.Current"
+"MapCoord.CompareTo()" = "MapNode.x"
+"ActMap.StartingMapPoint" = "row:MapNode"
+"ActModel.BossEncounter" = "row:Boss"
+"AbstractRoom.ModelId" = "Global.room_type"
+"AbstractRoom.IsVictoryRoom" = "Global.room_type"
+"RunManager.ShouldApplyTutorialModifications()" = "Global.room_type"
+"RunManager.TryGetRoomTypeForTutorial()" = "Global.room_type"
+"CombatState.RoundNumber" = "Global.turn"
+"ModelId.Category" = "Card.model"
+"CardModel.HasBeenRemovedFromState" = "row:Card"
+"PotionModel.HasBeenRemovedFromState" = "row:Potion"
+"RelicModel.HasBeenRemovedFromState" = "row:Relic"
+"EnchantmentModel.HasCard" = "edge:Parent"
+"Player.IsActiveForHooks" = "Seat.Participating"
+"ICombatState.IterateHookListeners()" = "descriptor:Hook"
+"RunManager.DebugOnlyGetState()" = "row:Global"
+"CombatManager.DebugOnlyGetState()" = "row:Global"
+# 0.113.0 selector navigation and merchant procedures; their resulting choices,
+# inventory and ownership use the existing rows, not a new inferred state field.
+"RunManager.CardSelectorStack" = "Choice.purpose"
+"CardSelectorStack.PushSelector()" = "descriptor:Command"
+"MerchantInventory.TryBeginPurchase()" = "descriptor:Command"
+"MerchantInventory.EndPurchase()" = "descriptor:Command"
+"MerchantCardRemovalEntry.SetPurchaseUncancelable()" = "descriptor:Command"
+"MerchantEntry.OnTryPurchaseUnsynchronized()" = "descriptor:Command"
+# CardModel.cs:1138: the combat-or-run ICardScope a card is created in (Byrdine.cs God Byrd
+# transforms); creation through ICardScope is already a Command atom.
+"CardModel.CardScope" = "descriptor:Command"
+# 0.113.0 census additions, reviewed against archive a6cc282c (reads.json sites).
+# CardReward.OnSelect resolves its selector from the run selector stack (same as RunManager.CardSelectorStack).
+"CardSelectorStack.GetSelector()" = "Choice.purpose"
+"CardReward._selectorStack" = "Choice.purpose"
+# RunManager.IsPotionUseLocked / OnEnded: public run/combat transition windows.
+"CombatManager.IsStarting" = "Global.phase"
+"RunManager.IsChangingRooms" = "Global.phase"
+"RunManager.HasRunEnded" = "Global.phase"
+# Dread-only readers, but the member is the room's enemy list / the act's second boss.
+"CombatRoom.Enemies" = "row:Creature"
+"ActModel.SecondBossEncounter" = "row:Boss"
+# Combat history entry (Anguish): same family as the other *Entry reads above.
+"CardGeneratedEntry.Card" = "row:EffectParameter"
+# FakeMerchant.BeforeEventStarted builds the event's stock: a procedure, like TryBeginPurchase.
+"MerchantInventory.Setup()" = "descriptor:Command"
+# RunState.cs:347-361: Standard runs carry exactly MultiplayerScalingModel; run models are
+# hook listeners (RunManager.cs:588,626; CombatRoom.cs:83 passes them to CombatState).
+"IRunState.RunModels" = "descriptor:Hook"
+"RunState.RunModels" = "descriptor:Hook"
+# Fool (deferred, no native IDs: the encoder refuses those models). MythicFormPower draws
+# from TarotCards.All (a generation pool); an arrow slot belongs to its player.
+"TarotCards.All" = "descriptor:Command"
+"ArrowSlot.owner" = "edge:Owner"
+
+# CardModel.Keywords is read as Keywords.Contains(CardKeyword.X); tests/read_census.rs resolves
+# each such read by the CardKeyword constants of the same member, and checks the encoder sets
+# the mapped flag exactly when the card has that keyword. A keyword with no entry fails.
+# Sly is absent on purpose: Card.Sly also carries IsSlyThisTurn, so a Keywords.Contains(Sly)
+# read needs its own flag first.
+[keywords]
+"CardKeyword.Exhaust" = "Card.Exhausts"
+"CardKeyword.Ethereal" = "Card.Ethereal"
+"CardKeyword.Innate" = "Card.Innate"
+"CardKeyword.Unplayable" = "Card.Unplayable"
+"CardKeyword.Retain" = "Card.RetainKeyword"
+"CardKeyword.Eternal" = "Card.Eternal"
+
+# Effects: builders, factories, hooks and helpers the model *calls*; their meaning is the
+# descriptor atoms (Command/Hook) of the calling model, not a state read.
+[[rule]]
+match = '^Commands\.Builders\|'
+slot = "descriptor:Command"
+why = "AttackCommand builder chain (DamageCmd.Attack): the attack's targets/hits are descriptor atoms"
+[[rule]]
+match = '^(Factories|Helpers\.Models)\|'
+slot = "descriptor:Command"
+why = "card/potion/relic creation and egg upgrades issued by the model"
+[[rule]]
+match = '^Hooks\|Hook\.'
+slot = "descriptor:Hook"
+why = "hook fan-out (G:Hooks/Hook.cs) is the when-atom family"
+[[rule]]
+match = '^Localization\.DynamicVars\|(DynamicVarSet\.|DynamicVar\.UpgradeValueBy|CalculatedVar\.|CalculatedDamageVar\.|ExtraDamageVar\.)'
+slot = "row:CardPreview"
+why = "named dynamic variables and their calculation: one CardPreview row per variable (card_preview_contract)"
+[[rule]]
+match = '^Runs\|CardCreationOptions\.'
+slot = "descriptor:Command"
+why = "card generation options (pools, rarity odds, flags) of a creation command"
+[[rule]]
+match = '^(Runs\|ICardScope|Combat\|(ICombatState|CombatState)\.(CreateCard|RemoveCard|CreateCreature|AddCreature|AddPlayer|RemoveCreature)|Entities\.Cards\|CardEnergyCost\.(Add|Set|Upgrade)|Entities\.Cards\|CardCreationResult\.ModifyCard|Entities\.Creatures\|Creature\.(ScaleHpForMultiplayer|SetCurrentHpInternal|SetMaxHpInternal)|Entities\.Players\|Player\.ResetCombatState|Rewards\|.*\.(Populate|OnSelect|OnSkipped|SelectUnsynchronized|Offer|GenerateRewardsFor|GenerateWithoutOffering|RollForPotionAndAddTo|WithCustomRewards|WithSkippingDisallowed|RemoveReward|AddExtraReward|MarkContentAsSeen)\(|Rooms\|.*\.(AddExtraReward|MarkPreFinished|StartCombat|StartPreFinishedCombat|OfferRoomEndRewards|EnterInternal|SwapToOrCreateAtIndex)\(|Map\|MapPoint\.(AddQuest|RemoveQuest)|Runs\|RelicGrabBag\.Remove|Runs\|PlayerMapPointHistoryEntry\.Mark|Runs\|RunManager\.(WinRun|GenerateMap)|Combat\|CombatManager\.(Reset|SetUpCombat|AfterCombatRoomLoaded)|Entities\.CardRewardAlternatives\||Entities\.Merchant\|.*OnTryPurchaseWrapper|Entities\.Merchant\|MerchantInventory\.(AddRelicEntry|CreateForNormalMerchant)|Events\|EventOption\.(That|With)|Events\.Custom\.)'
+slot = "descriptor:Command"
+why = "state-changing calls and option builders: the effect, not an input"
+[[rule]]
+match = '^(Runs\|(RunManager|RunState)\.[A-Za-z_]+\(\)|Rooms\|AbstractRoom\.(Enter|Exit|Resume)\(\)|Entities\.Ascension\|AscensionManager\.ApplyEffectsTo\(\))$'
+slot = "descriptor:Command"
+why = "run-flow procedures and RunState mutators (enter/exit act, map point and room, save, cleanup, ascension setup): the transition, not an input. Their own reads are censused (Runs/); the resulting act/room/map state is observed (Global.act, Global.room_type, MapNode). Queries (Contains, tutorial room type) are exact slots above"
+[[rule]]
+match = '^ValueProps\|'
+slot = "descriptor:Read"
+why = "ValueProp flags (powered attack/block) classify the damage/block source"
+[[rule]]
+match = '^Entities\.Potions\|PotionProcureResult\.'
+slot = "row:Potion"
+why = "result of procuring a potion: the potion row appears"
+
+# Concrete model classes' own state, carried by that model's row.
+[[rule]]
+match = '^Models\.Relics\|'
+slot = "Relic.display_counter"
+why = "relic-local counters and flags: relic_counter() lane 0 and relic EffectParameter rows (encoder/v2.rs relic_parameters)"
+[[rule]]
+match = '^Models\.Powers\|'
+slot = "Power.display_counter"
+why = "power-local state: power_counter() lane 1 beside amount lane 0, and power EffectParameter rows"
+[[rule]]
+match = '^Models\.Cards\|'
+slot = "row:Modifier"
+why = "card-local scaling (Rampage, GeneticAlgorithm, ...) lives in the card's retained vars: Modifier rows keyed by VarKey"
+[[rule]]
+match = '^Models\.Enchantments\|'
+slot = "Modifier.amount"
+why = "enchantment-local state on the card's enchantment Modifier row"
+[[rule]]
+match = '^Models\.Orbs\|'
+slot = "Orb.evoke"
+why = "orb passive/evoke values: Orb lanes 1/2"
+[[rule]]
+match = '^Models\.Potions\|'
+slot = "Potion.model"
+why = "potion-specific constants"
+[[rule]]
+match = '^Models\.Events\|'
+slot = "EventPage.parameter"
+why = "event-local state drives the page/options shown: EventPage/EventOption rows"
+[[rule]]
+match = '^Models\.Characters\|'
+slot = "Seat.character"
+why = "character constants"
+[[rule]]
+match = '^Models\|MonsterModel\.MoveStateMachine$'
+slot = "Intent.intent_type"
+why = "the displayed move only; the state machine itself is hidden.toml"
+
+# Presentation: rendering, audio, animation, localisation text, meta progression, logging.
+[[presentation]]
+match = '^(Nodes|Bindings|Audio|Assets|Animation|Logging|Debug|Platform|TestSupport|Timeline|Saves|Achievements|Unlocks|HoverTips|MonsterMoves\.Intents)(\.|\|)'
+why = "Godot nodes, VFX/SFX, animation, logging, saves and meta-progression; no game state"
+[[presentation]]
+match = '^Localization\|'
+why = "localised strings"
+[[presentation]]
+match = '^Models\.(Badges|Achievements)\|'
+why = "end-of-run badges and achievements"
+[[presentation]]
+match = '^Helpers\|(GodotTreeExtensions|ImageHelper|SceneHelper|StringHelper|StsColors|TaskHelper)\.'
+why = "scene tree, images, strings, colours, task plumbing"
+[[presentation]]
+match = '^(Multiplayer\.Game|GameActions(\.Multiplayer)?|Context)\|'
+why = "network synchronisation and the local-player context: the sim resolves choices directly"
+[[presentation]]
+match = '^Runs\|RunManager\.(ActionExecutor|AscensionManager|ChecksumTracker|EventSynchronizer|Instance|IsInProgress|NetService|OneOffSynchronizer|PlayerChoiceSynchronizer|RestSiteSynchronizer|RewardsSetSynchronizer|RewardSynchronizer|TreasureRoomRelicSynchronizer)$'
+why = "singleton and synchronizer plumbing"
+[[presentation]]
+match = '^Combat\|CombatManager\.Instance$'
+why = "singleton access"
+[[presentation]]
+match = '\.(Title|TitleLocString|HoverTips?|ExtraHoverTips|EnergyHoverTip|SelectionScreenPrompt|[A-Za-z]*SelectionPrompt|IconPath|RewardIcon|RareRewardIcon|UncommonRewardIcon|AssetPaths|BigIcon|IconBaseName|Image|OverlayPath|MissingPortraitPath|Node|AttackSfx|CastSfx|DeathSfx|TakeDamageSfx|HitSfx|TmpHitSfx|AnimationStates|AttackAnimDelay|CastAnimDelay|PowerUpAnimDelay|SpeechBubbleColor|TrailPath|EnergyColorName|DynamicDescription|AdditionalRestSiteHealText|InitialDescription|CustomRewardDescription|CardsModifierDescription|CardsModifierTitle|NeowOptionDescription|NeowOptionTitle|HoverTip|HoverTipDesc|HoverTipTitle|LayoutType|GameInfoOptions|_normalAmountLabelColor|_icon|_currentlyShownScreen|_dialogue|HurtAnimationTrackOffsetForDoom|ShouldDisappearFromDoom|ToLocString\(\)|GetStaticHoverTip\(\)|GetCreatureNode\(\)|GetVfxContainer\(\)|GetBackVfxContainer\(\)|SetNodeVisible\(\)|HpDisplay|IsInfinite\(\)|ShowRoomNode\(\)|OnEventStateChanged\(\)|OnStart|ToSerializable\(\)|FromSerializable\(\)|testSelector|ThrowInTestIfRewardsNotTaken|GetTutorialMonsterRewards\(\)|GetTutorialRelicReward\(\)|TryGenerateTutorialRewards\(\)|SetCustomDescriptionEncounterSource\(\)|_customDescriptionEncounterSourceId|IsCanonical|IsMutable|none|_synchronizer|_combatSynchronizer|StateLog|PlayMinigame\(\))$'
+why = "titles, tooltips, icons, sounds, animation timing, serialisation, tutorial/test hooks and model bookkeeping"
+[[presentation]]
+match = '(^|\|)Mock|\.Mocks?\|'
+why = "test-only mock models (Models/*/Mocks)"
+[[presentation]]
+match = '^Models\.(Modifiers|Singleton)\||^Models\|ModifierModel\.|^Runs\|(ExtraRunFields|ScoreUtility)\.|^Entities\.Players\|(ExtraPlayerFields\.|Player\.(ExtraFields|UnlockState)$)|^Models\|(CardModel\.CanBeGeneratedByModifiers|EncounterModel\.HaveMonstersBeenGenerated)$|^Runs\|IRunState\.(Modifiers|ExtraFields|BadgeModels|MultiplayerScalingModel|GetAndIncrementNextRoomId\(\))$|^Runs\|NullRunState\.'
+why = "custom-run modifiers, run score/badge bookkeeping and meta unlocks: fixed for standard A10 runs"
+[[presentation]]
+match = '^Runs(\.History)?\|(MapPointHistoryEntry|MapPointRoomHistoryEntry|PlayerMapPointHistoryEntry)\.'
+why = "run history log (summary screen); the decision-relevant part is the visited map path (MapNode.Visited)"
+[[presentation]]
+match = '^Extensions\|'
+why = "collection helpers (their random variants are RNG, hidden.toml covers the Rng they take)"
+[[presentation]]
+match = '^Entities\.(Ancients|Merchant)\|(AncientDialogue|AncientDialogueLine|AncientDialogueSet|MerchantDialogueSet)\.'
+why = "dialogue text"
+[[presentation]]
+match = '^Rooms\|(BackgroundAssets|CombatEventVisuals|MerchantRoom\._runState|TreasureRoom\._runState)'
+why = "room visuals and back-references"
+[[presentation]]
+match = '^Models\|(EventModel\.(Node|IsDeterministic)|RelicModel\.Status)$'
+why = "event node and determinism flag (bookkeeping)"
+[[presentation]]
+match = '^(Multiplayer(\.[A-Za-z]+)*|Entities\.Multiplayer)\|'
+why = "network packets, replay recording, lobbies and peer synchronisation (Runs/RunManager setup, Runs/History serialisation)"
+[[presentation]]
+match = '^Runs\.(Metrics|History)\||^Runs\|RunHistoryUtilities\.'
+why = "telemetry upload and the run-history log written at the end of a run"
+[[presentation]]
+match = '^(Modding|Daily)\||^Helpers\|EnergyIconHelper\.'
+why = "mod hooks, daily-run score upload, energy icon prefix"
+[[presentation]]
+match = '^Runs\|RunManager\.(_[A-Za-z]+|IsPaused|WinTime|RunTime|DailyTime|ShouldSave|IsAbandoned|RunLobby|SavedMapsToLoad|ForceDiscoveryOrderModifications|[A-Za-z]*Synchronizer|RunLocationTargetedBuffer|ActionQueueSet|CombatReplayWriter)$'
+why = "session timers, save/replay, lobby and synchronizer plumbing of RunManager"
+[[presentation]]
+match = '^Runs\|RunState\.(GameMode|Modifiers|ExtraFields|UnlockState|BadgeModels|MultiplayerScalingModel|NextRoomId)$|^Models\|ModelDb\.BadgeModels$|^Rooms\|AbstractRoom\.Id$|^Runs\|RunLocation\.roomId$|^Map\|NullActMap\.Instance$|^Entities\.Players\|Player\.(DiscoveredEnemies|DiscoveredEpochs)$'
+why = "game mode, custom-run modifiers, badges, meta unlocks/discovery, room-id counter and null-object map: fixed or bookkeeping for standard A10 runs"
+[[presentation]]
+match = '^Runs\|(IRunState\.UnlockState|RunState\.IsCustomGame)$|^Entities\.Ascension\|AscensionManager\.ClampToMode\(\)$|^Entities\.Save\|PostRunProgressUpdateResult\.|^Helpers\|AscensionHelper\.GetDreadStreak\(\)$|^Runs\|RunRichPresence\.'
+why = "0.113.0: Vakuu background-art unlock check (Vakuu.cs:224), custom-game flag (false for Standard; RunManager.cs:852), save-load ascension clamp, post-run progress result, rich-presence text and its Dread streak"
+[[presentation]]
+match = '^(Models|Events)\|(CardModel\.ArrowHoverTip|RelicModel\.ArrowHoverTip|RelicModel\.DynamicEventDescription|EventOption\.Description)$'
+why = "0.113.0 tooltip/localised description text (Fool arrow hover tips; Thermae relic description strings; Museum TAKE label). The offered relics themselves are EventOption parameters (event_preview.rs)"
+[[presentation]]
+match = '^(Runs\|(IRunState|RunState)\.Dominion|Combat\|CombatState\.SetDominion\(\)|Models\.Dread\|DominionModel\.|Models\|RunModel\.RunState|Entities\.Merchant\|MerchantInventory\.BlitzEntries|Map\|BlitzActMap\.)'
+why = "deferred Dread/Blitz state: RunState.cs:353-360 adds Dread/Blitz run models only for those GameModes and Dominion is set only by DreadRunModel, so it is null/empty in Standard runs; back-references of run models"

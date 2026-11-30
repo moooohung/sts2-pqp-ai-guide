@@ -26,10 +26,10 @@ Without `sts2_advisor_bridge.dll`, the mod still loads normally and displays AI 
 
 ### Workshop Release Source Commits
 
-The Steam Workshop release was built from the following source commits:
+The current Steam Workshop release (for Slay the Spire 2 v0.114.0) was built from the following source commits:
 
-- `mod`: `879a859ee7997a399e1122dcddd5da6b2d750de0` (`sts2_mods/HumanPlayRecorder`)
-- `engine`: `1ffac8bf1ce96665cf0ebce3017767b0b8049d29` (`sts2_native`)
+- `mod`: `5fc1d95aa962299893021b2bd8654b211a5593c3` (`sts2_mods/HumanPlayRecorder`)
+- `engine`: `dc2ffa268b15da517172c860d58942205a691851` (`sts2_native`)
 
 ### Policy Weights
 
@@ -113,10 +113,10 @@ This project is an unofficial community work and is not affiliated with, endorse
 
 ### 창작마당 배포판 원본 커밋
 
-Steam 창작마당 배포판은 아래 원본 커밋에서 빌드되었습니다.
+현재 Steam 창작마당 배포판(Slay the Spire 2 v0.114.0용)은 아래 원본 커밋에서 빌드되었습니다.
 
-- `mod`: `879a859ee7997a399e1122dcddd5da6b2d750de0` (`sts2_mods/HumanPlayRecorder`)
-- `engine`: `1ffac8bf1ce96665cf0ebce3017767b0b8049d29` (`sts2_native`)
+- `mod`: `5fc1d95aa962299893021b2bd8654b211a5593c3` (`sts2_mods/HumanPlayRecorder`)
+- `engine`: `dc2ffa268b15da517172c860d58942205a691851` (`sts2_native`)
 
 ### 정책 가중치 (모델 파일)
 

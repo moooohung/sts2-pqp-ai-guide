@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using Godot;
 using MegaCrit.Sts2.Core.Localization;
 
@@ -12,7 +11,6 @@ namespace HumanPlayRecorder.Settings;
 public static class UiText
 {
     const string Fallback = "eng";
-    static readonly Dictionary<string, Dictionary<string, string>> tables = Load();
     static bool subscribed;
 
     /// <summary>Raised on the main thread after the player changed the game's language.</summary>
@@ -25,15 +23,8 @@ public static class UiText
     {
         Subscribe();
         // An edition's own wording ("offline_<key>") replaces the shared text where it exists.
-        if (Edition.TextVariant is { } variant && Lookup(variant + key) is { } edition) return edition;
-        return Lookup(key) ?? key;
-    }
-
-    static string? Lookup(string key)
-    {
-        if (tables.TryGetValue(Language, out var table) && table.TryGetValue(key, out var text)) return text;
-        if (tables.TryGetValue(Fallback, out table) && table.TryGetValue(key, out text)) return text;
-        return null;
+        if (Edition.TextVariant is { } variant && UiStrings.Find(variant + key, Language) is { } edition) return edition;
+        return UiStrings.Get(key, Language);
     }
 
     public static string Format(string key, string value) => Get(key).Replace("{0}", value);
@@ -51,11 +42,4 @@ public static class UiText
             .CallDeferred();
     }
 
-    // A static initializer failure would break every later lookup, so any error yields no tables.
-    static Dictionary<string, Dictionary<string, string>> Load() => UiGuard.Run("ui strings", () =>
-    {
-        using var stream = typeof(UiText).Assembly.GetManifestResourceStream("HumanPlayRecorder.ui_strings.json")
-            ?? throw new FileNotFoundException("ui_strings.json is not embedded in the DLL");
-        return JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(stream) ?? new();
-    }, new Dictionary<string, Dictionary<string, string>>());
 }

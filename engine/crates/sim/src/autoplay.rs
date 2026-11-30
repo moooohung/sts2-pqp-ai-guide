@@ -7,11 +7,16 @@ use crate::tables::TargetType;
 #[derive(Clone, Debug)]
 pub(crate) enum AutoplayWork {
     Snapshot(Vec<KRef>, bool),
+    KnifeTrap(Vec<KRef>, CId, bool),
     RandomDraw(CId, usize),
-    CollectDraw(CId, usize, Vec<KRef>, bool),
+    CollectDraw(CId, usize, Vec<KRef>, bool, Option<fn(&mut Combat, KRef)>),
 }
 
 impl Combat {
+    pub(crate) fn autoplay_knife_trap(&mut self, cards: Vec<KRef>, target: CId, upgrade: bool) {
+        self.autoplay_snapshots.push((self.pending_play.len(), AutoplayWork::KnifeTrap(cards, target, upgrade)));
+        while self.resume_autoplay_snapshot() {}
+    }
     /// Eidolon.OnPlay awaits each AutoPlay from an immutable exhaust snapshot.
     pub(crate) fn autoplay_snapshot(&mut self, cards: Vec<KRef>) {
         self.autoplay_card_snapshot(cards, false);
@@ -47,8 +52,19 @@ impl Combat {
         if self.is_over_or_ending() && matches!(work, AutoplayWork::Snapshot(..)) { return true; }
         let random_enemy_targets = matches!(&work, AutoplayWork::Snapshot(_, true));
         let card = match work {
-            AutoplayWork::CollectDraw(owner, count, cards, force_exhaust) => {
-                self.collect_autoplay_draw(owner, count, cards, force_exhaust);
+            AutoplayWork::KnifeTrap(mut shivs, target, upgrade) => {
+                if !shivs.is_empty() {
+                    let shiv = shivs.remove(0);
+                    if !shivs.is_empty() {
+                        self.autoplay_snapshots.push((self.pending_play.len(), AutoplayWork::KnifeTrap(shivs, target, upgrade)));
+                    }
+                    if upgrade && self.cards[shiv as usize].is_upgradable() { self.upgrade_card(shiv); }
+                    self.auto_play_card(shiv, Some(target), false);
+                }
+                return true;
+            }
+            AutoplayWork::CollectDraw(owner, count, cards, force_exhaust, modify) => {
+                self.collect_autoplay_draw(owner, count, cards, force_exhaust, modify);
                 return true;
             }
             AutoplayWork::Snapshot(mut cards, random_targets) => {
@@ -61,12 +77,17 @@ impl Combat {
                 if count == 0 { return true; }
                 let mut cards: Vec<_> = self.players[owner].draw.iter().copied()
                     .filter(|&q| !self.cards[q as usize].is_unplayable()).collect();
-                if cards.is_empty() { cards.extend(self.players[owner].draw.iter().copied()); }
-                if cards.is_empty() { return true; }
-                cards.sort_by_key(|&q| (crate::content::CARD_NAME_RANK[self.cards[q as usize].id.index()], self.cards[q as usize].upgraded));
-                self.run.rngs.shuffle.shuffle(&mut cards);
+                // Catastrophe.cs:25-30: StableShuffle(CombatCardSelection) of the playable
+                // cards even when there are none, then of the whole pile; every iteration
+                // samples, with or without a card to play.
+                crate::content::stable_shuffle(self, &mut cards);
+                if cards.is_empty() {
+                    cards.extend(self.players[owner].draw.iter().copied());
+                    crate::content::stable_shuffle(self, &mut cards);
+                }
                 if count > 1 { self.autoplay_snapshots.push((self.pending_play.len(), AutoplayWork::RandomDraw(owner, count - 1))); }
-                cards[0]
+                let Some(&card) = cards.first() else { return true; };
+                card
             }
         };
         let target = if random_enemy_targets && self.card_target_type(card) == TargetType::AnyEnemy {
@@ -158,25 +179,38 @@ impl Combat {
 
     /// Pre-collect the requested draw cards before any of them is played, exactly like r7.
     pub fn auto_play_from_draw(&mut self, owner: CId, count: usize, force_exhaust: bool) {
-        self.with_live_queue_action(|c| c.auto_play_from_draw_action(owner, count, force_exhaust));
+        self.auto_play_from_draw_with_modifier(owner, count, force_exhaust, None);
     }
 
-    fn auto_play_from_draw_action(&mut self, owner: CId, count: usize, force_exhaust: bool) {
+    /// CardPileCmd.AutoPlayFromDrawPile(..., cardModification) (CardPileCmd.cs:1144-1186):
+    /// `modify` runs on each card as it is taken from the draw pile, before it moves to
+    /// Play (The Devil+ upgrades each card).
+    pub fn auto_play_from_draw_with_modifier(&mut self, owner: CId, count: usize, force_exhaust: bool,
+        modify: Option<fn(&mut Combat, KRef)>)
+    {
+        self.with_live_queue_action(|c| c.auto_play_from_draw_action(owner, count, force_exhaust, modify));
+    }
+
+    fn auto_play_from_draw_action(&mut self, owner: CId, count: usize, force_exhaust: bool,
+        modify: Option<fn(&mut Combat, KRef)>)
+    {
         // fire: core/combat.py:4019-4039
         if self.is_over_or_ending() || count == 0 {
             return;
         }
-        self.collect_autoplay_draw(owner, count, Vec::new(), force_exhaust);
+        self.collect_autoplay_draw(owner, count, Vec::new(), force_exhaust, modify);
     }
 
-    fn collect_autoplay_draw(&mut self, owner: CId, count: usize, mut cards: Vec<KRef>, force_exhaust: bool) {
+    fn collect_autoplay_draw(&mut self, owner: CId, count: usize, mut cards: Vec<KRef>, force_exhaust: bool,
+        modify: Option<fn(&mut Combat, KRef)>)
+    {
         for i in 0..count {
             self.shuffle_if_needed(owner);
             if self.pending_choice.is_some() {
                 // CardPileCmd.AutoPlayFromDrawPile awaits shuffle selection before
                 // collecting Play cards; never run ahead of an unresolved selector.
                 self.autoplay_snapshots.push((self.pending_play.len(),
-                    AutoplayWork::CollectDraw(owner, count - i, cards, force_exhaust)));
+                    AutoplayWork::CollectDraw(owner, count - i, cards, force_exhaust, modify)));
                 return;
             }
             if self.players[owner].draw.is_empty() {
@@ -186,7 +220,11 @@ impl Combat {
                 self.unported("auto-play batch > 128");
                 break;
             }
-            let k = self.players[owner].draw.remove(0);
+            let k = self.players[owner].draw[0];
+            if let Some(modify) = modify {
+                modify(self, k);
+            }
+            self.players[owner].draw.remove(0);
             self.cards[k as usize].owner = owner;
             self.players[owner].play.push(k);
             self.fire_after_card_changed_piles(k, PileKind::Draw, None);

@@ -1,5 +1,6 @@
 //! r7 `monsters/act3.py`, the Act 3 encounters, and Queen's shared Torch Head Amalgam.
 
+use super::monster_attacks::{attack, stats};
 use super::{DEADLY_ASC, TOUGH_ASC, asc_value, state_index};
 use crate::card::{CId, KRef};
 use crate::combat::{Combat, PileKind, PilePos};
@@ -133,91 +134,17 @@ fn test_set_claw_extra(flags: u32, value: i32) -> u32 {
     (flags & !TEST_CLAW_MASK) | (((value as u32) & 0xff) << TEST_CLAW_SHIFT)
 }
 
-#[inline]
-fn source_attack_spec(kind: MonsterKind, state: &str, asc: i32) -> Option<(i32, i32)> {
-    let deadly = |high, base| asc_value(asc, DEADLY_ASC, high, base);
-    Some(match (kind, state) {
-        (MonsterKind::Aeonglass, "EBB_MOVE") => (deadly(26, 22), 1),
-        (MonsterKind::Aeonglass, "EYE_LASERS_MOVE") => (deadly(12, 11), 2),
-        (MonsterKind::DevotedSculptor, "SAVAGE_MOVE") => (deadly(15, 12), 1),
-        (MonsterKind::ScrollOfBiting, "CHOMP") => (deadly(16, 14), 1),
-        (MonsterKind::ScrollOfBiting, "CHEW") => (deadly(6, 5), 2),
-        (MonsterKind::TurretOperator, "UNLOAD_MOVE" | "UNLOAD_MOVE_2") => (deadly(4, 3), 5),
-        (MonsterKind::Axebot, "ONE_TWO_MOVE") => (deadly(11, 10), 2),
-        (MonsterKind::Axebot, "HAMMER_UPPERCUT_MOVE") => (deadly(18, 14), 1),
-        (MonsterKind::Zapbot, "ZAP") => (deadly(15, 14), 1),
-        (MonsterKind::Stabbot, "STAB_MOVE") => (deadly(12, 11), 1),
-        (MonsterKind::Fabricator, "FABRICATING_STRIKE_MOVE") => (deadly(21, 18), 1),
-        (MonsterKind::Fabricator, "DISINTEGRATE_MOVE") => (deadly(13, 11), 1),
-        (MonsterKind::FrogKnight, "TONGUE_LASH") => (deadly(14, 13), 1),
-        (MonsterKind::FrogKnight, "STRIKE_DOWN_EVIL") => (deadly(23, 21), 1),
-        (MonsterKind::FrogKnight, "BEETLE_CHARGE") => (deadly(40, 35), 1),
-        (MonsterKind::GlobeHead, "SHOCKING_SLAP") => (deadly(14, 13), 1),
-        (MonsterKind::GlobeHead, "THUNDER_STRIKE") => (deadly(7, 6), 3),
-        (MonsterKind::GlobeHead, "GALVANIC_BURST") => (deadly(17, 16), 1),
-        (MonsterKind::OwlMagistrate, "MAGISTRATE_SCRUTINY") => (deadly(17, 16), 1),
-        (MonsterKind::OwlMagistrate, "PECK_ASSAULT") => (4, 6),
-        (MonsterKind::OwlMagistrate, "VERDICT") => (deadly(36, 33), 1),
-        (MonsterKind::SlimedBerserker, "FURIOUS_PUMMELING_MOVE") => (deadly(5, 4), 4),
-        (MonsterKind::SlimedBerserker, "SMOTHER_MOVE") => (deadly(33, 30), 1),
-        (MonsterKind::TheLost, "EYE_LASERS") => (deadly(5, 4), 2),
-        (MonsterKind::TheForgotten, "DREAD") => (deadly(15, 13), 1),
-        (MonsterKind::FlailKnight, "FLAIL_MOVE") => (deadly(10, 9), 2),
-        (MonsterKind::FlailKnight, "RAM_MOVE") => (deadly(17, 15), 1),
-        (MonsterKind::MysteriousKnight, "FLAIL_MOVE") => (9, 2),
-        (MonsterKind::MysteriousKnight, "RAM_MOVE") => (15, 1),
-        (MonsterKind::LivingShield, "SHIELD_SLAM_MOVE") => (6, 1),
-        (MonsterKind::LivingShield, "SMASH_MOVE") => (deadly(18, 16), 1),
-        (MonsterKind::MagiKnight, "POWER_SHIELD_MOVE") => (deadly(7, 6), 1),
-        (MonsterKind::MagiKnight, "RAM_MOVE") => (deadly(11, 10), 1),
-        (MonsterKind::MagiKnight, "MAGIC_BOMB") => (deadly(40, 35), 1),
-        (MonsterKind::SpectralKnight, "SOUL_SLASH") => (deadly(17, 15), 1),
-        (MonsterKind::SpectralKnight, "SOUL_FLAME") => (deadly(4, 3), 3),
-        (MonsterKind::MechaKnight, "CHARGE_MOVE") => (deadly(30, 25), 1),
-        (MonsterKind::MechaKnight, "FLAMETHROWER_MOVE") => (deadly(12, 8), 1),
-        (MonsterKind::MechaKnight, "HEAVY_CLEAVE_MOVE") => (deadly(40, 35), 1),
-        (MonsterKind::SoulNexus, "SOUL_BURN_MOVE") => (deadly(31, 29), 1),
-        (MonsterKind::SoulNexus, "MAELSTROM_MOVE") => (deadly(7, 6), 4),
-        (MonsterKind::SoulNexus, "DRAIN_LIFE_MOVE") => (deadly(19, 18), 1),
-        (MonsterKind::Door, "DRAMATIC_OPEN_MOVE") => (deadly(28, 25), 1),
-        (MonsterKind::Door, "DOOR_SLAM_MOVE") => (15, 2),
-        (MonsterKind::Door, "ENFORCE_MOVE") => (20, 1),
-        (MonsterKind::Doormaker, "BEAM_MOVE") => (deadly(34, 31), 1),
-        (MonsterKind::Doormaker, "GET_BACK_IN_MOVE") => (deadly(45, 40), 1),
-        (MonsterKind::RoyalGuard, "STRIKE") => (15, 1),
-        (MonsterKind::Queen, "OFF_WITH_YOUR_HEAD_MOVE") => (deadly(4, 3), 5),
-        (MonsterKind::Queen, "EXECUTION_MOVE") => (deadly(18, 15), 1),
-        (MonsterKind::TestSubject, "BITE_MOVE") => (deadly(22, 20), 1),
-        (MonsterKind::TestSubject, "SKULL_BASH_MOVE") => (deadly(16, 14), 1),
-        (MonsterKind::TestSubject, "MULTI_CLAW_MOVE") => (deadly(11, 10), 3),
-        (MonsterKind::TestSubject, "PHASE3_LACERATE_MOVE") => (deadly(11, 10), 3),
-        (MonsterKind::TestSubject, "BIG_POUNCE") => (45, 1),
-        (MonsterKind::TorchHeadAmalgam, "STRONG_TACKLE_MOVE") => (deadly(32, 26), 1),
-        (MonsterKind::TorchHeadAmalgam, "TACKLE_2_MOVE") => (deadly(22, 18), 1),
-        (MonsterKind::TorchHeadAmalgam, "BEAM_MOVE") => (8, 3),
-        (MonsterKind::TorchHeadAmalgam, "TACKLE_3_MOVE" | "TACKLE_4_MOVE") => (deadly(16, 14), 1),
-        _ => return None,
-    })
-}
-
-#[inline]
-fn attack(c: &mut Combat, e: CId, kind: MonsterKind, state: &str) {
-    let (damage, hits) =
-        source_attack_spec(kind, state, c.run.ascension).expect("missing Act 3 attack spec");
-    c.monster_attack_players(e, damage, hits);
-}
-
 impl Combat {
     /// C# TheForgotten.DreadDamage is a live DamageCalc delegate, not the
     /// static table's initial damage. Execution and intent previews share it.
     pub(crate) fn forgotten_dread_damage(&self, enemy: CId) -> i32 {
-        let (base, _) = source_attack_spec(MonsterKind::TheForgotten, "DREAD", self.run.ascension).unwrap();
+        let (base, _) = stats(MonsterKind::TheForgotten, "DREAD", self.run.ascension).unwrap();
         base + self.power_amount(enemy, PowerId::Dexterity)
     }
 
     /// C# TestSubject.MultiClawTotalCount; increases after each MultiClawMove.
     pub(crate) fn test_subject_claw_hits(&self, enemy: CId) -> i32 {
-        let (_, base) = source_attack_spec(MonsterKind::TestSubject, "MULTI_CLAW_MOVE", self.run.ascension).unwrap();
+        let (_, base) = stats(MonsterKind::TestSubject, "MULTI_CLAW_MOVE", self.run.ascension).unwrap();
         base + test_claw_extra(ai_flags(self, enemy))
     }
 }
@@ -246,11 +173,14 @@ fn upgrade_all_wither(c: &mut Combat) {
     }
 }
 
-/// One Wither into every target player's discard pile; Aeonglass's generation hook gives it the
-/// current WitherUpgradeCount fake upgrades.
-fn create_wither(c: &mut Combat) {
+/// `count` Withers into each target player's discard pile at random positions, one player after
+/// another (CardPileCmd.AddToCombatAndPreview<Wither>(targets, ...), 0.114.0); Aeonglass's
+/// generation hook gives each the current WitherUpgradeCount fake upgrades.
+fn create_withers(c: &mut Combat, count: i32) {
     for p in c.living_players() {
-        c.create_card_in_pile(p, CardId::Wither, false, PileKind::Discard, PilePos::Bottom);
+        for _ in 0..count {
+            c.create_card_in_pile(p, CardId::Wither, false, PileKind::Discard, PilePos::Random);
+        }
     }
 }
 
@@ -388,6 +318,16 @@ pub(crate) fn escape_creature(c: &mut Combat, e: CId) {
         return;
     }
     let before=crate::between::PublicState::of(c.cr(e));
+    // CreatureCmd.Escape (0.113.0 CreatureCmd.cs): each ImpaledPower dislodges all its
+    // arrows first, in power order.
+    let impalers: Vec<CId> = c.cr(e).power_list().iter()
+        .filter(|&&p| c.powers[p as usize].id == PowerId::Impaled)
+        .filter_map(|&p| c.powers[p as usize].applier).collect();
+    for &applier in &impalers {
+        while c.players[applier].fool.arrows.impaled.iter().any(|p| p.target == e && !p.arrows.is_empty()) {
+            c.dislodge_arrow(applier, e, None, false);
+        }
+    }
     // C# CombatState.CreatureEscaped, distinct from removal after death.
     c.escaped_enemies.push(e);
     {
@@ -398,6 +338,10 @@ pub(crate) fn escape_creature(c: &mut Combat, e: CId) {
         cr.escaped = true;
         cr.block = 0;
         cr.in_combat = false;
+    }
+    // The removed ImpaledPower instances carried each applier's membership.
+    for &applier in &impalers {
+        c.players[applier].fool.arrows.impaled.retain(|p| p.target != e);
     }
     if let Some(pos) = c.enemies.iter().position(|&x| x == e) {
         c.enemies.remove(pos);
@@ -502,9 +446,7 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
             let wither_upgrades = aeon_wither(flags) + 1;
             let extra_strength = aeon_strength(flags);
             set_ai_flags(c, e, aeon_set(flags, wither_upgrades, extra_strength));
-            for _ in 0..asc_value(asc, DEADLY_ASC, 2, 1) {
-                create_wither(c);
-            }
+            create_withers(c, asc_value(asc, DEADLY_ASC, 2, 1));
             c.apply_power_to(
                 e,
                 PowerId::Strength,
@@ -779,7 +721,7 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
         }
         (MonsterKind::TestSubject, "MULTI_CLAW_MOVE") => {
             let flags = ai_flags(c, e);
-            let (damage, _) = source_attack_spec(kind, state, asc).unwrap();
+            let (damage, _) = stats(kind, state, asc).unwrap();
             c.monster_attack_players(e, damage, c.test_subject_claw_hits(e));
             set_ai_flags(c, e, test_set_claw_extra(flags, test_claw_extra(flags) + 1));
         }
@@ -831,6 +773,7 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
         }
 
         E::AxebotsNormal => {
+            c.configure_encounter_slots(&["front"]);
             add(c, MonsterKind::Axebot, axebot_flags(false, None));
         }
         E::ConstructMenagerieNormal => {
@@ -870,6 +813,7 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
         }
 
         E::KnightsElite => {
+            c.configure_encounter_slots(&["first", "second", "third"]);
             add(c, MonsterKind::FlailKnight, 0);
             add(c, MonsterKind::SpectralKnight, 0);
             add(c, MonsterKind::MagiKnight, 0);
@@ -983,37 +927,15 @@ mod tests {
         ("TACKLE_4_MOVE", MonsterKind::TorchHeadAmalgam),
     ];
 
-    fn table_attack(kind: MonsterKind, state: &str, band: usize) -> Option<(i32, i32)> {
-        let def = monster_def(kind, band);
-        let state = def.states.iter().find(|s| s.id == state)?;
-        let StateKind::Move { intents, .. } = state.kind else {
-            return None;
-        };
-        intents.iter().find_map(|i| match i.kind {
-            IntentType::Attack | IntentType::MultiAttack => Some((i.damage, i.hits)),
-            _ => None,
-        })
-    }
-
     #[test]
     fn act3_attack_intents_match_r7_monster_defs_a0_a10() {
         let mut checks = 0usize;
-        for &(kind, state) in ACT3_TABLE_ATTACKS {
-            for (band, asc) in [(0usize, 0i32), (1usize, 10i32)] {
-                let source = source_attack_spec(kind, state, asc).unwrap();
-                let table = table_attack(kind, state, band)
-                    .unwrap_or_else(|| panic!("missing table attack {kind:?} {state}"));
-                assert_eq!(source, table, "{kind:?} {state} A{asc}");
-                checks += 1;
-            }
-        }
-        for &(state, kind) in SHARED_TORCH_ATTACKS {
-            for (band, asc) in [(0usize, 0i32), (1usize, 10i32)] {
-                assert_eq!(
-                    source_attack_spec(kind, state, asc).unwrap(),
-                    table_attack(kind, state, band).unwrap()
-                );
-                checks += 1;
+        for (kind, state) in ACT3_TABLE_ATTACKS.iter().copied()
+            .chain(SHARED_TORCH_ATTACKS.iter().map(|&(state, kind)| (kind, state))) {
+            for asc in [0, 8, 9, 10] {
+                let expected = super::super::monster_attacks::reference::act3(kind, state, asc).unwrap();
+                assert_eq!(stats(kind, state, asc), Some(expected), "{kind:?} {state} A{asc}");
+                checks += usize::from(matches!(asc, 0 | 10));
             }
         }
         println!("act3 attack audit: {checks} A0/A10 checks, 0 mismatches");
@@ -1022,20 +944,20 @@ mod tests {
     #[test]
     fn source_only_mysterious_knight_uses_act3_values() {
         assert_eq!(
-            source_attack_spec(MonsterKind::MysteriousKnight, "FLAIL_MOVE", 0),
+            stats(MonsterKind::MysteriousKnight, "FLAIL_MOVE", 0),
             Some((9, 2))
         );
         assert_eq!(
-            source_attack_spec(MonsterKind::MysteriousKnight, "FLAIL_MOVE", 10),
-            Some((9, 2))
+            stats(MonsterKind::MysteriousKnight, "FLAIL_MOVE", 10),
+            Some((10, 2))
         );
         assert_eq!(
-            source_attack_spec(MonsterKind::MysteriousKnight, "RAM_MOVE", 0),
+            stats(MonsterKind::MysteriousKnight, "RAM_MOVE", 0),
             Some((15, 1))
         );
         assert_eq!(
-            source_attack_spec(MonsterKind::MysteriousKnight, "RAM_MOVE", 10),
-            Some((15, 1))
+            stats(MonsterKind::MysteriousKnight, "RAM_MOVE", 10),
+            Some((17, 1))
         );
     }
 }

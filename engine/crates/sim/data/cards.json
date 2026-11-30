@@ -1135,7 +1135,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 3,
+     "hit_count": 3,
      "damage": 3
     },
     "x_cost": false,
@@ -1165,7 +1165,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 4,
+     "hit_count": 4,
      "damage": 3
     },
     "x_cost": false,
@@ -1385,7 +1385,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 5
+     "damage": 5,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -1416,7 +1417,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 7
+     "damage": 7,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -1821,7 +1823,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "hits": 2,
+     "hit_count": 2,
      "damage": 8
     },
     "x_cost": false,
@@ -1851,7 +1853,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "hits": 2,
+     "hit_count": 2,
      "damage": 10
     },
     "x_cost": false,
@@ -2063,7 +2065,7 @@
     "target": "SELF",
     "rarity": "UNCOMMON",
     "damage": null,
-    "block": null,
+    "block": 15,
     "upgraded": false,
     "keywords": [],
     "tags": [],
@@ -2071,8 +2073,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "calc_base": 15,
-     "calc_extra": 5
+     "block": 15,
+     "energy": 1
     },
     "x_cost": false,
     "star_cost": 0,
@@ -2093,7 +2095,7 @@
     "target": "SELF",
     "rarity": "UNCOMMON",
     "damage": null,
-    "block": null,
+    "block": 20,
     "upgraded": true,
     "keywords": [],
     "tags": [],
@@ -2101,8 +2103,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "calc_base": 16,
-     "calc_extra": 8
+     "block": 20,
+     "energy": 1
     },
     "x_cost": false,
     "star_cost": 0,
@@ -2193,7 +2195,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 2,
+     "hit_count": 2,
      "strength": 3,
      "enemy_strength": 1,
      "damage": 5
@@ -2225,7 +2227,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 2,
+     "hit_count": 2,
      "strength": 4,
      "enemy_strength": 1,
      "damage": 6
@@ -3107,7 +3109,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 2,
+     "hit_count": 2,
      "damage": 5
     },
     "x_cost": false,
@@ -3137,7 +3139,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 3,
+     "hit_count": 3,
      "damage": 5
     },
     "x_cost": false,
@@ -3947,7 +3949,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 4,
+     "hit_count": 4,
      "damage": 2
     },
     "x_cost": false,
@@ -3977,7 +3979,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 5,
+     "hit_count": 5,
      "damage": 2
     },
     "x_cost": false,
@@ -4313,6 +4315,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
+     "calc_base": 0,
+     "calc_extra": 1,
      "damage": 7
     },
     "x_cost": false,
@@ -4344,6 +4348,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
+     "calc_base": 0,
+     "calc_extra": 1,
      "damage": 10
     },
     "x_cost": false,
@@ -5101,7 +5107,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 4
+     "damage": 4,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -5130,7 +5137,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 6
+     "damage": 6,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -7837,7 +7845,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 4
+     "damage": 4,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -7866,7 +7875,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 6
+     "damage": 6,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -8455,7 +8465,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 4,
+     "hit_count": 4,
      "damage": 3
     },
     "x_cost": false,
@@ -8487,7 +8497,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 5,
+     "hit_count": 5,
      "damage": 3
     },
     "x_cost": false,
@@ -9985,21 +9995,22 @@
   },
   "MEMENTO_MORI": {
    "base": {
-    "cost": 1,
+    "cost": 3,
     "type": "ATTACK",
-    "target": "ANY_ENEMY",
+    "target": "RANDOM_ENEMY",
     "rarity": "UNCOMMON",
-    "damage": 9,
+    "damage": 19,
     "block": null,
     "upgraded": false,
-    "keywords": [],
+    "keywords": [
+     "sly"
+    ],
     "tags": [],
     "gen_combat": true,
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "calc_base": 9,
-     "extra_damage": 4
+     "damage": 19
     },
     "x_cost": false,
     "star_cost": 0,
@@ -10015,21 +10026,22 @@
     "entry": "MEMENTO_MORI"
    },
    "up": {
-    "cost": 1,
+    "cost": 3,
     "type": "ATTACK",
-    "target": "ANY_ENEMY",
+    "target": "RANDOM_ENEMY",
     "rarity": "UNCOMMON",
-    "damage": 11,
+    "damage": 23,
     "block": null,
     "upgraded": true,
-    "keywords": [],
+    "keywords": [
+     "sly"
+    ],
     "tags": [],
     "gen_combat": true,
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "calc_base": 11,
-     "extra_damage": 5
+     "damage": 23
     },
     "x_cost": false,
     "star_cost": 0,
@@ -10246,7 +10258,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "phantom_blades_power": 9
+     "phantom_blades_power": 8
     },
     "x_cost": false,
     "star_cost": 0,
@@ -10275,7 +10287,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "phantom_blades_power": 12
+     "phantom_blades_power": 11
     },
     "x_cost": false,
     "star_cost": 0,
@@ -10672,7 +10684,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "speedster_power": 2
+     "speedster_power": 3
     },
     "x_cost": false,
     "star_cost": 0,
@@ -10703,7 +10715,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "speedster_power": 2
+     "speedster_power": 3
     },
     "x_cost": false,
     "star_cost": 0,
@@ -13364,7 +13376,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 3,
+     "hit_count": 3,
      "damage": 4
     },
     "x_cost": false,
@@ -13394,7 +13406,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 3,
+     "hit_count": 3,
      "damage": 5
     },
     "x_cost": false,
@@ -13858,7 +13870,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 6
+     "damage": 6,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -13887,7 +13900,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 8
+     "damage": 8,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -15136,6 +15150,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
+     "hit_count": 2,
      "repeat": 2,
      "damage": 10
     },
@@ -15166,6 +15181,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
+     "hit_count": 2,
      "repeat": 2,
      "damage": 13
     },
@@ -23094,7 +23110,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 6
+     "damage": 6,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 3,
@@ -23123,7 +23140,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 8
+     "damage": 8,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 3,
@@ -23210,7 +23228,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 3,
+     "hit_count": 3,
      "damage": 6
     },
     "x_cost": false,
@@ -23240,7 +23258,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 4,
+     "hit_count": 4,
      "damage": 6
     },
     "x_cost": false,
@@ -27827,7 +27845,7 @@
     "enchantments": {},
     "vars": {
      "damage": 7,
-     "repeat": 7
+     "hit_count": 7
     },
     "x_cost": false,
     "star_cost": 7,
@@ -27857,7 +27875,7 @@
     "enchantments": {},
     "vars": {
      "damage": 7,
-     "repeat": 7
+     "hit_count": 7
     },
     "x_cost": false,
     "star_cost": 7,
@@ -31856,7 +31874,7 @@
     "type": "ATTACK",
     "target": "ANY_ENEMY",
     "rarity": "UNCOMMON",
-    "damage": 12,
+    "damage": 10,
     "block": null,
     "upgraded": false,
     "keywords": [],
@@ -31865,7 +31883,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 12
+     "damage": 10
     },
     "x_cost": false,
     "star_cost": 0,
@@ -31885,7 +31903,7 @@
     "type": "ATTACK",
     "target": "ANY_ENEMY",
     "rarity": "UNCOMMON",
-    "damage": 16,
+    "damage": 14,
     "block": null,
     "upgraded": true,
     "keywords": [],
@@ -31894,7 +31912,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 16
+     "damage": 14
     },
     "x_cost": false,
     "star_cost": 0,
@@ -32162,7 +32180,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 7
+     "damage": 7,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -32191,7 +32210,8 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 9
+     "damage": 9,
+     "hit_count": 2
     },
     "x_cost": false,
     "star_cost": 0,
@@ -32413,6 +32433,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
+     "hit_count": 2,
      "increase": 2,
      "damage": 5
     },
@@ -32443,6 +32464,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
+     "hit_count": 2,
      "increase": 3,
      "damage": 6
     },
@@ -33028,9 +33050,7 @@
     "damage": null,
     "block": null,
     "upgraded": false,
-    "keywords": [
-     "exhaust"
-    ],
+    "keywords": [],
     "tags": [],
     "gen_combat": true,
     "gen_modifiers": true,
@@ -33057,9 +33077,7 @@
     "damage": null,
     "block": null,
     "upgraded": true,
-    "keywords": [
-     "exhaust"
-    ],
+    "keywords": [],
     "tags": [],
     "gen_combat": true,
     "gen_modifiers": true,
@@ -33150,7 +33168,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 4,
+     "hit_count": 4,
      "damage": 3
     },
     "x_cost": false,
@@ -33180,7 +33198,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 4,
+     "hit_count": 4,
      "damage": 4
     },
     "x_cost": false,
@@ -33538,7 +33556,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 3,
+     "hit_count": 3,
      "damage": 2
     },
     "x_cost": false,
@@ -33568,7 +33586,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "repeat": 4,
+     "hit_count": 4,
      "damage": 2
     },
     "x_cost": false,
@@ -34029,7 +34047,7 @@
     "type": "ATTACK",
     "target": "ANY_ENEMY",
     "rarity": "STATUS",
-    "damage": 13,
+    "damage": 11,
     "block": null,
     "upgraded": false,
     "keywords": [
@@ -34042,7 +34060,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 13
+     "damage": 11
     },
     "x_cost": false,
     "star_cost": 0,
@@ -34062,7 +34080,7 @@
     "type": "ATTACK",
     "target": "ANY_ENEMY",
     "rarity": "STATUS",
-    "damage": 16,
+    "damage": 13,
     "block": null,
     "upgraded": true,
     "keywords": [
@@ -34075,7 +34093,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "damage": 16
+     "damage": 13
     },
     "x_cost": false,
     "star_cost": 0,
@@ -34314,7 +34332,7 @@
     "vars": {
      "calc_base": 0,
      "calc_extra": 1,
-     "repeat": 1,
+     "hit_count": 1,
      "damage": 10
     },
     "x_cost": false,
@@ -34348,7 +34366,7 @@
     "vars": {
      "calc_base": 0,
      "calc_extra": 1,
-     "repeat": 1,
+     "hit_count": 1,
      "damage": 10
     },
     "x_cost": false,
@@ -36176,7 +36194,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "rooms": 5,
+     "rooms": 4,
      "rooms_entered": 0
     },
     "x_cost": false,
@@ -36208,7 +36226,7 @@
     "gen_modifiers": true,
     "enchantments": {},
     "vars": {
-     "rooms": 5,
+     "rooms": 4,
      "rooms_entered": 0
     },
     "x_cost": false,
@@ -37009,6 +37027,7767 @@
     "custom_should_play": false,
     "upgradable": false,
     "entry": "UNDERWORLD"
+   }
+  },
+  "MY_SHINIES": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 2,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 1,
+     "calc_extra": 1,
+     "damage": 2,
+     "gold": 25
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "COLORLESS",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "MY_SHINIES"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 3,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 1,
+     "calc_extra": 1,
+     "damage": 3,
+     "gold": 25
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "COLORLESS",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "MY_SHINIES"
+   }
+  },
+  "DINGY_DAGGER": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "EVENT",
+    "damage": 7,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 7
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "EVENT",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "DINGY_DAGGER"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "EVENT",
+    "damage": 11,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 11
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "EVENT",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "DINGY_DAGGER"
+   }
+  },
+  "MIGHTY_WEAPON": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "EVENT",
+    "damage": 25,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 2,
+     "damage": 25
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "EVENT",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "MIGHTY_WEAPON"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "EVENT",
+    "damage": 30,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 2,
+     "damage": 30
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "EVENT",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "MIGHTY_WEAPON"
+   }
+  },
+  "MIGHTY_SHIELD": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "EVENT",
+    "damage": null,
+    "block": 20,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 20,
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "EVENT",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "MIGHTY_SHIELD"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "EVENT",
+    "damage": null,
+    "block": 25,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 25,
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "EVENT",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "MIGHTY_SHIELD"
+   }
+  },
+  "GOD_BYRD_CARD": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "NONE",
+    "rarity": "EVENT",
+    "damage": 30,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 30
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "EVENT",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "GOD_BYRD"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "NONE",
+    "rarity": "EVENT",
+    "damage": 40,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 40
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "EVENT",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "GOD_BYRD"
+   }
+  },
+  "ALL_IS_WELL_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "all_is_well_power": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "ALL_IS_WELL"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "all_is_well_power": 6
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "ALL_IS_WELL"
+   }
+  },
+  "ANGUISH": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 6,
+     "extra_damage": 6,
+     "calculated_damage": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "ANGUISH"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 7,
+     "extra_damage": 7,
+     "calculated_damage": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "ANGUISH"
+   }
+  },
+  "ARCHERY_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "aim_power": 6
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "ARCHERY"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "aim_power": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "ARCHERY"
+   }
+  },
+  "ARROW_STAB": {
+   "base": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 13,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 13,
+     "aim_power": 6
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "ARROW_STAB"
+   },
+   "up": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 15,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 15,
+     "aim_power": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "ARROW_STAB"
+   }
+  },
+  "BLOSSOM_SHOT": {
+   "base": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 11,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 11
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "BLOSSOM_SHOT"
+   },
+   "up": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 14,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 14
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "BLOSSOM_SHOT"
+   }
+  },
+  "BLOT_OUT_THE_SKY": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "BLOT_OUT_THE_SKY"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "BLOT_OUT_THE_SKY"
+   }
+  },
+  "BOUNCE": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "stretch_power": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "BOUNCE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "stretch_power": 11
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "BOUNCE"
+   }
+  },
+  "BOW_SMACK": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 8,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 8,
+     "energy": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "BOW_SMACK"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 11,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 11,
+     "energy": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "BOW_SMACK"
+   }
+  },
+  "BRACE": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "aim_power": 8
+    },
+    "x_cost": true,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "BRACE"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "aim_power": 11
+    },
+    "x_cost": true,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "BRACE"
+   }
+  },
+  "BRIGHTEN_UP": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "joy": 2,
+     "sadness": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "BRIGHTEN_UP"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "joy": 3,
+     "sadness": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "BRIGHTEN_UP"
+   }
+  },
+  "CHO_BARBS_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": 8,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 8,
+     "cho_barbs_power": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "CHO_BARBS"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": 10,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 10,
+     "cho_barbs_power": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "CHO_BARBS"
+   }
+  },
+  "CHO_CHORUS": {
+   "base": {
+    "cost": 3,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": 14,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 14
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "CHO_CHORUS"
+   },
+   "up": {
+    "cost": 3,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": 18,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 18
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "CHO_CHORUS"
+   }
+  },
+  "CHO_FIRM": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": 5,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "CHO_FIRM"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": 7,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 7
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "CHO_FIRM"
+   }
+  },
+  "CHO_KI": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": 8,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "CHO",
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "CHO_KI"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": 11,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "CHO",
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 11
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "CHO_KI"
+   }
+  },
+  "CHO_LIMBS": {
+   "base": {
+    "cost": 2,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": 5,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "CHO_LIMBS"
+   },
+   "up": {
+    "cost": 2,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": 7,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 7
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "CHO_LIMBS"
+   }
+  },
+  "CHO_READY": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": 7,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 7,
+     "aim_power": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "CHO_READY"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": 9,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 9,
+     "aim_power": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "CHO_READY"
+   }
+  },
+  "CODA": {
+   "base": {
+    "cost": 6,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 40,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 40
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "CODA"
+   },
+   "up": {
+    "cost": 6,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 55,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 55
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "CODA"
+   }
+  },
+  "COMPOST_CARD": {
+   "base": {
+    "cost": 0,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "COMPOST"
+   },
+   "up": {
+    "cost": 0,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "COMPOST"
+   }
+  },
+  "COVERING_FIRE_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "covering_fire_power": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "COVERING_FIRE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "covering_fire_power": 11
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "COVERING_FIRE"
+   }
+  },
+  "DEEP_STRETCH": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 1,
+     "stretch_power": 7
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "DEEP_STRETCH"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 1,
+     "stretch_power": 10
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "DEEP_STRETCH"
+   }
+  },
+  "DEFEND_FOOL": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "BASIC",
+    "damage": null,
+    "block": 5,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "DEFEND"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "DEFEND_FOOL"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "BASIC",
+    "damage": null,
+    "block": 8,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "DEFEND"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "DEFEND_FOOL"
+   }
+  },
+  "DISLIKE_YOU_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 8,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 8,
+     "dislike_you_power": 50
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "DISLIKE_YOU"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 9,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 9,
+     "dislike_you_power": 75
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "DISLIKE_YOU"
+   }
+  },
+  "DIVINE_SHOT": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "ANCIENT",
+    "damage": 40,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "retain"
+    ],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 40
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "DIVINE_SHOT"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "ANCIENT",
+    "damage": 50,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "retain"
+    ],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 50
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "DIVINE_SHOT"
+   }
+  },
+  "ECSTASY_CARD": {
+   "base": {
+    "cost": 2,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "ECSTASY"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "ECSTASY"
+   }
+  },
+  "ENCORE_CARD": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 1,
+     "cards": 2,
+     "encore_power": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "ENCORE"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 1,
+     "cards": 3,
+     "encore_power": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "ENCORE"
+   }
+  },
+  "ENNUI_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "ennui_power": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "ENNUI"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "ennui_power": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "ENNUI"
+   }
+  },
+  "ENRAPTURE": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "ANY_ALLY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "vigor": 6,
+     "stretch_power": 6
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "ENRAPTURE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "ANY_ALLY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "vigor": 9,
+     "stretch_power": 9
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "ENRAPTURE"
+   }
+  },
+  "ENSEMBLE_CARD": {
+   "base": {
+    "cost": 3,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "ENSEMBLE"
+   },
+   "up": {
+    "cost": 3,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "ENSEMBLE"
+   }
+  },
+  "EPIC_RETRIEVAL": {
+   "base": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 15,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 15,
+     "energy": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "EPIC_RETRIEVAL"
+   },
+   "up": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 20,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 20,
+     "energy": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "EPIC_RETRIEVAL"
+   }
+  },
+  "EXPLOSIVE_ARROWS_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "explosive_arrows_power": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "EXPLOSIVE_ARROWS"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "explosive_arrows_power": 11
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "EXPLOSIVE_ARROWS"
+   }
+  },
+  "FLORESCENCE": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "FLORESCENCE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "FLORESCENCE"
+   }
+  },
+  "GROWTH": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": 8,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "GROWTH"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": 11,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 11
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "GROWTH"
+   }
+  },
+  "HARMONIC_SHIELD": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 4,
+     "calc_extra": 4,
+     "calculated_block": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "HARMONIC_SHIELD"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 6,
+     "calc_extra": 6,
+     "calculated_block": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "HARMONIC_SHIELD"
+   }
+  },
+  "HEAVY_SHOT": {
+   "base": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 16,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 16,
+     "aim_multiplier": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "HEAVY_SHOT"
+   },
+   "up": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 17,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 17,
+     "aim_multiplier": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "HEAVY_SHOT"
+   }
+  },
+  "HIDDEN_ROOTS_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "hidden_roots_power": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "HIDDEN_ROOTS"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "hidden_roots_power": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "HIDDEN_ROOTS"
+   }
+  },
+  "HOBBLING_SHOT": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 13,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 13,
+     "power": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "HOBBLING_SHOT"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 14,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 14,
+     "power": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "HOBBLING_SHOT"
+   }
+  },
+  "HONING_CARD": {
+   "base": {
+    "cost": 3,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "honing_power": 100
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "HONING"
+   },
+   "up": {
+    "cost": 2,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "honing_power": 100
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "HONING"
+   }
+  },
+  "JEST": {
+   "base": {
+    "cost": 2,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": 15,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 15,
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "JEST"
+   },
+   "up": {
+    "cost": 2,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": 19,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 19,
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "JEST"
+   }
+  },
+  "KI_CHANT": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "KI_CHANT"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "KI_CHANT"
+   }
+  },
+  "KI_HOP": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 7,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 7,
+     "cards": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "KI_HOP"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 8,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 8,
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "KI_HOP"
+   }
+  },
+  "KI_REST": {
+   "base": {
+    "cost": 2,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "KI_REST"
+   },
+   "up": {
+    "cost": 2,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "KI_REST"
+   }
+  },
+  "KI_VERSE_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "ki_verse_power": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "KI_VERSE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "ki_verse_power": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "KI_VERSE"
+   }
+  },
+  "KI_WHIP": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 5,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 5,
+     "energy": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "KI_WHIP"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 6,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 6,
+     "energy": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "KI_WHIP"
+   }
+  },
+  "LOCKED_IN": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "LOCKED_IN"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "LOCKED_IN"
+   }
+  },
+  "FOOLISH_SHOT": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "BASIC",
+    "damage": 15,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 15
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "FOOLISH_SHOT"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "BASIC",
+    "damage": 20,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 20
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "FOOLISH_SHOT"
+   }
+  },
+  "LOST_LUTE_CARD": {
+   "base": {
+    "cost": 3,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "ANCIENT",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "lost_lute_power": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "LOST_LUTE"
+   },
+   "up": {
+    "cost": 2,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "ANCIENT",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "lost_lute_power": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "LOST_LUTE"
+   }
+  },
+  "LULLABY_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "lullaby_power": 12
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "LULLABY"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "lullaby_power": 16
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "LULLABY"
+   }
+  },
+  "MELODIC_SHOT": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 12,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 12,
+     "calc_base": 1,
+     "calc_extra": 1,
+     "calculated_hits": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "MELODIC_SHOT"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 14,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 14,
+     "calc_base": 1,
+     "calc_extra": 1,
+     "calculated_hits": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "MELODIC_SHOT"
+   }
+  },
+  "MOTIF_CARD": {
+   "base": {
+    "cost": 2,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "motif_power": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "MOTIF"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "motif_power": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "MOTIF"
+   }
+  },
+  "MOURNING_BLOW": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 10,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 10
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "MOURNING_BLOW"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 15,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 15
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "MOURNING_BLOW"
+   }
+  },
+  "MYTHIC_FORM_CARD": {
+   "base": {
+    "cost": 3,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "ethereal"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "MYTHIC_FORM"
+   },
+   "up": {
+    "cost": 3,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "MYTHIC_FORM"
+   }
+  },
+  "NAIL": {
+   "base": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 20,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 20,
+     "power": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "NAIL"
+   },
+   "up": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 25,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 25,
+     "power": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "NAIL"
+   }
+  },
+  "NOCK": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "aim_power": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "NOCK"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "aim_power": 7
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "NOCK"
+   }
+  },
+  "PUNCH_OF_JOY": {
+   "base": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 14,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 14,
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "PUNCH_OF_JOY"
+   },
+   "up": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 16,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 16,
+     "cards": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "PUNCH_OF_JOY"
+   }
+  },
+  "QUICK_SHOT": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 10,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 10
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "QUICK_SHOT"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 13,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 13
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "QUICK_SHOT"
+   }
+  },
+  "QUIETUS_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "quietus_power": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "QUIETUS"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "quietus_power": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "QUIETUS"
+   }
+  },
+  "QUIVER": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "repeat": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "QUIVER"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "innate"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "repeat": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "QUIVER"
+   }
+  },
+  "RAIN_SHOT": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 12,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 12
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "RAIN_SHOT"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 15,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 15
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "RAIN_SHOT"
+   }
+  },
+  "RAPID_SHOT": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 3,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 3,
+     "hit_count": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "UNCOMMON",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "RAPID_SHOT"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 3,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 3,
+     "hit_count": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "UNCOMMON",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "RAPID_SHOT"
+   }
+  },
+  "RECALL": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust",
+     "retain"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "RECALL"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "retain"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "RECALL"
+   }
+  },
+  "REPEAT_SHOT": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 13,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 13
+    },
+    "x_cost": true,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "REPEAT_SHOT"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 16,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 16
+    },
+    "x_cost": true,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "REPEAT_SHOT"
+   }
+  },
+  "RHYTHM_STRIKE": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 4,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "STRIKE"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 4,
+     "calc_base": 1,
+     "calc_extra": 1,
+     "calculated_hits": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "RHYTHM_STRIKE"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 5,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "STRIKE"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 5,
+     "calc_base": 1,
+     "calc_extra": 1,
+     "calculated_hits": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "RHYTHM_STRIKE"
+   }
+  },
+  "RUMMAGE": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "RUMMAGE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "RUMMAGE"
+   }
+  },
+  "SELF_DEPRECATE": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "ALL_ALLIES",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "joy": 1,
+     "sadness": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "SELF_DEPRECATE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "ALL_ALLIES",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "joy": 2,
+     "sadness": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "SELF_DEPRECATE"
+   }
+  },
+  "SERRATED_ARROWS_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "serrated_arrows_power": 50
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "SERRATED_ARROWS"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "serrated_arrows_power": 75
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "SERRATED_ARROWS"
+   }
+  },
+  "SHOW_OFF_CARD": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "base_aim": 5,
+     "aim_power": 5,
+     "show_off_power": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "SHOW_OFF"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "base_aim": 5,
+     "aim_power": 5,
+     "show_off_power": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "SHOW_OFF"
+   }
+  },
+  "SIMPLETON_CARD": {
+   "base": {
+    "cost": 2,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "simpleton_power": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "SIMPLETON"
+   },
+   "up": {
+    "cost": 2,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "simpleton_power": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "SIMPLETON"
+   }
+  },
+  "SKY_SHOT": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 30,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust",
+     "innate"
+    ],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 30
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "SKY_SHOT"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 40,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust",
+     "innate"
+    ],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 40
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "SKY_SHOT"
+   }
+  },
+  "SONG_PATH_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "song_path_power": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "SONG_PATH"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "song_path_power": 6
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "SONG_PATH"
+   }
+  },
+  "SORROWFUL_STRIKE": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 13,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "STRIKE"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 13,
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "SORROWFUL_STRIKE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 17,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "STRIKE"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 17,
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "SORROWFUL_STRIKE"
+   }
+  },
+  "STEADY_CADENCE": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 10,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 10,
+     "calc_base": 0,
+     "calc_extra": 1,
+     "calculated_cards": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "STEADY_CADENCE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 13,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 13,
+     "calc_base": 0,
+     "calc_extra": 1,
+     "calculated_cards": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "STEADY_CADENCE"
+   }
+  },
+  "STRIKE_FOOL": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "BASIC",
+    "damage": 6,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "STRIKE"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 6
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "STRIKE_FOOL"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "BASIC",
+    "damage": 9,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "STRIKE"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 9
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "STRIKE_FOOL"
+   }
+  },
+  "TIMBER": {
+   "base": {
+    "cost": 3,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 20,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 20,
+     "on_kill_damage": 30
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "TIMBER"
+   },
+   "up": {
+    "cost": 3,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 25,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 25,
+     "on_kill_damage": 35
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "TIMBER"
+   }
+  },
+  "TRICK_SHOT": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 12,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 12,
+     "cards": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "TRICK_SHOT"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 14,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 14,
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "TRICK_SHOT"
+   }
+  },
+  "TUNE_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "TUNE"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "TUNE"
+   }
+  },
+  "UPROOT": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "vulnerable": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "UPROOT"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "vulnerable": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "UPROOT"
+   }
+  },
+  "VIOLENT_CHORD_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "violent_chord_power": 7
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "VIOLENT_CHORD"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "violent_chord_power": 9
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "VIOLENT_CHORD"
+   }
+  },
+  "VITRIOL": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "weak": 2,
+     "cards": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "VITRIOL"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "weak": 3,
+     "cards": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "VITRIOL"
+   }
+  },
+  "WAH_BLAST": {
+   "base": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "UNCOMMON",
+    "damage": 14,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 14
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WAH_BLAST"
+   },
+   "up": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "UNCOMMON",
+    "damage": 18,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 18
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WAH_BLAST"
+   }
+  },
+  "WAH_CHO": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 3,
+    "block": 3,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "WAH",
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 3,
+     "block": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WAH_CHO"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 5,
+    "block": 5,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "WAH",
+     "CHO"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 5,
+     "block": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WAH_CHO"
+   }
+  },
+  "WAH_CHO_KI": {
+   "base": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 8,
+    "block": 8,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "WAH",
+     "CHO",
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 8,
+     "block": 8,
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WAH_CHO_KI"
+   },
+   "up": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "RARE",
+    "damage": 10,
+    "block": 10,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "WAH",
+     "CHO",
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 10,
+     "block": 10,
+     "cards": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WAH_CHO_KI"
+   }
+  },
+  "WAH_HAMMER": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 9,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 9
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WAH_HAMMER"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 11,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 11
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WAH_HAMMER"
+   }
+  },
+  "WAH_KI": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 3,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "WAH",
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 3,
+     "hit_count": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WAH_KI"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": 4,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "WAH",
+     "KI"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 4,
+     "hit_count": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WAH_KI"
+   }
+  },
+  "WAH_SYMPHONY": {
+   "base": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 6,
+     "extra_damage": 4,
+     "calculated_damage": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WAH_SYMPHONY"
+   },
+   "up": {
+    "cost": 2,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 6,
+     "extra_damage": 6,
+     "calculated_damage": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WAH_SYMPHONY"
+   }
+  },
+  "WAH_SWEEP": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "COMMON",
+    "damage": 8,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WAH_SWEEP"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "COMMON",
+    "damage": 11,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 11
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WAH_SWEEP"
+   }
+  },
+  "WAH_TOUCH": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 6,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 6,
+     "vulnerable": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WAH_TOUCH"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 8,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "WAH"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 8,
+     "vulnerable": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WAH_TOUCH"
+   }
+  },
+  "WHISTLING_ARROWS": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": 3,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WHISTLING_ARROWS"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": 4,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WHISTLING_ARROWS"
+   }
+  },
+  "WREST": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WREST"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WREST"
+   }
+  },
+  "YAH_CARD": {
+   "base": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "YAH"
+   },
+   "up": {
+    "cost": 1,
+    "type": "POWER",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "YAH"
+   }
+  },
+  "YOGA": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "ALL_ALLIES",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "stretch_power": 6
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "YOGA"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "ALL_ALLIES",
+    "rarity": "UNCOMMON",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "stretch_power": 8
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "YOGA"
+   }
+  },
+  "AMNESIA_CARD": {
+   "base": {
+    "cost": -1,
+    "type": "STATUS",
+    "target": "NONE",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": false,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "amnesia_power": 1,
+     "cards": 2,
+     "energy": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "STATUS",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "AMNESIA"
+   },
+   "up": {
+    "cost": -1,
+    "type": "STATUS",
+    "target": "NONE",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": false,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "amnesia_power": 1,
+     "cards": 2,
+     "energy": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "STATUS",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "AMNESIA"
+   }
+  },
+  "SADNESS": {
+   "base": {
+    "cost": -1,
+    "type": "STATUS",
+    "target": "NONE",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "retain",
+     "unplayable"
+    ],
+    "tags": [],
+    "gen_combat": false,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "STATUS",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "SADNESS"
+   },
+   "up": {
+    "cost": -1,
+    "type": "STATUS",
+    "target": "NONE",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "retain",
+     "unplayable"
+    ],
+    "tags": [],
+    "gen_combat": false,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "STATUS",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "SADNESS"
+   }
+  },
+  "JOY": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 1,
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "JOY"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 2,
+     "cards": 1
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "JOY"
+   }
+  },
+  "THE_SHOT": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": 20,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 20
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_SHOT"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": 25,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 25
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_SHOT"
+   }
+  },
+  "DEATH": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "doom": 66
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "DEATH"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "doom": 81
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "DEATH"
+   }
+  },
+  "JUDGEMENT": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "threshold": 30
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "JUDGEMENT"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "threshold": 40
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "JUDGEMENT"
+   }
+  },
+  "JUSTICE": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": 30,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 30
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "JUSTICE"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": 35,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 35
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "JUSTICE"
+   }
+  },
+  "STRENGTH_CARD": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "strength": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "STRENGTH"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "strength": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "STRENGTH"
+   }
+  },
+  "TEMPERANCE": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": 20,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 20
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "TEMPERANCE"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": 25,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "block": 25
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": true,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "TEMPERANCE"
+   }
+  },
+  "THE_CHARIOT": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "STATUS",
+    "damage": 25,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 25
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_CHARIOT"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ALL_ENEMIES",
+    "rarity": "STATUS",
+    "damage": 30,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 30
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_CHARIOT"
+   }
+  },
+  "THE_DEVIL": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_DEVIL"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_DEVIL"
+   }
+  },
+  "THE_EMPEROR": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_EMPEROR"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "energy": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_EMPEROR"
+   }
+  },
+  "THE_EMPRESS": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "power": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_EMPRESS"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "power": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_EMPRESS"
+   }
+  },
+  "THE_FOOL": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_FOOL"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_FOOL"
+   }
+  },
+  "THE_HANGED_MAN": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "hp_loss": 6
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_HANGED_MAN"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "hp_loss": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_HANGED_MAN"
+   }
+  },
+  "THE_HERMIT": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_HERMIT"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_HERMIT"
+   }
+  },
+  "THE_HIEROPHANT": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_HIEROPHANT"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_HIEROPHANT"
+   }
+  },
+  "THE_HIGH_PRIESTESS": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust",
+     "retain"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_HIGH_PRIESTESS"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust",
+     "retain"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_HIGH_PRIESTESS"
+   }
+  },
+  "THE_LOVERS": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_LOVERS"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_LOVERS"
+   }
+  },
+  "THE_MAGICIAN": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "repeat": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_MAGICIAN"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "repeat": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_MAGICIAN"
+   }
+  },
+  "THE_MOON": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_MOON"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_MOON"
+   }
+  },
+  "THE_STAR": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 3,
+     "energy": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_STAR"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 4,
+     "energy": 4
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_STAR"
+   }
+  },
+  "THE_SUN": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 2,
+     "energy": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_SUN"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 3,
+     "energy": 3
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_SUN"
+   }
+  },
+  "THE_TOWER": {
+   "base": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 0,
+     "extra_damage": 1,
+     "calculated_damage": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_TOWER"
+   },
+   "up": {
+    "cost": 0,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "calc_base": 0,
+     "extra_damage": 2,
+     "calculated_damage": 0
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_TOWER"
+   }
+  },
+  "THE_WORLD": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 5
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "THE_WORLD"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 7
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "THE_WORLD"
+   }
+  },
+  "WHEEL_OF_FORTUNE": {
+   "base": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 7
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "WHEEL_OF_FORTUNE"
+   },
+   "up": {
+    "cost": 0,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "STATUS",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "cards": 9
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "TOKEN",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "WHEEL_OF_FORTUNE"
+   }
+  },
+  "OPTIMISM": {
+   "base": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": false,
+    "keywords": [
+     "exhaust"
+    ],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "OPTIMISM"
+   },
+   "up": {
+    "cost": 1,
+    "type": "SKILL",
+    "target": "SELF",
+    "rarity": "RARE",
+    "damage": null,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {},
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "OPTIMISM"
+   }
+  },
+  "TWIN_SHOT": {
+   "base": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 7,
+    "block": null,
+    "upgraded": false,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 7,
+     "hit_count": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": true,
+    "entry": "TWIN_SHOT"
+   },
+   "up": {
+    "cost": 1,
+    "type": "ATTACK",
+    "target": "ANY_ENEMY",
+    "rarity": "COMMON",
+    "damage": 10,
+    "block": null,
+    "upgraded": true,
+    "keywords": [],
+    "tags": [
+     "SHOOT"
+    ],
+    "gen_combat": true,
+    "gen_modifiers": true,
+    "enchantments": {},
+    "vars": {
+     "damage": 10,
+     "hit_count": 2
+    },
+    "x_cost": false,
+    "star_cost": 0,
+    "star_x": false,
+    "turn_end_in_hand": false,
+    "replay": 0,
+    "single_turn_retain": false,
+    "gains_block": false,
+    "visual_pool": "FOOL",
+    "custom_playability": false,
+    "custom_should_play": false,
+    "upgradable": false,
+    "entry": "TWIN_SHOT"
    }
   }
  },

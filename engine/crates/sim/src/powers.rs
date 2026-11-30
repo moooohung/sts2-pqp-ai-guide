@@ -8,6 +8,8 @@ use crate::tables::PowerId;
 /// Powers whose every overridden r7 hook is ported. Applying any other power marks the
 /// combat unported (fail closed).
 pub const PORTED_POWERS: &[PowerId] = &[
+    PowerId::GodByrd,
+    PowerId::WuppysLoyalty,
     PowerId::CallOfTheVoid,
     PowerId::ForbiddenGrimoire,
     PowerId::Mayhem,
@@ -284,7 +286,7 @@ pub const PORTED_POWERS: &[PowerId] = &[
 
 #[inline]
 pub fn is_ported(id: PowerId) -> bool {
-    PORTED_POWERS.contains(&id)
+    PORTED_POWERS.contains(&id) || crate::hooks::fool_dispatch::is_fool_power(id)
 }
 
 pub const VULNERABLE_MULTIPLIER: f64 = 1.5;
@@ -305,19 +307,21 @@ impl Combat {
     /// These powers have no CardModel source, even when triggered inside a card play.
     pub(crate) fn power_damage_all_enemies(&mut self, owner: CId, amount: i32) {
         let source = self.active_card.take();
-        let mut killed = Vec::new();
-        for enemy in self.hittable_enemies() {
-            let damage = self.calculate_damage(amount, Some(owner), enemy, crate::combat::Props::UNPOWERED);
-            self.defer_kill = true;
-            self.apply_damage(enemy, damage, crate::combat::Props::UNPOWERED, Some(owner));
-            if self.cr(enemy).is_dead() {
-                killed.push(enemy);
+        // No AttackCommand: the owner is not IsAttacking and no Before/AfterAttack fires.
+        self.in_attack_scope(|c| {
+            let mut killed = Vec::new();
+            for enemy in c.hittable_enemies() {
+                let damage = c.modify_damage(amount, Some(owner), enemy, crate::combat::Props::UNPOWERED, None);
+                c.defer_kill = true;
+                c.apply_damage(enemy, damage, crate::combat::Props::UNPOWERED, Some(owner));
+                if c.cr(enemy).is_dead() {
+                    killed.push(enemy);
+                }
             }
-        }
-        for enemy in killed {
-            self.kill_creature(enemy);
-        }
-        self.flush_pending_attack();
+            for enemy in killed {
+                c.kill_creature(enemy);
+            }
+        });
         self.active_card = source;
     }
 

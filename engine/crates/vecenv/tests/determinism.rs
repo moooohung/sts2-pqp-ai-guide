@@ -5,6 +5,17 @@ use sts2_sim::obs::CombatObservationContext;
 use sts2_sim::run::{RunActionKind, RunPhase};
 use sts2_vecenv::sim_lane::SimLane;
 
+#[test]
+#[cfg(feature = "native")]
+fn step_rejects_undersized_observation_batch() {
+    let mut env: VecEnv = VecEnv::new(2, 1, 3_000_040, false).unwrap();
+    env.reset(&mut WireBatch::zeroed(2)).unwrap();
+    let mut undersized = WireBatch::zeroed(1);
+    let mut results = StepResults::new(2);
+    let error = env.step(&[0, 0], &mut undersized, &mut results).unwrap_err();
+    assert_eq!(error, "expected 2 observation lanes, got 1");
+}
+
 fn equal_wire(a: &WireBatch, b: &WireBatch) {
     macro_rules! exact {
         ($($field:ident),* $(,)?) => { $(
@@ -25,7 +36,7 @@ fn equal_wire(a: &WireBatch, b: &WireBatch) {
 
 fn recorded_combat_lane() -> SimLane {
     let mut lane = SimLane::reset(3000040, "IRONCLAD");
-    let neow = lane.actions().iter().position(|a| a.label == Some("Fishing Rod")).unwrap();
+    let neow = lane.actions().iter().position(|a| a.label == Some("Golden Pearl")).unwrap();
     assert_eq!(lane.step(neow).fault, None);
     let movement = lane.actions().iter().position(|a| a.kind == RunActionKind::Move).unwrap();
     assert_eq!(lane.step(movement).fault, None);

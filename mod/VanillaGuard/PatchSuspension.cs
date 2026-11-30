@@ -73,7 +73,7 @@ public static partial class PatchSuspension
         return info is not null && Lists.Any(f => ((Patch[])f.GetValue(info)!).Any(p => Foreign(p, target)));
     }
 
-    public static void Install(Harmony harmony)
+    public static void Install(GamePatcher harmony)
     {
         // Both individual and class/assembly patch processors publish here.
         harmony.Patch(Set,
@@ -83,7 +83,7 @@ public static partial class PatchSuspension
         InstallSessionAudit(harmony);
     }
     // Online edition: the upload session's final audit (PatchSuspension.Sessions.cs).
-    static partial void InstallSessionAudit(Harmony harmony);
+    static partial void InstallSessionAudit(GamePatcher harmony);
 
     static void Header(ref RunHeader __result) => __result = Stamp(__result);
     public static RunHeader Stamp(RunHeader header) => !active ? header : header with {

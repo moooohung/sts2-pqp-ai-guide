@@ -1,7 +1,7 @@
 //! Bit-exact check of `sts2_sim::rng` against vectors exported from the frozen r7 rng.py
 //! (tools/r7_rng_vectors.py).
 use serde_json::Value;
-use sts2_sim::rng::{deterministic_hash64, deterministic_hash_code_old, DotNetRandom, Rng};
+use sts2_sim::rng::{deterministic_hash64, deterministic_hash_code_old, DotNetRandom};
 
 fn vectors() -> Value {
     serde_json::from_str(include_str!("data/rng_vectors.json")).unwrap()
@@ -19,45 +19,10 @@ fn name_hashes_match_r7() {
     }
 }
 
-#[test]
-fn streams_match_r7() {
-    let v = vectors();
-    for stream in v["streams"].as_array().unwrap() {
-        let seed: u64 = stream["seed"].as_str().unwrap().parse().unwrap();
-        let mut r = match stream["name"].as_str() {
-            Some(name) => Rng::named(seed, name),
-            None => Rng::new(seed),
-        };
-        for (i, op) in stream["seq"].as_array().unwrap().iter().enumerate() {
-            let op = op.as_array().unwrap();
-            let ctx = format!("seed {seed} step {i} {op:?}");
-            match op[0].as_str().unwrap() {
-                "int" => assert_eq!(r.next_int(op[1].as_i64().unwrap(), op[2].as_i64().unwrap()), op[3].as_i64().unwrap(), "{ctx}"),
-                "bool" => assert_eq!(r.next_bool(), op[1].as_bool().unwrap(), "{ctx}"),
-                "double" => {
-                    let want: f64 = op[1].as_str().unwrap().parse().unwrap();
-                    assert_eq!(r.next_double(0.0, 1.0).to_bits(), want.to_bits(), "{ctx}");
-                }
-                "float_range" => {
-                    let want: f64 = op[3].as_str().unwrap().parse().unwrap();
-                    let got = r.next_float_range(op[1].as_f64().unwrap(), op[2].as_f64().unwrap());
-                    assert_eq!(got.to_bits(), want.to_bits(), "{ctx}");
-                }
-                "shuffle10" => {
-                    let mut items: Vec<i64> = (0..10).collect();
-                    r.shuffle(&mut items);
-                    let want: Vec<i64> = op[1].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();
-                    assert_eq!(items, want, "{ctx}");
-                }
-                "gauss" => assert_eq!(r.next_gaussian_int(5.0, 2.0, 0, 10), op[1].as_i64().unwrap(), "{ctx}"),
-                other => panic!("unknown op {other}"),
-            }
-        }
-        assert_eq!(r.counter, stream["counter"].as_u64().unwrap(), "counter seed {seed}");
-        let state: Vec<u64> = stream["state"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().parse().unwrap()).collect();
-        assert_eq!(r.inner.s.to_vec(), state, "state seed {seed}");
-    }
-}
+// Retired streams_match_r7: frozen Python output is not original-game evidence,
+// and its shuffle10 schedule is the obsolete 0.111 parent-swap algorithm.
+// Original a6cc282c stream states are asserted by original_0113_map_tests
+// (120 seeds, all three acts) and original_0113_spoils_tests (empty shuffle).
 
 #[test]
 fn dotnet_random_matches_r7() {

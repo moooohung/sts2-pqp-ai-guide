@@ -65,14 +65,106 @@ public static class VanillaContent
         return Hash(JsonSerializer.SerializeToUtf8Bytes(data));
     }
     public static string Hash(byte[] bytes)=>Convert.ToHexStringLower(SHA256.HashData(bytes));
-    public static VanillaCatalog Generate()
+    public static VanillaCatalog Generate(Func<AbstractModel,bool>? include=null)
     {
-        var models=new SortedDictionary<string,string>(StringComparer.Ordinal);
-        foreach(var m in ModelDb.All.Where(Relevant).OrderBy(m=>m.Id.ToString(),StringComparer.Ordinal))
-            models.Add(m.Id.ToString(),ModelHash(m));
-        string game=Hash(File.ReadAllBytes(typeof(ModelDb).Assembly.Location));
-        return new(game,Hash(Encoding.UTF8.GetBytes(string.Join("\n",models.Select(p=>p.Key+"="+p.Value)))),models);
+        var builder=new CatalogBuilder(include);
+        builder.Step(null);
+        return builder.Catalog();
     }
+    /// <summary>Hashes the game's models a step at a time, on the thread that steps it.</summary>
+    internal sealed class CatalogBuilder(Func<AbstractModel,bool>? include)
+    {
+        AbstractModel[]? models;
+        int next;
+        readonly SortedDictionary<string,string> hashes=new(StringComparer.Ordinal);
+        /// <summary>Hashes models until <paramref name="deadline"/> (Stopwatch ticks) has passed, or all of them
+        /// when it is null; true once every model is hashed.</summary>
+        public bool Step(long? deadline)
+        {
+            models??=ModelDb.All.Where(Relevant).Where(include??(_=>true)).OrderBy(m=>m.Id.ToString(),StringComparer.Ordinal).ToArray();
+            while(next<models.Length)
+            {
+                var model=models[next++];
+                hashes.Add(model.Id.ToString(),ModelHash(model));
+                if(deadline is { } end && System.Diagnostics.Stopwatch.GetTimestamp()>=end) break;
+            }
+            return next>=models.Length;
+        }
+        public VanillaCatalog Catalog()
+        {
+            string game=GameBuild.FileSha256(typeof(ModelDb).Assembly.Location);
+            return new(game,Hash(Encoding.UTF8.GetBytes(string.Join("\n",hashes.Select(p=>p.Key+"="+p.Value)))),hashes);
+        }
+    }
+    // A build other than the verified one has no shipped catalog: its baseline is the loaded game's own models (mod
+    // models are not in it, so the content gate still refuses them). A mod that changed a game model changes this
+    // fingerprint, so the server can compare it with the build's clean fingerprint (--generate-vanilla on the
+    // unmodded game) once the build is verified.
+    static readonly Func<AbstractModel,bool> GameModels=m=>m.GetType().Assembly==typeof(ModelDb).Assembly;
+    static VanillaCatalog Build()=>GameBuild.Verified?Load():Generate(GameModels);
+    static readonly object baselineGate=new();
+    static Task<VanillaCatalog>? baseline;
+    static CatalogBuilder? building;
+    /// <summary>Recording only (its activation), so the first recorded run does not pay for the baseline; advice
+    /// never reads it. The shipped catalog is read off the main thread: it touches no game state. The loaded game's
+    /// models are hashed on the main thread by <see cref="BaselineFrame"/>, a few milliseconds a frame, because their
+    /// getters fill unsynchronized lazy caches (CardPoolModel.AllCards, ModelDb's static lists) and can run other
+    /// mods' code (ModHelper.ConcatModelsFromMods).</summary>
+    internal static void PrepareBaseline()
+    {
+        lock(baselineGate)
+        {
+            if(baseline is not null||building is not null) return;
+            if(GameBuild.Verified) baseline=Task.Run(Load);
+            else building=new CatalogBuilder(GameModels);
+        }
+    }
+    /// <summary>Recording's undo: forgets the baseline, so a build in progress stops and a finished read is
+    /// ignored.</summary>
+    internal static void CancelBaseline() { lock(baselineGate) { baseline=null; building=null; } }
+    internal static bool BaselinePending { get { lock(baselineGate) return building is not null; } }
+    /// <summary>Main thread, each frame while Recording is on: hashes models for at most <paramref name="budget"/>.</summary>
+    internal static void BaselineFrame(TimeSpan budget)
+    {
+        CatalogBuilder? builder;
+        lock(baselineGate) builder=building;
+        if(builder is not null) Advance(builder,System.Diagnostics.Stopwatch.GetTimestamp()+(long)(budget.TotalSeconds*System.Diagnostics.Stopwatch.Frequency));
+    }
+    static void Advance(CatalogBuilder builder,long? deadline)
+    {
+        Task<VanillaCatalog> result;
+        try
+        {
+            if(!builder.Step(deadline)) return;
+            result=Task.FromResult(builder.Catalog());
+        }
+        catch(Exception error) { result=Task.FromException<VanillaCatalog>(error); }
+        lock(baselineGate) if(ReferenceEquals(building,builder)) { building=null; baseline=result; }
+    }
+    /// <summary>The run's content baseline: the shipped catalog on the verified build, else the loaded game's (a
+    /// recorded run that starts before the frames finished it finishes it now, on the main thread). Built once; a
+    /// build that failed throws its error to every recording that asks, which then is not recorded.</summary>
+    public static VanillaCatalog Baseline
+    {
+        get {
+            CatalogBuilder? builder;
+            lock(baselineGate) builder=building;
+            if(builder is not null) Advance(builder,null);
+            Task<VanillaCatalog> task;
+            lock(baselineGate) task=baseline??=BuildNow();
+            return task.GetAwaiter().GetResult();
+        }
+    }
+    static Task<VanillaCatalog> BuildNow()
+    {
+        try { return Task.FromResult(Build()); }
+        catch(Exception error) { return Task.FromException<VanillaCatalog>(error); }
+    }
+    /// <summary>Test seam: replaces the baseline (a faulted task simulates a baseline that cannot be built).</summary>
+    internal static void SetBaselineForTest(Task<VanillaCatalog>? value) { lock(baselineGate) { baseline=value; building=null; } }
+    /// <summary>The training decision of a recording that passed the content gate: "trainable" on the verified build;
+    /// "unverified" on another build, uploaded and shown but kept out of training until that build is verified.</summary>
+    public static string Decision=>GameBuild.Verified?"trainable":"unverified";
     public static VanillaCatalog Load()
     {
         using var s=typeof(VanillaContent).Assembly.GetManifestResourceStream("HumanPlayRecorder.vanilla-content.json")

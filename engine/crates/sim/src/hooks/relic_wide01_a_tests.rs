@@ -98,6 +98,7 @@ fn wide01_frond_fills_only_owner_slots_preserves_existing_and_full_consumes_no_r
         for seat in 0..4 {
             c.players[seat].character = Some([crate::character::Character::Ironclad, crate::character::Character::Silent, crate::character::Character::Defect, crate::character::Character::Regent][seat as usize]);
             if seat != 0 { c.players[seat].potions = Some(vec![None; 3]); }
+            if seat != 0 { c.players[seat].non_combat_generation_rng = Some(crate::rng::Rng::new(60 + seat as u64)); }
         }
         c.relic_owner_potions(owner).unwrap()[0] = Some(PotionId::Strengthpotion);
         c.fire_relics(Hook::BeforeCombatStart, Ev::None);
@@ -106,9 +107,9 @@ fn wide01_frond_fills_only_owner_slots_preserves_existing_and_full_consumes_no_r
             assert_eq!(slots.iter().filter(|p| p.is_some()).count(), if seat == owner { 3 } else { 0 });
         }
         assert_eq!(c.relic_owner_potions(owner).unwrap()[0], Some(PotionId::Strengthpotion));
-        let counter = c.run.rngs.combat_potion_generation.counter;
+        let counter = c.non_combat_generation_rng(owner).unwrap().counter;
         c.fire_relics(Hook::BeforeCombatStart, Ev::None);
-        assert_eq!(c.run.rngs.combat_potion_generation.counter, counter);
+        assert_eq!(c.non_combat_generation_rng(owner).unwrap().counter, counter);
         assert!(c.fault.is_none(), "{:?}", c.fault);
     }
 }

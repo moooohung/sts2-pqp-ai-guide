@@ -32,13 +32,13 @@ impl MpRoster {
             if matches!(id, RelicId::Whetstone | RelicId::WarPaint) {
                 // Whetstone.cs / WarPaint.cs `AfterObtained` and
                 // ListExtensions.StableShuffle: sort first, shuffle on the
-                // shared run Niche stream, then take at most two eligible cards.
+                // owner's NonCombatGeneration stream, then take two eligible cards.
                 let wanted = if id == RelicId::Whetstone { CardType::Attack } else { CardType::Skill };
                 let mut indices: Vec<_> = (0..shared.deck.len()).filter(|&i|
                     shared.deck[i].card_type == wanted && shared.is_deck_card_upgradable(i))
                     .map(|i| i as crate::card::KRef).collect();
                 crate::flow::dotnet_sort_cards(&mut indices, &shared.deck);
-                shared.rngs.niche.shuffle(&mut indices);
+                p.rngs.non_combat_generation.shuffle(&mut indices);
                 for i in indices.into_iter().take(2) { shared.upgrade_deck_card(i as usize); }
             } else {
                 // NeowsTalisman.cs:18-28: last Basic Strike and last Basic Defend.
@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn normal_bag_upgrade_relics_use_owner_deck_and_shared_niche_rng() {
+    fn normal_bag_upgrade_relics_use_owner_deck_and_noncombat_rng() {
         let mut run = party();
         let other_before = format!("{:?}", run.roster.player(0).unwrap());
         let skill_before = run.roster.player(1).unwrap().deck.iter()
@@ -117,17 +117,20 @@ mod tests {
         let attack_before = run.roster.player(1).unwrap().deck.iter()
             .filter(|c| c.card_type == CardType::Attack && c.upgraded).count();
         let niche = run.world.run.rngs.niche.counter;
+        let noncombat = run.roster.player(1).unwrap().rngs.non_combat_generation.counter;
 
         run.roster.obtain_inventory_relic(&mut run.world.run, 1, RelicId::WarPaint).unwrap();
         let skill_after = run.roster.player(1).unwrap().deck.iter()
             .filter(|c| c.card_type == CardType::Skill && c.upgraded).count();
         assert_eq!(skill_after - skill_before, 2);
-        assert!(run.world.run.rngs.niche.counter > niche);
+        assert_eq!(run.world.run.rngs.niche.counter, niche);
+        assert_eq!(run.roster.player(1).unwrap().rngs.non_combat_generation.counter, noncombat + 1);
 
         run.roster.obtain_inventory_relic(&mut run.world.run, 1, RelicId::Whetstone).unwrap();
         let attack_after = run.roster.player(1).unwrap().deck.iter()
             .filter(|c| c.card_type == CardType::Attack && c.upgraded).count();
         assert_eq!(attack_after - attack_before, 2);
+        assert_eq!(run.roster.player(1).unwrap().rngs.non_combat_generation.counter, noncombat + 2);
         assert_eq!(format!("{:?}", run.roster.player(0).unwrap()), other_before);
     }
 

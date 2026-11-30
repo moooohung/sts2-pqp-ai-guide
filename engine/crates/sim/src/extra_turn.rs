@@ -4,21 +4,31 @@ use crate::card::CId;
 use crate::combat::Combat;
 use crate::tables::PowerId;
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ExtraTurnSource {
+    Power(crate::creature::PRef),
+    Relic(usize),
+}
+
 impl Combat {
     pub fn is_player_taking_turn(&self, owner: CId) -> bool {
         self.players.is_player(owner)
             && (self.extra_turn_players == 0 || self.extra_turn_players & (1 << owner) != 0)
     }
 
-    /// Evaluate every player before dispatching any AfterTakingExtraTurn hook.
+    /// Hook.ShouldTakeExtraTurn: early listeners win before ordinary listeners.
     pub(crate) fn should_take_extra_turn_now(&mut self) -> bool {
         let mut mask = 0;
+        self.extra_turn_sources.fill(None);
         for owner in 0..self.players.len() as CId {
-            let ambergris = self.find_power(owner, PowerId::Ambergris)
-                .is_some_and(|p| self.powers[p as usize].amount > 0 && self.players[owner].hooks_active);
-            let relic = (0..self.run.relics.len())
-                .any(|r| self.relic_should_take_extra_turn(r, owner) == Some(true));
-            if ambergris || relic { mask |= 1 << owner; }
+            let source = (0..self.run.relics.len())
+                .find(|&r| self.relic_should_take_extra_turn(r, owner) == Some(true))
+                .map(ExtraTurnSource::Relic)
+                .or_else(|| self.find_power(owner, PowerId::Ambergris)
+                    .filter(|&p| self.powers[p as usize].amount > 0 && self.players[owner].hooks_active)
+                    .map(ExtraTurnSource::Power));
+            self.extra_turn_sources[owner as usize] = source;
+            if source.is_some() { mask |= 1 << owner; }
         }
         self.extra_turn_players = mask;
         mask != 0
@@ -26,14 +36,12 @@ impl Combat {
 
     pub(crate) fn fire_after_taking_extra_turn_now(&mut self) {
         for owner in 0..self.players.len() as CId {
-            if !self.is_player_taking_turn(owner) { continue; }
-            if let Some(p) = self.find_power(owner, PowerId::Ambergris) {
-                if self.powers[p as usize].amount > 0 {
+            match self.extra_turn_sources[owner as usize].take() {
+                Some(ExtraTurnSource::Power(p)) => {
                     self.modify_power_instance(p, -1, None, None);
                 }
-            }
-            for r in 0..self.run.relics.len() {
-                self.relic_after_taking_extra_turn(r, owner);
+                Some(ExtraTurnSource::Relic(r)) => self.relic_after_taking_extra_turn(r, owner),
+                None => {}
             }
         }
     }

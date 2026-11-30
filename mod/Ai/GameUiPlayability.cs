@@ -15,7 +15,7 @@ public static class GameUiPlayability
     static readonly FieldInfo deferred = AccessTools.Field(typeof(CombatStateTracker), "_combatStateChangedDeferredTask");
     [ThreadStatic] static CardModel? updating;
 
-    internal static void Install(Harmony harmony)
+    internal static void Install(GamePatcher harmony)
     {
         harmony.Patch(AccessTools.Method(typeof(NHandCardHolder), nameof(NHandCardHolder.UpdateCard)),
             prefix: new HarmonyMethod(typeof(GameUiPlayability), nameof(BeforeUiUpdate)),

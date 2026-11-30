@@ -1,83 +1,60 @@
 use sts2_native_obs::*;
 use sts2_sim::{
-    run::{RunManager, RunOptions, RunPhase, RunAction, RunActionKind},
+    run::{RunManager, RunOptions, RunPhase, RunActionKind},
     tables::RelicId,
 };
 
+/// Walks `seed` to the Act 2 Ancient (floor 18): combats debug-won, rewards skipped,
+/// otherwise the first offered action. None when the run ends first.
+fn walk_to_floor_18(seed: u64) -> Option<RunManager> {
+    let mut run = RunManager::new(seed, RunOptions { ascension: 10, ..RunOptions::default() });
+    for _ in 0..2000 {
+        if run.run_ctx().total_floor == 18 && run.phase() == RunPhase::Event { return Some(run); }
+        if run.phase() == RunPhase::RunOver { return None; }
+        if run.phase() == RunPhase::Combat { run.debug_win_combat().ok()?; continue; }
+        let actions = run.available_actions();
+        let action = actions.iter().find(|a| matches!(a.kind, RunActionKind::SkipRewards
+            | RunActionKind::Skip | RunActionKind::LeaveShop)).or_else(|| actions.first())?.clone();
+        run.take_action(action).ok()?;
+    }
+    None
+}
+
 #[test]
-fn pael_pickup_selectors_retain_the_event_until_the_journaled_run_can_continue() {
-    // Native action slots from the three main-37a12fb3 A10 failure journals,
-    // ending with EventChoice("relic_2"). No state or inventory injection.
-    let journals: &[(u64, &[usize])] = &[
-        (20400155, &[
-            0,0,0,4,2,3,4,0,1,2,3,1,3,4,0,2,1,0,0,0,4,6,5,1,3,1,2,3,2,2,4,1,7,3,5,5,6,3,6,3,
-            2,1,3,1,3,4,3,2,2,2,0,2,3,3,1,1,2,2,4,1,1,0,0,0,7,0,7,9,3,5,4,6,3,5,1,1,3,3,4,0,
-            3,2,0,0,0,1,13,1,0,0,0,0,6,4,5,8,5,7,1,1,3,0,0,0,0,5,1,2,6,6,5,4,1,3,4,3,0,1,1,1,
-            0,2,3,1,0,0,0,10,11,2,12,11,11,11,11,11,14,0,1,2,1,1,2,6,1,1,5,7,1,0,3,2,1,1,1,1,1,8,
-            4,2,0,0,0,4,3,1,0,2,0,0,0,0,4,0,1,1,0,0,1,1,2,0,0,1,2,6,3,0,7,5,2,3,1,0,1,3,1,1,
-            0,1,4,4,2,2,0,0,1,
-        ]),
-        (20400507, &[
-            0,0,0,2,4,5,0,1,0,1,4,1,0,2,4,1,2,1,3,0,0,0,0,3,1,1,1,2,1,4,3,0,2,3,2,1,1,1,1,1,
-            2,2,2,1,2,0,1,2,4,0,2,1,5,2,2,4,3,1,2,4,2,2,0,0,3,2,2,2,1,3,3,2,1,1,2,1,1,2,2,3,
-            0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,1,0,2,3,2,2,1,2,1,0,1,1,2,0,2,3,1,3,3,0,2,0,
-            1,3,0,0,0,0,0,0,0,0,2,0,4,0,2,0,3,2,2,1,0,0,0,0,0,0,1,0,0,4,3,3,2,2,2,4,1,2,1,0,
-            1,0,0,2,2,7,10,4,1,2,2,2,1,5,5,3,0,3,3,1,1,0,4,1,2,1,1,2,1,3,3,0,3,0,0,0,0,0,0,0,
-            2,4,2,3,3,0,1,1,2,2,4,2,2,2,3,1,2,0,1,2,2,2,2,1,2,2,2,1,1,1,0,0,2,3,1,0,1,1,0,0,
-            0,0,1,
-        ]),
-        (20400646, &[
-            0,1,4,3,0,2,3,2,3,0,1,2,2,3,0,3,0,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,
-            3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,3,0,0,1,1,0,1,0,1,4,5,2,
-            4,4,3,5,0,1,2,4,0,2,2,0,1,0,0,11,7,14,0,4,1,4,2,3,5,3,3,4,0,0,0,0,3,4,1,3,2,5,3,3,
-            2,0,1,2,0,4,2,2,1,2,0,0,3,3,2,2,0,0,0,0,0,0,1,1,14,0,0,1,5,1,1,3,11,10,14,5,1,2,2,0,
-            0,3,1,1,1,0,2,0,0,0,0,4,5,2,14,0,0,0,4,1,0,0,1,1,1,1,1,2,3,4,0,3,1,3,2,2,1,0,0,2,
-            0,1,1,3,2,3,2,0,2,2,0,0,0,1,
-        ]),
-    ];
-    for &(seed, slots) in journals {
-        let mut run = RunManager::new(seed, RunOptions {
-            ascension: 10, saved_wongo_points: Some(0), ..RunOptions::default()
-        });
+fn pael_pickup_selectors_retain_the_event_until_the_run_can_continue() {
+    // 0.113 seeds whose Act 2 Ancient is Pael offering PaelsTooth / PaelsGrowth as relic_2.
+    // (The main-37a12fb3 slot journals this replaced were recorded on the 0.111 simulator's
+    // RNG and no longer reach Pael.) No state or inventory injection.
+    for seed in [20400004u64, 20400027] {
+        let mut run = walk_to_floor_18(seed).expect("seeded walk reaches the Act 2 Ancient");
+        assert_eq!(run.current_event_id(), Some("PAEL"), "{seed}");
+        let relic = run.observation_ancient_relic("relic_2");
+        assert!(matches!(relic, Some(RelicId::PaelsGrowth | RelicId::PaelsTooth)), "{seed}");
         let mut encoder = NativeEncoder::new();
         let mut obs = Box::new(NativeObsV1::new());
         let mut current = DecisionId { episode: seed, generation: 0, actor: 0 };
-        let mut relic = None;
-        for (tick, &slot) in slots.iter().enumerate() {
-            encoder.encode_solo(&run, current, &mut obs).unwrap();
-            let view=obs.view().unwrap();
-            // Old journals include failed TryToProcure clicks. Native policy
-            // legality now excludes those no-ops; preserve the recorded engine
-            // attempt without weakening the checked observation dispatcher.
-            if !view.candidates.sampleable(slot,view.candidate_len)
-                && view.candidates.action[slot]==ActionKind::BuyPotion {
-                let source=view.candidates.source[slot].index().unwrap();
-                assert_eq!(view.rows.kind[source],RowKind::Offer);
-                let index=usize::try_from(view.rows.integers[source][1]).unwrap();
-                let before=(run.run_ctx().gold,run.run_ctx().potions.clone());
-                let stock=|run:&RunManager|run.native_shop_offers()
-                    .filter(|o|matches!(o.kind,sts2_sim::run::NativeShopKind::Potion))
-                    .map(|o|(o.index,o.potion,o.price,o.sold)).collect::<Vec<_>>();
-                let before_stock=stock(&run);
-                let mut attempt=RunAction::new(RunActionKind::BuyPotion);attempt.index=Some(index);
-                run.take_action(attempt).unwrap();
-                assert_eq!((run.run_ctx().gold,run.run_ctx().potions.clone()),before);
-                assert_eq!(stock(&run),before_stock);
-                continue;
-            }
-            if tick + 1 == slots.len() {
-                assert_eq!(run.current_event_id(), Some("PAEL"), "{seed}");
-                assert_eq!(run.run_ctx().total_floor, 18, "{seed}");
-                let Command::Solo(SoloCommand::EventChoice { option }) =
-                    obs.binding(slot, current, 1).unwrap().command else { panic!("expected event choice"); };
-                assert_eq!(option, EventOptionId::PaelPageNameRelicIdEntry);
-                relic = run.observation_ancient_relic("relic_2");
-                assert!(matches!(relic, Some(RelicId::PaelsGrowth | RelicId::PaelsTooth)));
-                println!("{seed}@{}: PAEL {relic:?}", tick + 1);
-            }
-            encoder.dispatch_solo(&mut run, &mut current, &mut obs, slot)
-                .unwrap_or_else(|error|panic!("seed={seed} tick={tick} slot={slot}: {error:?}"));
-        }
+        encoder.encode_solo(&run, current, &mut obs).unwrap();
+        // The relic_2 option is the EventChoice whose dispatch obtains that relic.
+        let view = obs.view().unwrap();
+        let slot = (0..view.candidate_len).find(|&slot| view.candidates.sampleable(slot, view.candidate_len)
+            && obs.binding(slot, current, 1).unwrap().command
+                == Command::Solo(SoloCommand::EventChoice { option: EventOptionId::PaelPageNameRelicIdEntry })
+            && {
+                let (mut probe, mut decision) = (run.clone(), current);
+                let mut probe_encoder = NativeEncoder::new();
+                let mut probe_obs = Box::new(NativeObsV1::new());
+                probe_encoder.encode_solo(&probe, decision, &mut probe_obs).unwrap();
+                probe_encoder.dispatch_solo(&mut probe, &mut decision, &mut probe_obs, slot).unwrap();
+                probe.run_ctx().relics.iter().any(|r| Some(r.id) == relic)
+            }).expect("relic_2 option");
+        encoder.dispatch_solo(&mut run, &mut current, &mut obs, slot).unwrap();
+        pael_pickup_continues(seed, run, encoder, obs, current, relic);
+    }
+}
+
+fn pael_pickup_continues(seed: u64, mut run: RunManager, mut encoder: NativeEncoder,
+    mut obs: Box<NativeObsV1>, mut current: DecisionId, relic: Option<RelicId>) {
+    {
         // C# awaits the pickup's deck selection inside AncientEventModel.RelicOption.
         // Publishing that event-local selector must preserve its parent identity.
         encoder.encode_solo(&run, current, &mut obs).unwrap();

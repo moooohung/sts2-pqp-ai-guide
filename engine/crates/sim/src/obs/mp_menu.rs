@@ -36,7 +36,8 @@ pub fn mp_menu_decision_owner(run: &MpRun, after: Option<CId>) -> Option<CId> {
         MpPhase::Rewards => run.rewards.as_ref().and_then(|r| r.get(seat)).is_some_and(|r| !r.completed),
         MpPhase::Event => run.world.current_room == Some("ROOM_FULL_OF_CHEESE")
             && run.cheese_finished(seat) == Some(false),
-        MpPhase::Shop => true,
+        // A seat that proceeded from the merchant has only its map vote left (0.113.0).
+        MpPhase::Shop => !run.native_shop_proceeded(seat),
         _ => false,
     }).map(|seat| seat as CId)
 }

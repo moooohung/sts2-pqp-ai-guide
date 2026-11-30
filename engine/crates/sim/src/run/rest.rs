@@ -18,6 +18,8 @@ pub enum RestOptionKind {
     Hatch,
     /// Original multiplayer RestSiteOption.Generate inserts Mend after Smith.
     Mend,
+    Evolve,
+    Restore,
 }
 
 impl RestOptionKind {
@@ -25,9 +27,15 @@ impl RestOptionKind {
     pub const fn legacy_id(self) -> &'static str {
         match self { Self::Heal => "HEAL", Self::Smith => "SMITH", Self::Dig => "DIG",
             Self::Lift => "LIFT", Self::Cook => "COOK", Self::Clone => "CLONE",
-            Self::Kindle => "KINDLE", Self::Hatch => "HATCH", Self::Mend => "MEND" }
+            Self::Kindle => "KINDLE", Self::Hatch => "HATCH", Self::Mend => "MEND",
+            Self::Evolve => "EVOLVE", Self::Restore => "RESTORE" }
     }
 }
+
+/// CookRestSiteOption: `_cardsToRemove` = 2 and `_maxHpGain` = 5, shown in its description and granted by
+/// OnSelect's CreatureCmd.GainMaxHp (CookRestSiteOption.cs:15-29, :59).
+pub const COOK_CARDS_REMOVED: i32 = 2;
+pub const COOK_MAX_HP_GAIN: i32 = 5;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RestOption {
@@ -39,7 +47,7 @@ pub(super) struct RestOption {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct RestState {
-    pub options: ArrayVec<RestOption, 12>,
+    pub options: ArrayVec<RestOption, 16>,
 }
 
 fn has_relic(run: &RunCtx, id: RelicId) -> bool {
@@ -72,6 +80,11 @@ pub(super) fn upgradable_indices(run: &mut RunCtx) -> Vec<usize> {
 }
 
 pub(super) fn generate(state: &mut RestState, run: &mut RunCtx) {
+    // RegalPillow.AfterRoomEntered: Active in a rest site until its Owner's
+    // AfterRestSiteHeal. `flag1` = the Owner rest-site healed in this room.
+    for relic in run.owned_relics_mut(crate::combat::PLAYER).filter(|r| r.id == RelicId::RegalPillow) {
+        relic.flag1 = false;
+    }
     state.options.clear();
     let has_upgradable = !upgradable_indices(run).is_empty();
     state.options.push(RestOption {
@@ -89,11 +102,21 @@ pub(super) fn generate(state: &mut RestState, run: &mut RunCtx) {
 
     // Card hooks run before relic hooks and preserve deck order.
     for card in &run.deck {
-        if card.id == CardId::ByrdonisEgg {
+        if card.id == CardId::ByrdonisEgg
+            && !state.options.iter().any(|o| o.kind == RestOptionKind::Hatch) {
             state.options.push(RestOption {
                 kind: RestOptionKind::Hatch,
                 label: "Hatch",
                 description: "Hatch the egg",
+                enabled: true,
+            });
+        }
+        if card.enchantments.iter().any(|(id, _)| *id == EnchantmentId::Clone)
+            && !state.options.iter().any(|o| o.kind == RestOptionKind::Clone) {
+            state.options.push(RestOption {
+                kind: RestOptionKind::Clone,
+                label: "Clone",
+                description: "Duplicate all Clone-enchanted cards",
                 enabled: true,
             });
         }
@@ -123,21 +146,8 @@ pub(super) fn generate(state: &mut RestState, run: &mut RunCtx) {
                 Some(RestOption {
                     kind: RestOptionKind::Cook,
                     label: "Cook",
-                    description: "Remove 2 cards, gain 9 Max HP",
+                    description: "Remove 2 cards, gain 5 Max HP",
                     enabled: removable_indices(run).len() >= 2,
-                })
-            }
-            RelicId::PaelsGrowth
-                if !state
-                    .options
-                    .iter()
-                    .any(|o| o.kind == RestOptionKind::Clone) =>
-            {
-                Some(RestOption {
-                    kind: RestOptionKind::Clone,
-                    label: "Clone",
-                    description: "Duplicate all Clone-enchanted cards",
-                    enabled: true,
                 })
             }
             RelicId::PumpkinCandle => Some(RestOption {
@@ -146,6 +156,20 @@ pub(super) fn generate(state: &mut RestState, run: &mut RunCtx) {
                 description: "Kindle the Pumpkin Candle for 5 combats",
                 enabled: true,
             }),
+            RelicId::Byrdpip if evolve_offered(relic) => Some(RestOption {
+                kind: RestOptionKind::Evolve,
+                label: "Evolve",
+                description: "Evolve Byrdpip into Byrdine",
+                enabled: true,
+            }),
+            RelicId::Wuppy if !state.options.iter().any(|o| o.kind == RestOptionKind::Restore) => {
+                Some(RestOption {
+                    kind: RestOptionKind::Restore,
+                    label: "Restore",
+                    description: "Restore Wuppy to full HP",
+                    enabled: restore_option(&run.relics, crate::combat::PLAYER).unwrap_or(false),
+                })
+            }
             _ => None,
         };
         if let Some(option) = option {
@@ -154,11 +178,22 @@ pub(super) fn generate(state: &mut RestState, run: &mut RunCtx) {
     }
 }
 
-pub(super) fn option_index(state: &RestState, kind: RestOptionKind) -> Option<usize> {
+pub(super) fn option_index(state: &RestState, run: &RunCtx, kind: RestOptionKind) -> Option<usize> {
     state
         .options
         .iter()
-        .position(|option| option.enabled && option.kind == kind)
+        .position(|option| is_enabled(option, run) && option.kind == kind)
+}
+
+/// An option still offered whose RestSiteOption.IsEnabled holds now.
+/// CloneRestSiteOption.IsEnabled reads the deck live, so a Clone card that left
+/// the deck at this rest site (Miniature Tent's Cook) disables it.
+pub(super) fn is_enabled(option: &RestOption, run: &RunCtx) -> bool {
+    option.enabled && (option.kind != RestOptionKind::Clone || has_clone_card(&run.deck))
+}
+
+pub(super) fn has_clone_card(deck: &[crate::card::Card]) -> bool {
+    deck.iter().any(|card| card.enchantments.iter().any(|(id, _)| *id == EnchantmentId::Clone))
 }
 
 pub(super) fn disable_after_choice(state: &mut RestState, index: usize, keep_others: bool) {
@@ -184,6 +219,11 @@ pub(super) fn execute_heal(run: &mut RunCtx) -> i32 {
     let before = run.hp;
     run.hp = (run.hp + amount).min(run.max_hp);
     let healed = run.hp - before;
+    // Heal and Mend both fire Hook.AfterRestSiteHeal for the healed player
+    // (HealRestSiteOption.cs:106, MendRestSiteOption.cs:150): RegalPillow -> Normal.
+    for relic in run.owned_relics_mut(crate::combat::PLAYER).filter(|r| r.id == RelicId::RegalPillow) {
+        relic.flag1 = true;
+    }
     if has_relic(run, RelicId::StoneHumidifier) {
         run.max_hp += 5;
         run.hp += 5;
@@ -215,6 +255,55 @@ pub(super) fn execute_kindle(run: &mut RunCtx) -> bool {
         return true;
     }
     false
+}
+
+/// Byrdpip.TryModifyRestSiteOptions: owner's SwoopsPlayed (counter) reached six.
+pub(crate) fn evolve_offered(relic: &crate::relic::Relic) -> bool {
+    relic.id == RelicId::Byrdpip && relic.counter >= 6
+}
+
+/// Wuppy.TryModifyRestSiteOptions adds one Restore; IsEnabled reads the
+/// owner's FIRST Wuppy (current `counter` < max `counter2`), not any Wuppy.
+pub(crate) fn restore_option(relics: &[crate::relic::Relic], owner: crate::card::CId) -> Option<bool> {
+    relics.iter().find(|r| r.owner == owner && r.id == RelicId::Wuppy)
+        .map(|first| first.counter < first.counter2)
+}
+
+pub(crate) fn execute_restore(relics: &mut [crate::relic::Relic], owner: crate::card::CId) {
+    for relic in relics.iter_mut().filter(|r| r.owner == owner && r.id == RelicId::Wuppy) {
+        relic.counter = relic.counter2;
+    }
+}
+
+pub(crate) fn execute_evolve(run: &mut RunCtx, owner: crate::card::CId) -> Result<bool, &'static str> {
+    let Some(index) = run.relics.iter().position(|r| r.owner == owner && r.id == RelicId::Byrdpip) else {
+        return Ok(false);
+    };
+    let mut replacement = crate::relic::Relic::new(RelicId::Byrdine);
+    replacement.owner = owner;
+    replacement.floor_added_to_deck = run.total_floor;
+    // RelicCmd.Replace obtains Byrdine at the removed Byrdpip's inventory slot.
+    run.relics[index] = replacement;
+    let originals: Vec<_> = run.deck.iter()
+        .filter(|c| c.owner == owner && c.id == CardId::ByrdSwoop)
+        .map(|c| (c.instance_id, c.upgraded)).collect();
+    for (instance_id, upgraded) in originals {
+        let id = run.new_card_id();
+        let mut card = crate::card::Card::from_factory(CardId::GodByrdCard, upgraded, id)
+            .ok_or("0.113 God Byrd evaluated definition pending")?;
+        card.owner = owner;
+        let pos = run.deck.iter().position(|c| c.instance_id == instance_id)
+            .ok_or("Byrd Swoop missing")?;
+        run.remove_run_deck_card(pos);
+        let relics: Vec<_> = run.owned_relics(owner).filter(|r| r.enabled).map(|r| r.id).collect();
+        for relic in relics {
+            super::manager::RunManager::modify_inventory_card(run, &mut card, relic)?;
+        }
+        card.floor_added_to_deck = Some(run.total_floor);
+        run.deck.push(card);
+        run.after_run_deck_entry_for(owner, run.deck.len() - 1);
+    }
+    Ok(true)
 }
 
 pub(super) fn execute_clone(run: &mut RunCtx) -> usize {

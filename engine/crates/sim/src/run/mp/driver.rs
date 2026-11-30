@@ -39,13 +39,16 @@ pub enum MpPhase { Neow, Map, Combat, Rewards, Event, Shop, RestSite, Treasure, 
 /// never construct one independent solo manager for each player.
 #[derive(Clone, Debug)]
 pub struct MpRun {
+    pub(super) fake_multiplayer_local_seat: Option<usize>,
     queue_enabled: bool,
     queue_recording: bool,
+    pub(super) limit_card_reward_reopens: bool,
     next_queue_combat: u64,
     pub queue_events: Vec<crate::action_queue::RunQueueEvent>,
     pub roster: MpRoster,
     pub world: MpWorld,
     pub phase: MpPhase,
+    pub(super) full_run_victory: bool,
     pub voting: MapVoting,
     pub neow: Vec<[RelicId; 3]>,
     pub neow_rngs: Vec<crate::rng::Rng>,
@@ -85,18 +88,29 @@ pub struct MpRun {
     pub(super) event_potion_rewards: Vec<Option<[Option<crate::tables::PotionId>; 3]>>,
     pub(super) event_done: Vec<bool>,
     pub(super) event_cursor: usize,
+    pub(super) visited_event_ids: Vec<crate::identity::EventId>,
     pub(super) events: Vec<Option<super::super::events::EventState>>,
+    /// EventModel.SetEventFinished keeps the seat's event (its Rng, no options)
+    /// in the EventRoom until the next room; `events` holds only live pages.
+    pub(super) finished_events: Vec<Option<super::super::events::EventState>>,
     pub(super) native_event: Option<crate::identity::EventId>,
     pub(super) punch_off_owners: Vec<usize>,
+    /// The last finished combat's `Combat::enemy_turn_start`, kept for the trainer's
+    /// auxiliary target once the combat itself is dropped at reward generation.
+    last_enemy_turn_start: Option<(i32, i32, i32)>,
     pub(super) shared_event_votes: Vec<Option<usize>>,
     pub(super) shared_event_selection_rng: crate::rng::Rng,
     pub(super) unknown_odds: [f32; 4],
     pub(super) shops: Vec<super::super::shop::ShopState>,
+    pub(super) shop_proceeded: Vec<bool>,
     pub(super) merchant_pickups: Vec<Option<super::merchant_pickups::MerchantPickup>>,
     pub(super) rest_sites: Vec<super::rest_site::SeatRest>,
     pub treasure_relics: Vec<RelicId>,
     pub(super) treasure_votes: Vec<Option<Option<usize>>>,
     pub(super) treasure_opened: Vec<bool>,
+    pub(super) blitz_treasure: bool,
+    pub(super) treasure_round: usize,
+    pub(super) buffered_treasure_votes: Vec<(usize, Option<usize>, usize)>,
 }
 
 impl MpRun {
@@ -110,7 +124,13 @@ impl MpRun {
     }
 
     pub fn new(seed: &str, specs: &[PlayerSpec], ascension: i32) -> Result<Self, &'static str> {
-        let mut roster = MpRoster::new(seed, specs)?;
+        Self::new_with_roster(seed, specs, MpRoster::new(seed, specs)?, ascension)
+    }
+
+    /// RunState.CreateForNewRun over players already created by Player.CreateForNewRun
+    /// (`MpRoster::new`), for callers that adjust those players first.
+    pub fn new_with_roster(seed: &str, specs: &[PlayerSpec], mut roster: MpRoster, ascension: i32)
+        -> Result<Self, &'static str> {
         let world = MpWorld::new(seed, &mut roster, ascension)?;
         let (neow, neow_rngs) = roster.neow_events(seed).into_iter().unzip();
         let (col, row) = world.run.coord.unwrap();
@@ -136,8 +156,8 @@ impl MpRun {
         let seen_relics = roster.players().iter().flat_map(|p| p.relics.iter().map(|r| r.id)).collect();
         let shared_event_selection_rng=crate::rng::Rng::named(world.run.rngs.seed,"event_synchronizer");
         voting.before_map_generated();
-        Self { queue_enabled:true, queue_recording:false, next_queue_combat:0, queue_events:Vec::new(),
-            roster, world, neow, neow_rngs, voting, phase: MpPhase::Neow,
+        Self { fake_multiplayer_local_seat:None, queue_enabled:true, queue_recording:false, limit_card_reward_reopens:false, next_queue_combat:0, queue_events:Vec::new(),
+            roster, world, neow, neow_rngs, voting, phase: MpPhase::Neow, full_run_victory: false,
             neow_cards: vec![None; specs.len()], neow_card_queues: vec![Vec::new(); specs.len()],
             neow_card_sources: vec![None; specs.len()], neow_potion_rewards: vec![None; specs.len()],
             scroll_box_bundles: vec![None; specs.len()],
@@ -157,12 +177,13 @@ impl MpRun {
             event_done: vec![false; specs.len()],
             // C# RunManager.EnterRoom marks Neow's EventRoom visited even
             // though it came from an Ancient map point, advancing RoomSet.eventsVisited.
-            event_cursor: 1, events: vec![None; specs.len()], native_event: None, punch_off_owners: Vec::new(),
+            event_cursor: 1, visited_event_ids: Vec::new(), events: vec![None; specs.len()], finished_events: vec![None; specs.len()], native_event: None, punch_off_owners: Vec::new(), last_enemy_turn_start: None,
             shared_event_votes: vec![None;specs.len()], shared_event_selection_rng,
-            unknown_odds: [0.1, -1.0, 0.02, 0.03], shops: Vec::new(),
+            unknown_odds: [0.1, -1.0, 0.02, 0.03], shops: Vec::new(), shop_proceeded:vec![false;specs.len()],
             merchant_pickups:vec![None;specs.len()],
             rest_sites: Vec::new(), treasure_relics: Vec::new(),
-            treasure_votes: vec![None; specs.len()], treasure_opened: vec![false; specs.len()] }
+            treasure_votes: vec![None; specs.len()], treasure_opened: vec![false; specs.len()],
+            blitz_treasure: false, treasure_round: 0, buffered_treasure_votes: Vec::new() }
     }
 
     pub fn seed_progress_discovered_potions<I>(&mut self, potions: I)
@@ -237,6 +258,16 @@ impl MpRun {
     }
 
     pub fn select_neow_card(&mut self, net_id: u64, seat: usize, index: Option<usize>) -> Result<(), &'static str> {
+        self.select_neow_card_inner(net_id, seat, index)
+    }
+
+    /// The owner's open Neow-pickup CardReward followed by its queued ones.
+    pub fn neow_card_rewards(&self, seat: usize) -> Vec<&[Card]> {
+        self.neow_cards[seat].iter().map(Vec::as_slice)
+            .chain(self.neow_card_queues[seat].iter().map(Vec::as_slice)).collect()
+    }
+
+    fn select_neow_card_inner(&mut self, net_id: u64, seat: usize, index: Option<usize>) -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Neow { return Err("not at Neow card choice"); }
         let mut next = self.clone();
@@ -297,9 +328,12 @@ impl MpRun {
 
     fn vote_inner(&mut self, net_id: u64, seat: usize, destination: Coord) -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
-        if self.phase != MpPhase::Map { return Err("not at map vote"); }
-        if (0..self.roster.players().len()).any(|seat| self.owner_pickup_pending(seat)) {
-            return Err("owner pickup choice pending");
+        // A seat that proceeded from the rest site has its map open with travel enabled
+        // (NRestSiteRoom.ShowProceedButton -> NMapScreen.SetTravelEnabled, OnProceedButtonReleased
+        // -> NMapScreen.Open, NRestSiteRoom.cs:458-469) while teammates still choose; the travel
+        // needs every seat's vote (MapSelectionSynchronizer.cs:72), so it resolves only on the map.
+        if !self.native_map_open(seat) {
+            return Err(if self.phase == MpPhase::Map { "owner pickup choice pending" } else { "not at map vote" });
         }
         let source = self.world.run.coord.map(|(col,row)|Coord::new(col,row))
             .unwrap_or(self.world.map.points[self.world.map.start as usize].coord);
@@ -337,8 +371,12 @@ impl MpRun {
                 crate::tables::MapPointType::Monster => self.enter_monster()?,
                 crate::tables::MapPointType::Elite => self.enter_elite()?,
                 crate::tables::MapPointType::Boss => self.enter_boss()?,
-                _ => return self.enter_noncombat(kind, coord),
+                _ => self.enter_noncombat(kind, coord)?,
             }
+            // EnterMapPointInternal ends with AfterMapLocationChanged once the room is entered
+            // (RunManager.cs:753, 1206-1210): MapSelectionSynchronizer.OnLocationChanged clears
+            // the votes. Votes cast later from that room's map (a proceeded rest seat) are kept.
+            self.voting.on_location_changed(self.world.run.act_index as usize, coord);
         }
         Ok(())
     }
@@ -354,6 +392,7 @@ impl MpRun {
         self.world.room_id = Some(0);
         self.world.run.room_type = RoomType::Monster;
         self.phase = MpPhase::Combat;
+        self.mark_combat_procured_potions_seen();
         Ok(())
     }
 
@@ -368,6 +407,7 @@ impl MpRun {
         self.world.room_id = Some(0);
         self.world.run.room_type = RoomType::Elite;
         self.phase = MpPhase::Combat;
+        self.mark_combat_procured_potions_seen();
         Ok(())
     }
 
@@ -386,16 +426,24 @@ impl MpRun {
         self.world.room_id = Some(0);
         self.world.run.room_type = RoomType::Boss;
         self.phase = MpPhase::Combat;
+        self.mark_combat_procured_potions_seen();
         Ok(())
     }
 
     pub fn combat(&self) -> Option<&Combat> { self.combat.as_ref() }
+    /// `Combat::enemy_turn_start` of the current combat, or of the last finished one.
+    pub fn enemy_turn_start(&self) -> Option<(i32, i32, i32)> {
+        self.combat.as_ref().map_or(self.last_enemy_turn_start, |c| c.enemy_turn_start)
+    }
     pub fn combat_mut(&mut self) -> Option<&mut Combat> { self.combat.as_mut() }
     pub fn record_replay_combat(&mut self, recorder: &crate::between::Recorder) {
         if let Some(combat) = &mut self.combat { recorder.record_combat(combat); }
     }
     pub fn enable_legacy_replay_adapter(&mut self) { self.queue_enabled=false; }
+    pub fn queues_player_actions(&self) -> bool { self.queue_enabled }
     pub fn enable_queue_recording(&mut self) {self.queue_recording=true;}
+    /// Training-only limit the original game does not have: crate::run::TRAINING_CARD_REWARD_REOPENS.
+    pub fn limit_card_reward_reopens(&mut self) {self.limit_card_reward_reopens=true;}
     pub fn synchronize_combat_queue(&mut self)->Result<bool,&'static str>{
         let mut changed=false;
         if self.phase==MpPhase::Combat && self.queue_enabled {
@@ -455,7 +503,10 @@ impl MpRun {
             memo.insert(index, score);
             score
         }
-        let (col, row) = self.world.run.coord.ok_or("map location missing")?;
+        // After advance_act there is no coord: the party first votes the StartingMapPoint.
+        let Some((col, row)) = self.world.run.coord else {
+            return Ok(self.world.map.points[self.world.map.start as usize].coord);
+        };
         let point = self.world.map.point(Coord::new(col, row)).ok_or("map point missing")?;
         let mut memo = std::collections::HashMap::new();
         point.children.iter().copied().max_by(|a, b| {
@@ -523,25 +574,25 @@ impl MpRun {
             }
         }
         let c = self.combat.take().ok_or("combat missing")?;
+        self.last_enemy_turn_start = c.enemy_turn_start;
         let proportion = c.gold_proportion();
         self.world.run = self.roster.leave_combat(c)?;
-        // RewardsSet.WithRewardsFromRoom returns before ordinary rewards AND
-        // extras for the final act's boss. EnterNextAct then enters TheArchitect.
-        if self.world.run.room_type==RoomType::Boss
-            && self.world.run.act_index as usize+1>=self.world.act_defs.len() {
-            self.rewards=Some(vec![super::PlayerRewards::default();self.roster.players().len()]);
-            return Ok(());
-        }
+        // WithRewardsFromRoom skips GenerateRewardsFor at the final act's bosses.
+        // CombatRoom.ExtraRewards and subsequent reward hooks still run for each owner.
+        let final_act_boss = self.world.run.room_type == RoomType::Boss
+            && self.world.run.act_index as usize + 1 == self.world.act_defs.len();
         let mut next_id = self.roster.next_card_id;
         let mut rewards = Vec::new();
         for seat in 0..self.roster.players().len() {
             if let Some((tier, timed_out)) = dummy {
                 rewards.push(self.dummy_rewards(seat, tier, timed_out)?);
                 next_id = self.roster.next_card_id;
+            } else if final_act_boss {
+                rewards.push(super::PlayerRewards::default());
             } else {
-            rewards.push(super::rewards::generate(self.roster.player_mut(seat).unwrap(), seat as u8,
-                self.world.run.ascension, self.world.run.act_index, &mut next_id, proportion,
-                self.world.run.room_type,&mut self.world.run.rngs.niche)?);
+                rewards.push(super::rewards::generate(self.roster.player_mut(seat).unwrap(), seat as u8,
+                    self.world.run.ascension, self.world.run.act_index, &mut next_id, proportion,
+                    self.world.run.room_type,&mut self.world.run.rngs.niche)?);
             }
             rewards[seat].special_cards=std::mem::take(&mut special_cards[seat]);
             // GenerateRewardsFor builds the ordinary elite RelicReward before
@@ -551,6 +602,7 @@ impl MpRun {
                 rewards[seat].extra_relics.push(Some(relic));
             }
             let mut has_gold=false;
+            let mut extra_card_rooms=Vec::new();
             for extra in &extras {
                 match extra {
                     crate::combat::EndReward::Gold{owner,amount} if *owner as usize==seat => {
@@ -561,8 +613,9 @@ impl MpRun {
                     }
                     crate::combat::EndReward::Card{owner,room} if *owner as usize==seat => {
                         let cards=super::rewards::generate_card_reward(self.roster.player_mut(seat).unwrap(),
-                            seat as u8,self.world.run.ascension,self.world.run.act_index,&mut next_id,3,*room,&mut self.world.run.rngs.niche)?;
+                            seat as u8,self.world.run.ascension,self.world.run.act_index,&mut next_id,3,*room,&mut self.world.run.rngs.niche,true)?;
                         rewards[seat].extra_cards.push(Some(cards));
+                        extra_card_rooms.push(*room);
                     }
                     crate::combat::EndReward::CardRemoval{owner} if *owner as usize==seat => {
                         rewards[seat].card_removals.push(false);
@@ -576,16 +629,36 @@ impl MpRun {
                 self.roster.player_mut(seat).unwrap().rngs.rewards.next_int(amount,amount);
                 rewards[seat].gold.push(legacy_gold[seat]);
             }
+            // PrayerWheel.TryModifyRewards (PrayerWheel.cs:14-25): the owner's Monster rooms get
+            // one more 3-card CardReward, populated after the hooks and before Driftwood's late one.
+            if dummy.is_none() && self.world.run.room_type == RoomType::Monster {
+                let wheels=self.roster.players()[seat].relics.iter()
+                    .filter(|r| r.enabled && r.id == RelicId::PrayerWheel).count();
+                for _ in 0..wheels {
+                    let cards=super::rewards::generate_card_reward(self.roster.player_mut(seat).unwrap(),
+                        seat as u8,self.world.run.ascension,self.world.run.act_index,&mut next_id,3,
+                        RoomType::Monster,&mut self.world.run.rngs.niche,true)?;
+                    rewards[seat].extra_cards.push(Some(cards));
+                    extra_card_rooms.push(RoomType::Monster);
+                }
+            }
+            self.driftwood_card_rerolls(seat,&mut rewards[seat],&extra_card_rooms);
+            // ModifyRewards runs after the room's extra rewards have been populated.
+            if !final_act_boss && dummy.is_none() {
+                rewards[seat].gold.extend(self.roster.players()[seat].relics.iter()
+                    .filter(|r| r.enabled && r.id == RelicId::AmethystAubergine).map(|_| 15));
+            }
         }
         // WongosMysteryTicket.TryModifyRewards runs after AfterCombatEnd has
         // incremented CombatsFinished. Its three owner-local rewards are
         // populated independently, then AfterModifyingRewards disables it.
         for owner in 0..self.roster.players().len() {
             let tickets:Vec<_>=self.roster.player(owner).unwrap().relics.iter().enumerate()
-                .filter_map(|(i,r)|(r.id==RelicId::WongosMysteryTicket&&r.counter>=5&&!r.flag1).then_some(i))
+                .filter_map(|(i,r)|(r.id==RelicId::WongosMysteryTicket
+                    &&r.counter>=crate::run::event_vars::welcome_to_wongos::MYSTERY_BOX_COMBAT_COUNT&&!r.flag1).then_some(i))
                 .collect();
             for index in tickets {
-                for _ in 0..3 {
+                for _ in 0..crate::run::event_vars::welcome_to_wongos::MYSTERY_BOX_RELIC_COUNT {
                     let relic=self.pull_event_relic_from_front(owner)?;
                     rewards[owner].extra_relics.push(Some(relic));
                 }
@@ -616,6 +689,13 @@ impl MpRun {
             rewards[owner].extra_potions.push(Some(potion));
         }
         self.punch_off_owners.clear();
+        // LastingCandy.BeforeCombatRewardOffered (LastingCandy.cs:151-167): once per owner
+        // rewards set that holds a CardReward (a SpecialCardReward is not one).
+        for (seat, reward) in rewards.iter().enumerate() {
+            if reward.cards.is_empty() && reward.extra_cards.is_empty() { continue; }
+            for relic in self.roster.player_mut(seat).unwrap().relics.iter_mut()
+                .filter(|r| r.enabled && r.id == RelicId::LastingCandy) { relic.counter += 1; }
+        }
         self.roster.next_card_id = next_id;
         self.world.run.extra_gold_reward=0;
         self.rewards = Some(rewards);
@@ -626,14 +706,15 @@ impl MpRun {
         -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Rewards { return Err("not at rewards"); }
-        let id = self.rewards.as_ref().ok_or("rewards not offered")?
-            .get(seat).ok_or("invalid reward owner")?
+        let id = self.reward_buttons(seat)?
             .extra_relics.get(index).copied().flatten()
             .ok_or("extra relic reward unavailable")?;
         let mut next = self.clone();
+        let obtained = next.roster.player(seat).ok_or("invalid reward owner")?.relics.len();
         next.roster.obtain_inventory_relic(&mut next.world.run, seat, id)?;
         next.record_relic_seen(seat, id);
         next.rewards.as_mut().unwrap()[seat].extra_relics[index] = None;
+        next.after_reward_relic_obtained(seat, obtained)?;
         *self = next;
         Ok(())
     }
@@ -644,8 +725,7 @@ impl MpRun {
         -> Result<(), &'static str> {
         self.roster.actor(net_id,seat)?;
         if self.phase!=MpPhase::Rewards {return Err("not at rewards");}
-        let reward=self.rewards.as_ref().and_then(|rows|rows.get(seat))
-            .ok_or("rewards not offered")?;
+        let reward=self.reward_buttons(seat)?;
         let index=(0..reward.special_cards.len()).find(|&index|
             reward.special_card_reward_index(index)==Some(reward_index))
             .ok_or("special-card reward unavailable")?;
@@ -661,8 +741,7 @@ impl MpRun {
         -> Result<bool, &'static str> {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Rewards { return Err("not at rewards"); }
-        let potion = self.rewards.as_ref().ok_or("rewards not offered")?
-            .get(seat).ok_or("invalid reward owner")?
+        let potion = self.reward_buttons(seat)?
             .extra_potions.get(index).copied().flatten()
             .ok_or("extra potion reward unavailable")?;
         let mut next = self.clone();
@@ -690,6 +769,7 @@ impl MpRun {
     pub fn take_potion_reward(&mut self, net_id: u64, seat: usize) -> Result<bool, &'static str> {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Rewards { return Err("not at rewards"); }
+        self.reward_buttons(seat)?;
         let reward = self.rewards.as_mut().ok_or("rewards not offered")?
             .get_mut(seat).ok_or("invalid reward owner")?;
         if reward.completed || reward.potion_taken { return Err("potion reward already completed"); }
@@ -713,20 +793,32 @@ impl MpRun {
     /// PotionCmd.Discard: combat owns the live inventory until carryback;
     /// outside combat an owner can free a slot for a retained PotionReward.
     fn event_potion_inventory_locked(&self,seat:usize)->bool {
-        // Both original events set Owner.CanUseOrRemovePotions=false until
-        // their owner-local OnEventFinished callback, not the shared barrier.
+        // OnEventFinished unlocks this owner while peers may still be on the trade page.
         !self.native_event_finished(seat) && self.events[seat].as_ref()
-            .is_some_and(|event|event.id==EventId::StoneOfAllTime || event.id==EventId::TheFutureOfPotions)
+            .is_some_and(|event| matches!(event.id,
+                EventId::StoneOfAllTime | EventId::TheFutureOfPotions | EventId::RanwidTheElder))
     }
     pub fn can_discard_potion(&self,net_id:u64,seat:usize,slot:usize)->bool{
         if self.roster.actor(net_id,seat).is_err(){return false;}
         if self.phase==MpPhase::Combat{
             return self.combat.as_ref().is_some_and(|c|c.can_discard_potion_for_player(seat as u8,slot));
         }
-        matches!(self.phase,MpPhase::Neow|MpPhase::Map|MpPhase::Rewards|MpPhase::Event)
-            &&self.combat.is_none()
+        self.run_potion_inventory_available()
             &&!self.event_potion_inventory_locked(seat)
             &&self.roster.player(seat).unwrap().potions.get(slot).is_some_and(Option::is_some)
+    }
+
+    fn run_potion_inventory_available(&self) -> bool {
+        !matches!(self.phase, MpPhase::RunOver | MpPhase::Combat)
+            && (self.combat.is_none() || self.phase == MpPhase::Event)
+    }
+
+    pub fn can_use_run_potion(&self, net_id: u64, seat: usize, slot: usize) -> bool {
+        if !self.run_potion_inventory_available() || !self.can_discard_potion(net_id, seat, slot) { return false; }
+        let player = &self.roster.players()[seat];
+        let potion = player.potions[slot].unwrap();
+        player.hp > 0 && crate::tables::POTION_INFO[potion.index()].usage == crate::tables::PotionUsageType::AnyTime
+            && (potion != PotionId::Foulpotion || self.phase == MpPhase::Shop && !self.native_shop_proceeded(seat))
     }
 
     pub fn discard_potion(&mut self, net_id: u64, seat: usize, slot: usize) -> Result<(), &'static str> {
@@ -735,12 +827,9 @@ impl MpRun {
             self.combat.as_mut().ok_or("combat missing")?.discard_potion_for_player(seat as u8,slot)?;
             return Ok(());
         }
-        if !matches!(self.phase, MpPhase::Neow | MpPhase::Map | MpPhase::Rewards | MpPhase::Event) {
+        if !self.run_potion_inventory_available() {
             return Err("not at run potion inventory");
         }
-        // EventModel's CombatStateForLayout is presentation-only. Potion
-        // inventory still belongs to the run until Fight starts combat.
-        if self.combat.is_some() && self.phase != MpPhase::Event { return Err("combat carryback pending"); }
         if self.event_potion_inventory_locked(seat) {
             return Err("event locks owner potion inventory");
         }
@@ -753,58 +842,84 @@ impl MpRun {
         Ok(())
     }
 
-    /// CardReward.OnSelect -> CardPileCmd.Add, using the recipient's retained
-    /// offer. Acceptance does not reroll offers or advance any player's RNG.
+    /// A card picked on the card screen: CardReward.OnSelect -> CardPileCmd.Add, using the
+    /// recipient's retained offer. Acceptance does not reroll offers or advance any RNG.
     pub fn take_card_reward(&mut self, net_id: u64, seat: usize, index: usize) -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
+        if let Some(super::RewardOverlay::ExtraCard(reward)) = self.rewards.as_ref().filter(|_| self.phase == MpPhase::Rewards)
+            .and_then(|r| r.get(seat)).and_then(|r| r.overlay) {
+            let card = self.open_card_screen(seat).and_then(|cards| cards.get(index)).cloned().ok_or("invalid reward card index")?;
+            let mut next = self.clone();
+            super::cards::add(&mut next.roster, &mut next.world.run, seat, card)?;
+            let row = &mut next.rewards.as_mut().unwrap()[seat];
+            row.extra_cards[reward] = None;
+            row.overlay = None;
+            *self = next;
+            return Ok(());
+        }
         let reward = self.active_card_reward(seat)?;
         if reward.completed || reward.card_taken { return Err("card reward already completed"); }
         let card = reward.cards.get(index).cloned().ok_or("invalid reward card index")?;
+        let open = reward.overlay == Some(super::RewardOverlay::Card);
         // Acquisition hooks may fail. Retain the offer and all inventories/RNGs
         // unchanged on refusal, including shared template allocation state.
         let mut next = self.clone();
+        // A recorded pick carries its OpenReward (PolicyMpRunOracle plans, human_replay
+        // folds); the encoder publishes picks only on an open card screen.
+        if next.phase == MpPhase::Rewards && !open { next.open_card_reward(net_id, seat)?; }
         super::cards::add(&mut next.roster, &mut next.world.run, seat, card)?;
-        next.active_card_reward_mut(seat)?.card_taken = true;
+        let reward = next.active_card_reward_mut(seat)?;
+        reward.card_taken = true;
+        reward.overlay = None;
         *self = next;
         Ok(())
     }
 
-    pub fn take_extra_card_reward(&mut self, net_id:u64, seat:usize, reward:usize, index:usize)
+    /// GoldReward.OnSelect for one reward button: PlayerCmd.GainGold for the
+    /// owner when claimed, so a relic claimed first (BowlerHat) modifies it.
+    pub fn take_gold_reward(&mut self, net_id: u64, seat: usize, index: usize)
         -> Result<(), &'static str> {
-        self.roster.actor(net_id,seat)?;
-        if self.phase!=MpPhase::Rewards {return Err("not at rewards");}
-        let card=self.rewards.as_ref().and_then(|rows|rows.get(seat))
-            .and_then(|row|row.extra_cards.get(reward)).and_then(Option::as_ref)
-            .and_then(|cards|cards.get(index)).cloned().ok_or("extra card reward unavailable")?;
-        let mut next=self.clone();
-        super::cards::add(&mut next.roster,&mut next.world.run,seat,card)?;
-        next.rewards.as_mut().unwrap()[seat].extra_cards[reward]=None;
-        *self=next;
+        self.roster.actor(net_id, seat)?;
+        if self.phase != MpPhase::Rewards { return Err("not at rewards"); }
+        self.reward_buttons(seat)?;
+        let amount = self.rewards.as_mut().ok_or("rewards not offered")?
+            .get_mut(seat).ok_or("invalid reward owner")?.claim_gold(index)?;
+        self.roster.player_mut(seat).unwrap().gain_gold(&self.world.run, amount);
         Ok(())
     }
 
-    pub fn take_gold_skip_remaining_rewards(&mut self, net_id: u64, seat: usize)
-        -> Result<(), &'static str> {
+    /// NRewardsScreen proceed (NRewardsScreen.cs:459 ProceedFromTerminalRewardsScreen):
+    /// leaving the room runs RewardsSetSynchronizer.BeforeLeavingRoom (RunManager.cs:970)
+    /// -> SkipRewardsSet -> OnSkipped for every unselected reward. GoldReward keeps the
+    /// empty Reward.OnSkipped (Reward.cs:78), so unclaimed gold is forfeited.
+    pub fn proceed_rewards(&mut self, net_id: u64, seat: usize) -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
+        if self.phase != MpPhase::Rewards { return Err("not at rewards"); }
+        self.reward_buttons(seat)?;
         let reward = self.rewards.as_mut().ok_or("rewards not offered")?.get_mut(seat).ok_or("invalid reward owner")?;
         if reward.completed { return Err("rewards already completed"); }
-        if !reward.gold_taken {
-            // Each GoldReward invokes GainGold independently (rounding and
-            // AfterGoldGained), not once for the sum of all reward entries.
-            for &amount in &reward.gold{
-                self.roster.player_mut(seat).unwrap().gain_gold(&self.world.run,amount);
-            }
-            reward.gold_taken = true;
-        }
         reward.completed = true;
         if self.rewards.as_ref().unwrap().iter().all(|r| r.completed) {
             self.phase = MpPhase::Map;
-            if let Some((col,row))=self.world.run.coord {
-                self.voting.on_location_changed(self.world.run.act_index as usize,Coord::new(col,row));
-            }
             self.rewards = None;
         }
         Ok(())
+    }
+
+    /// A recorded reward tail of two game actions: every still-unclaimed GoldReward
+    /// button in order (each its own GainGold), then proceed. Original-DLL plans
+    /// (PolicyMpRunOracle `take_gold_skip_remaining_rewards` selects the gold before
+    /// skipping) and human_replay's gold fold are replayed through it; the policy sees
+    /// `take_gold_reward` and `proceed_rewards` as separate choices.
+    pub fn take_gold_skip_remaining_rewards(&mut self, net_id: u64, seat: usize)
+        -> Result<(), &'static str> {
+        self.roster.actor(net_id, seat)?;
+        if self.phase != MpPhase::Rewards { return Err("not at rewards"); }
+        let reward = self.rewards.as_ref().ok_or("rewards not offered")?.get(seat).ok_or("invalid reward owner")?;
+        if reward.completed { return Err("rewards already completed"); }
+        let unclaimed: Vec<_> = reward.unclaimed_gold().map(|(index, _)| index).collect();
+        for index in unclaimed { self.take_gold_reward(net_id, seat, index)?; }
+        self.proceed_rewards(net_id, seat)
     }
 
     /// PlayerCmd.EndTurn marks one seat ready; every living participant must
@@ -840,7 +955,6 @@ impl MpRun {
     /// transition explicit preserves the existing act-terminal replay boundary.
     pub fn advance_act(&mut self) -> Result<(), &'static str> {
         if self.phase != MpPhase::Map { return Err("not at act transition"); }
-        let coordinate_free=self.world.run.coord.is_none();
         if let Some((col,row))=self.world.run.coord {
             let point=self.world.map.point(Coord::new(col,row)).ok_or("act transition point missing")?;
             if point.point_type!=crate::tables::MapPointType::Boss||!point.children.is_empty(){
@@ -856,10 +970,10 @@ impl MpRun {
         }
         let next = current + 1;
         self.set_act_internal(next)?;
-        if coordinate_free {
-            self.world.run.coord=None;
-            self.world.room_id=Some(0); // EnterAct's MapRoom, AbstractRoom.Enter.
-        }
+        // RunManager.EnterAct (act > 0, not Blitz): EnterRoomInternal(new MapRoom()) with no
+        // map coord; the party then votes the StartingMapPoint (the Ancient) as floor 1.
+        self.world.run.coord=None;
+        self.world.room_id=Some(0); // MapRoom.Enter.
         Ok(())
     }
 
@@ -885,8 +999,8 @@ impl MpRun {
         self.world.encounters = self.world.encounters_by_act[next].clone();
         let start = self.world.map.points[self.world.map.start as usize].coord;
         self.world.run.act_index = next as i32;
+        // SetActInternal -> ClearVisitedMapCoordsDebug: the start is visited only once entered.
         self.world.run.coord = Some((start.col, start.row));
-        self.world.visited.push((next as i32, start));
         self.world.run.room_type = RoomType::Event;
         self.world.act_floor = 0;
         self.world.current_room = None;
@@ -965,7 +1079,38 @@ impl MpRun {
     pub fn use_potion(&mut self, net_id: u64, seat: usize, slot: usize, target: Option<usize>)
         -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
-        if self.phase != MpPhase::Combat { return Err("not in combat"); }
+        if self.phase != MpPhase::Combat {
+            // NPotionHolder.CanThrowAtAlly only opens targeting during combat.
+            if target.is_some() || !self.can_use_run_potion(net_id, seat, slot) { return Err("run potion use unavailable"); }
+            let mut next = self.clone();
+            let player = next.roster.player_mut(seat).unwrap();
+            let potion = player.potions[slot].take().unwrap();
+            match potion {
+                PotionId::Fruitjuice => { player.max_hp += 5; player.hp += 5; }
+                PotionId::Bloodpotion | PotionId::Ambergris => {
+                    let percent = if potion == PotionId::Ambergris { 50 } else { 20 };
+                    player.hp = (player.hp + player.max_hp * percent / 100).min(player.max_hp);
+                }
+                PotionId::Foulpotion => { player.gain_gold(&next.world.run, 100); }
+                PotionId::Entropicbrew => {
+                    let pool = super::super::potion_pools::cards(player.character).ok_or("potion owner pool")?;
+                    let mut obtained = Vec::new();
+                    while let Some(slot) = player.potions.iter().position(Option::is_none) {
+                        let rng = &mut player.rngs.non_combat_generation;
+                        let rarity = super::super::shop::roll_potion_rarity(rng);
+                        let options: Vec<_> = pool.iter().copied().filter(|id| crate::tables::POTION_INFO[id.index()].rarity == rarity).collect();
+                        let id = options[rng.choice_index(options.len())];
+                        if player.relics.iter().any(|r| r.enabled && r.id == RelicId::Sozu) { break; }
+                        player.potions[slot] = Some(id);
+                        obtained.push(id);
+                    }
+                    for id in obtained { next.mark_local_potion_seen(seat, id); }
+                }
+                _ => return Err("unsupported run potion"),
+            }
+            *self = next;
+            return Ok(());
+        }
         let c = self.combat.as_mut().ok_or("combat missing")?;
         if !self.queue_enabled {
             if !c.use_potion_for_player(seat as u8,slot,target) {return Err("combat potion refused");}
@@ -997,7 +1142,16 @@ impl MpRun {
         self.update_combat_phase()
     }
 
+    /// PotionCmd.TryToProcure inside combat marks the potion seen for the local player.
+    fn mark_combat_procured_potions_seen(&mut self) {
+        let Some(c) = self.combat.as_mut() else { return };
+        for (owner, potion) in std::mem::take(&mut c.procured_potions) {
+            self.mark_local_potion_seen(owner as usize, potion);
+        }
+    }
+
     fn update_combat_phase(&mut self) -> Result<(), &'static str> {
+        self.mark_combat_procured_potions_seen();
         self.flush_queue_events();
         let c = self.combat.as_ref().ok_or("combat missing")?;
         if let Some(fault) = c.fault { return Err(fault); }

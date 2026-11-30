@@ -20,7 +20,7 @@ impl MpRun {
             let Some(SphereLoot::Cards { cards, .. }) = loot else { continue; };
             crate::run::reward_modifiers::apply(&mut player.relics[index..=index],
                 cards, seat as u8, Some(crate::tables::RoomType::Event), true,
-                &mut next_id, &mut self.world.run.rngs.niche, |card, next_id| {
+                &mut next_id, &mut player.rngs.rewards, |card, next_id| {
                     let enchantments = card.enchantments.clone();
                     *next_id += 1;
                     let mut upgraded = Card::from_factory(card.id, true, *next_id)
@@ -42,12 +42,7 @@ impl MpRun {
     fn sphere_cards(&mut self, seat: usize, event: &mut EventState, rarity: CardRarity)
         -> Result<Vec<Card>, &'static str> {
         let player = self.roster.player(seat).unwrap();
-        let mut pool = super::super::card_pools::cards(player.character.into(), true)?;
-        if player.relics.iter().any(|r| r.id == RelicId::DingyRug && r.enabled) {
-            for id in super::super::card_pools::cards(CardPool::Colorless, true)? {
-                if !pool.contains(&id) { pool.push(id); }
-            }
-        }
+        let pool = super::rewards::card_reward_pool(player, player.character.into())?;
         let mut cards: Vec<Card> = Vec::new();
         for _ in 0..3 {
             let candidates: Vec<_> = pool.iter().copied()
@@ -152,9 +147,11 @@ impl MpRun {
                             return Err("crystal sphere insufficient gold");
                         }
                         self.apply_event_effect(seat, EventEffect::LoseGold(event.ints[0]), &mut event)?;
-                        3
+                        crate::run::event_vars::crystal_sphere::UNCOVER_FUTURE_PROPHESIZE_COUNT
                     }
-                    EventOptionId::CrystalSphereInitialPaymentPlan => { self.add_event_card(seat, CardId::Debt)?; 6 }
+                    EventOptionId::CrystalSphereInitialPaymentPlan => {
+                        self.add_event_card(seat, CardId::Debt)?; crate::run::event_vars::crystal_sphere::PAYMENT_PLAN_COUNT
+                    }
                     _ => return Err("invalid crystal sphere option"),
                 };
                 event.crystal = Some(SphereState::new(&mut event.rng, picks));
@@ -211,7 +208,7 @@ impl MpRun {
         }
         if event.options.is_empty() {
             self.sphere_loot[seat].clear();
-            self.finish_event_seat(seat);
+            self.finish_event(seat, event);
         } else {
             self.events[seat] = Some(event);
         }

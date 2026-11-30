@@ -1,5 +1,5 @@
 {
-  "capture": "0861BFA1DF347538D932F22D580E75420F08082792EB914E53B4882764ACDBE9",
+  "capture": "DDCEB87905B6096DEB7BE975922E24A53992453675DF26DF545B1C46B1826C5D",
   "events": [
     {
       "key": "ABYSSAL_BATHS",
@@ -142,6 +142,11 @@
       "source": "Models/Events/MorphicGrove.cs"
     },
     {
+      "key": "MUSEUM_OF_TORTURE",
+      "name": "MuseumOfTorture",
+      "source": "Models/Events/MuseumOfTorture.cs"
+    },
+    {
       "key": "NEOW",
       "name": "Neow",
       "source": "Models/Events/Neow.cs"
@@ -205,6 +210,11 @@
       "key": "SELF_HELP_BOOK",
       "name": "SelfHelpBook",
       "source": "Models/Events/SelfHelpBook.cs"
+    },
+    {
+      "key": "SHRINE_OF_THE_WARLORD",
+      "name": "ShrineOfTheWarlord",
+      "source": "Models/Events/ShrineOfTheWarlord.cs"
     },
     {
       "key": "SLIPPERY_BRIDGE",
@@ -282,6 +292,11 @@
       "source": "Models/Events/TheLegendsWereTrue.cs"
     },
     {
+      "key": "THERMAE_NONUPEIPE",
+      "name": "ThermaeNonupeipe",
+      "source": "Models/Events/ThermaeNonupeipe.cs"
+    },
+    {
       "key": "THIS_OR_THAT",
       "name": "ThisOrThat",
       "source": "Models/Events/ThisOrThat.cs"
@@ -317,6 +332,11 @@
       "source": "Models/Events/WarHistorianRepy.cs"
     },
     {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS",
+      "name": "WaterfallOfObviousSecrets",
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
       "key": "WATERLOGGED_SCRIPTORIUM",
       "name": "WaterloggedScriptorium",
       "source": "Models/Events/WaterloggedScriptorium.cs"
@@ -340,6 +360,11 @@
       "key": "WOOD_CARVINGS",
       "name": "WoodCarvings",
       "source": "Models/Events/WoodCarvings.cs"
+    },
+    {
+      "key": "WUPPY_IN_TROUBLE",
+      "name": "WuppyInTrouble",
+      "source": "Models/Events/WuppyInTrouble.cs"
     },
     {
       "key": "ZEN_WEAVER",
@@ -608,16 +633,16 @@
       "source": "Models/Events/EndlessConveyor.cs"
     },
     {
-      "key": "FAKE_MERCHANT.NFakeMerchant.HideScreen",
-      "name": "FakeMerchantNFakeMerchantHideScreen",
-      "parameterized": false,
-      "source": "Nodes/Events/Custom/NFakeMerchant.cs"
-    },
-    {
       "key": "FAKE_MERCHANT.NFakeMerchant.MerchantRelicEntry",
       "name": "FakeMerchantNFakeMerchantMerchantRelicEntry",
       "parameterized": false,
       "source": "Models/Events/FakeMerchant.cs"
+    },
+    {
+      "key": "FAKE_MERCHANT.NFakeMerchant.OnProceedButtonReleased",
+      "name": "FakeMerchantNFakeMerchantOnProceedButtonReleased",
+      "parameterized": false,
+      "source": "Nodes/Events/Custom/NFakeMerchant.cs"
     },
     {
       "key": "FIELD_OF_MAN_SIZED_HOLES.INITIAL.ENTER_YOUR_HOLE",
@@ -726,6 +751,30 @@
       "name": "MorphicGroveInitialLoner",
       "parameterized": false,
       "source": "Models/Events/MorphicGrove.cs"
+    },
+    {
+      "key": "MUSEUM_OF_TORTURE.DISPLAY.BREAK_OUT",
+      "name": "MuseumOfTortureDisplayBreakOut",
+      "parameterized": false,
+      "source": "Models/Events/MuseumOfTorture.cs"
+    },
+    {
+      "key": "MUSEUM_OF_TORTURE.DISPLAY.TAKE",
+      "name": "MuseumOfTortureDisplayTake",
+      "parameterized": false,
+      "source": "Models/Events/MuseumOfTorture.cs"
+    },
+    {
+      "key": "MUSEUM_OF_TORTURE.INITIAL.CONTINUE",
+      "name": "MuseumOfTortureInitialContinue",
+      "parameterized": false,
+      "source": "Models/Events/MuseumOfTorture.cs"
+    },
+    {
+      "key": "MUSEUM_OF_TORTURE.LOCKED.CONTINUE",
+      "name": "MuseumOfTortureLockedContinue",
+      "parameterized": false,
+      "source": "Models/Events/MuseumOfTorture.cs"
     },
     {
       "key": "NEOW.{pageName}.{relic.Id.Entry}",
@@ -938,6 +987,24 @@
       "source": "Models/Events/SelfHelpBook.cs"
     },
     {
+      "key": "SHRINE_OF_THE_WARLORD.INITIAL.TAKE_SHIELD",
+      "name": "ShrineOfTheWarlordInitialTakeShield",
+      "parameterized": false,
+      "source": "Models/Events/ShrineOfTheWarlord.cs"
+    },
+    {
+      "key": "SHRINE_OF_THE_WARLORD.INITIAL.TAKE_WEAPON",
+      "name": "ShrineOfTheWarlordInitialTakeWeapon",
+      "parameterized": false,
+      "source": "Models/Events/ShrineOfTheWarlord.cs"
+    },
+    {
+      "key": "SHRINE_OF_THE_WARLORD.INITIAL.TAKE_WINGS",
+      "name": "ShrineOfTheWarlordInitialTakeWings",
+      "parameterized": false,
+      "source": "Models/Events/ShrineOfTheWarlord.cs"
+    },
+    {
       "key": "SLIPPERY_BRIDGE.HOLD_ON_{holdOnSuffix}.HOLD_ON_{holdOnSuffix2}",
       "name": "SlipperyBridgeHoldOnHoldOnSuffixHoldOnHoldOnSuffix2",
       "parameterized": true,
@@ -1110,6 +1177,24 @@
       "name": "TezcataraPageNameRelicIdEntry",
       "parameterized": true,
       "source": "Models/EventModel.cs"
+    },
+    {
+      "key": "THERMAE_NONUPEIPE.INITIAL.DRINK_WATERS",
+      "name": "ThermaeNonupeipeInitialDrinkWaters",
+      "parameterized": false,
+      "source": "Models/Events/ThermaeNonupeipe.cs"
+    },
+    {
+      "key": "THERMAE_NONUPEIPE.INITIAL.PRIVATE_OASIS",
+      "name": "ThermaeNonupeipeInitialPrivateOasis",
+      "parameterized": false,
+      "source": "Models/Events/ThermaeNonupeipe.cs"
+    },
+    {
+      "key": "THERMAE_NONUPEIPE.INITIAL.THERMAL_BATHS",
+      "name": "ThermaeNonupeipeInitialThermalBaths",
+      "parameterized": false,
+      "source": "Models/Events/ThermaeNonupeipe.cs"
     },
     {
       "key": "THE_ARCHITECT.PROCEED",
@@ -1358,6 +1443,36 @@
       "source": "Models/Events/WarHistorianRepy.cs"
     },
     {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.ENTER.BEAT_UP",
+      "name": "WaterfallOfObviousSecretsEnterBeatUp",
+      "parameterized": false,
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.ENTER.BE_NICE",
+      "name": "WaterfallOfObviousSecretsEnterBeNice",
+      "parameterized": false,
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.ENTER.NEGOTIATE",
+      "name": "WaterfallOfObviousSecretsEnterNegotiate",
+      "parameterized": false,
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.ENTER.NEGOTIATE_LOCKED",
+      "name": "WaterfallOfObviousSecretsEnterNegotiateLocked",
+      "parameterized": false,
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.INITIAL.ENTER",
+      "name": "WaterfallOfObviousSecretsInitialEnter",
+      "parameterized": false,
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
       "key": "WATERLOGGED_SCRIPTORIUM.INITIAL.BLOODY_INK",
       "name": "WaterloggedScriptoriumInitialBloodyInk",
       "parameterized": false,
@@ -1476,6 +1591,24 @@
       "name": "WoodCarvingsInitialTorus",
       "parameterized": false,
       "source": "Models/Events/WoodCarvings.cs"
+    },
+    {
+      "key": "WUPPY_IN_TROUBLE.INITIAL.BE_CAUTIOUS",
+      "name": "WuppyInTroubleInitialBeCautious",
+      "parameterized": false,
+      "source": "Models/Events/WuppyInTrouble.cs"
+    },
+    {
+      "key": "WUPPY_IN_TROUBLE.INITIAL.HELP_IMMEDIATELY",
+      "name": "WuppyInTroubleInitialHelpImmediately",
+      "parameterized": false,
+      "source": "Models/Events/WuppyInTrouble.cs"
+    },
+    {
+      "key": "WUPPY_IN_TROUBLE.INITIAL.IGNORE",
+      "name": "WuppyInTroubleInitialIgnore",
+      "parameterized": false,
+      "source": "Models/Events/WuppyInTrouble.cs"
     },
     {
       "key": "ZEN_WEAVER.INITIAL.ARACHNID_ACUPUNCTURE",
@@ -2038,6 +2171,36 @@
       "source": "Models/Events/MorphicGrove.cs"
     },
     {
+      "key": "MUSEUM_OF_TORTURE.BREAK_OUT",
+      "name": "MuseumOfTortureBreakOut",
+      "parameterized": false,
+      "source": "Models/Events/MuseumOfTorture.cs"
+    },
+    {
+      "key": "MUSEUM_OF_TORTURE.DISPLAY",
+      "name": "MuseumOfTortureDisplay",
+      "parameterized": false,
+      "source": "Models/Events/MuseumOfTorture.cs"
+    },
+    {
+      "key": "MUSEUM_OF_TORTURE.INITIAL",
+      "name": "MuseumOfTortureInitial",
+      "parameterized": false,
+      "source": "Models/EventModel.cs"
+    },
+    {
+      "key": "MUSEUM_OF_TORTURE.LOCKED",
+      "name": "MuseumOfTortureLocked",
+      "parameterized": false,
+      "source": "Models/Events/MuseumOfTorture.cs"
+    },
+    {
+      "key": "MUSEUM_OF_TORTURE.TAKE",
+      "name": "MuseumOfTortureTake",
+      "parameterized": false,
+      "source": "Models/Events/MuseumOfTorture.cs"
+    },
+    {
       "key": "NEOW.DONE",
       "name": "NeowDone",
       "parameterized": false,
@@ -2272,6 +2435,30 @@
       "source": "Models/Events/SelfHelpBook.cs"
     },
     {
+      "key": "SHRINE_OF_THE_WARLORD.INITIAL",
+      "name": "ShrineOfTheWarlordInitial",
+      "parameterized": false,
+      "source": "Models/EventModel.cs"
+    },
+    {
+      "key": "SHRINE_OF_THE_WARLORD.TAKE_SHIELD",
+      "name": "ShrineOfTheWarlordTakeShield",
+      "parameterized": false,
+      "source": "Models/Events/ShrineOfTheWarlord.cs"
+    },
+    {
+      "key": "SHRINE_OF_THE_WARLORD.TAKE_WEAPON",
+      "name": "ShrineOfTheWarlordTakeWeapon",
+      "parameterized": false,
+      "source": "Models/Events/ShrineOfTheWarlord.cs"
+    },
+    {
+      "key": "SHRINE_OF_THE_WARLORD.TAKE_WINGS",
+      "name": "ShrineOfTheWarlordTakeWings",
+      "parameterized": false,
+      "source": "Models/Events/ShrineOfTheWarlord.cs"
+    },
+    {
       "key": "SLIPPERY_BRIDGE.HOLD_ON_{holdOnSuffix}",
       "name": "SlipperyBridgeHoldOnHoldOnSuffix",
       "parameterized": true,
@@ -2468,6 +2655,30 @@
       "name": "TezcataraPageName",
       "parameterized": true,
       "source": "Models/EventModel.cs"
+    },
+    {
+      "key": "THERMAE_NONUPEIPE.DRINK_WATERS",
+      "name": "ThermaeNonupeipeDrinkWaters",
+      "parameterized": false,
+      "source": "Models/Events/ThermaeNonupeipe.cs"
+    },
+    {
+      "key": "THERMAE_NONUPEIPE.INITIAL",
+      "name": "ThermaeNonupeipeInitial",
+      "parameterized": false,
+      "source": "Models/EventModel.cs"
+    },
+    {
+      "key": "THERMAE_NONUPEIPE.PRIVATE_OASIS",
+      "name": "ThermaeNonupeipePrivateOasis",
+      "parameterized": false,
+      "source": "Models/Events/ThermaeNonupeipe.cs"
+    },
+    {
+      "key": "THERMAE_NONUPEIPE.THERMAL_BATHS",
+      "name": "ThermaeNonupeipeThermalBaths",
+      "parameterized": false,
+      "source": "Models/Events/ThermaeNonupeipe.cs"
     },
     {
       "key": "THE_ARCHITECT.INITIAL",
@@ -2716,6 +2927,36 @@
       "source": "Models/Events/WarHistorianRepy.cs"
     },
     {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.BEAT_UP",
+      "name": "WaterfallOfObviousSecretsBeatUp",
+      "parameterized": false,
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.BE_NICE",
+      "name": "WaterfallOfObviousSecretsBeNice",
+      "parameterized": false,
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.ENTER",
+      "name": "WaterfallOfObviousSecretsEnter",
+      "parameterized": false,
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.INITIAL",
+      "name": "WaterfallOfObviousSecretsInitial",
+      "parameterized": false,
+      "source": "Models/EventModel.cs"
+    },
+    {
+      "key": "WATERFALL_OF_OBVIOUS_SECRETS.NEGOTIATE",
+      "name": "WaterfallOfObviousSecretsNegotiate",
+      "parameterized": false,
+      "source": "Models/Events/WaterfallOfObviousSecrets.cs"
+    },
+    {
       "key": "WATERLOGGED_SCRIPTORIUM.BLOODY_INK",
       "name": "WaterloggedScriptoriumBloodyInk",
       "parameterized": false,
@@ -2830,6 +3071,30 @@
       "source": "Models/Events/WoodCarvings.cs"
     },
     {
+      "key": "WUPPY_IN_TROUBLE.BE_CAUTIOUS",
+      "name": "WuppyInTroubleBeCautious",
+      "parameterized": false,
+      "source": "Models/Events/WuppyInTrouble.cs"
+    },
+    {
+      "key": "WUPPY_IN_TROUBLE.HELP_IMMEDIATELY",
+      "name": "WuppyInTroubleHelpImmediately",
+      "parameterized": false,
+      "source": "Models/Events/WuppyInTrouble.cs"
+    },
+    {
+      "key": "WUPPY_IN_TROUBLE.IGNORE",
+      "name": "WuppyInTroubleIgnore",
+      "parameterized": false,
+      "source": "Models/Events/WuppyInTrouble.cs"
+    },
+    {
+      "key": "WUPPY_IN_TROUBLE.INITIAL",
+      "name": "WuppyInTroubleInitial",
+      "parameterized": false,
+      "source": "Models/EventModel.cs"
+    },
+    {
       "key": "ZEN_WEAVER.ARACHNID_ACUPUNCTURE",
       "name": "ZenWeaverArachnidAcupuncture",
       "parameterized": false,
@@ -2859,73 +3124,73 @@
     {
       "key": "CEREMONIAL_BEAST_BOSS",
       "name": "CeremonialBeastBoss",
-      "sha256": "423692a5d8cfdc20af64817ee972c93ca9089da3d6403de7d8e3955a03c3af25",
+      "sha256": "dfd004b3ee0c9c239f0fb06f6b17d3a28739479f5d88373908dbceea1a03eff7",
       "source": "Models/Encounters/CeremonialBeastBoss.cs"
     },
     {
       "key": "THE_KIN_BOSS",
       "name": "TheKinBoss",
-      "sha256": "eae6f5da4e04c1512fdd01f24838f5e659812162088259f4764573d057df076f",
+      "sha256": "dd1cb7f2993a3ce860a93d29d206bca5987c215cdaedf7f4cb0ebda6f055bc23",
       "source": "Models/Encounters/TheKinBoss.cs"
     },
     {
       "key": "VANTOM_BOSS",
       "name": "VantomBoss",
-      "sha256": "e72862d131895f8f2c8cb79e98d10d95d04454e874f4eaba8e94a7f0c0b3834b",
+      "sha256": "0d7fb47579c15c03acac4e8734b63da9609dc2f5950655de867ffe36f2ac7f07",
       "source": "Models/Encounters/VantomBoss.cs"
     },
     {
       "key": "LAGAVULIN_MATRIARCH_BOSS",
       "name": "LagavulinMatriarchBoss",
-      "sha256": "a9acc143be107e4608acb4072487b5647321e385860770ace3197d0b5775a420",
+      "sha256": "a8373cff60654878d15a23e09c18bd42a2581fcf75fc1ee3da587414b783bc79",
       "source": "Models/Encounters/LagavulinMatriarchBoss.cs"
     },
     {
       "key": "SOUL_FYSH_BOSS",
       "name": "SoulFyshBoss",
-      "sha256": "a5cc41556f7878a644b630643f71a0bd43cb396a75fbcb7fe48640bf7607cd89",
+      "sha256": "b2b0b7ab7ab81100f83ce64bc1461ffbcc3826b567dcc032378adf3a01f80945",
       "source": "Models/Encounters/SoulFyshBoss.cs"
     },
     {
       "key": "WATERFALL_GIANT_BOSS",
       "name": "WaterfallGiantBoss",
-      "sha256": "a45cdecd5a82caf08df5377c3c0375a9f56267515382f0155570cdda0e5e3297",
+      "sha256": "23995545a14666a1ac63a0ffe696255671c4b1a533130ad4d0e4a3878290bf8b",
       "source": "Models/Encounters/WaterfallGiantBoss.cs"
     },
     {
       "key": "KAISER_CRAB_BOSS",
       "name": "KaiserCrabBoss",
-      "sha256": "07c9dfac1e3d99521efc9d55550e3aa089259f28a677ff71b5d456f632117e55",
+      "sha256": "304c04090229b4a46a784c27da247f6a3ed6830ed33ef04097023cc0f067bb1e",
       "source": "Models/Encounters/KaiserCrabBoss.cs"
     },
     {
       "key": "KNOWLEDGE_DEMON_BOSS",
       "name": "KnowledgeDemonBoss",
-      "sha256": "7e6f57fd52e38caa7a85f2824a6982049e3cf449cfdfd4864fa101a9b4eb75ad",
+      "sha256": "38cdda38b6189e00f2ab1b5de0e86295444ab91d574b1824a9cff2b74298b335",
       "source": "Models/Encounters/KnowledgeDemonBoss.cs"
     },
     {
       "key": "THE_INSATIABLE_BOSS",
       "name": "TheInsatiableBoss",
-      "sha256": "ea72f7e7e41fceb2c2afb65bf91e47cd1ec876b69be880df5d0b7f311ac6f217",
+      "sha256": "3d46906bddb9b9a8d466476febcbd67a3632c9ab9fad1924ffaaf29afd23864c",
       "source": "Models/Encounters/TheInsatiableBoss.cs"
     },
     {
       "key": "AEONGLASS_BOSS",
       "name": "AeonglassBoss",
-      "sha256": "4a4bce9de986094ad8f24c56ddafe18741fd0ef92867b405993bd946f1a04fba",
+      "sha256": "4e091961390d2ee7b8302c461de34ca636b4b886d1ae8458c9ec985680aaa2da",
       "source": "Models/Encounters/AeonglassBoss.cs"
     },
     {
       "key": "QUEEN_BOSS",
       "name": "QueenBoss",
-      "sha256": "a951d1d566e97cd332ddb614b084bcfde242e8d5ca31839ec2a411943e76bc55",
+      "sha256": "c83612dfff3c12d035c9d0d919622515b75630b199292a2da609deda175ded4a",
       "source": "Models/Encounters/QueenBoss.cs"
     },
     {
       "key": "TEST_SUBJECT_BOSS",
       "name": "TestSubjectBoss",
-      "sha256": "4b0128135b7281f606ad8142c996e3061c387640f2285854db351945745aa39f",
+      "sha256": "e07dbc868790c1acb468b03491e562655a94f7404b47a3e233d3278926c7f2a0",
       "source": "Models/Encounters/TestSubjectBoss.cs"
     }
   ],
@@ -2935,81 +3200,87 @@
     "Potion",
     "Relic",
     "RemoveCard",
+    "UpgradeCard",
     "SpecialCard"
   ],
   "source_sha256": {
-    "Events/Custom/CrystalSphereEvent/CrystalSphereMinigame.cs": "baa94483342f1dbcd8bd951fecd2b92a63d889b65e59c4e949498dd7c20ff6c0",
-    "Models/EventModel.cs": "f85f56f41f5825cdcd4488fcc8913844e4a29875107761be3164198c7d441ee3",
-    "Models/Events/AbyssalBaths.cs": "ebcb36c1df59090dfa8a0e935cf0e29923d5a183ea5f8371b47dcc0b777a5e8b",
-    "Models/Events/Amalgamator.cs": "3fe52907ba8957a1782348dc840aaec7536e51e8c4c63378c26237df7585060d",
-    "Models/Events/AromaOfChaos.cs": "bebbe67ed13d94fb5546c87d92262ace605c52f5c88ab5a6b01f970581fc2dfb",
-    "Models/Events/BattlewornDummy.cs": "7c04b3378f79bd9e9748a9ae036733e98d51b9fd91cb695f2a5e70f9313f2f02",
-    "Models/Events/BrainLeech.cs": "d6f957ad5896de396fcf0b2d0df2dfd77b640a28628d56de76cd26234c247bbb",
-    "Models/Events/Bugslayer.cs": "772fd742b0fefeb21a2f849a9d78524e5b7291bf99306cc71c9cd71fe34ce11b",
-    "Models/Events/ByrdonisNest.cs": "408c80d0f97fd369e56b9209a65a24da66992e1c2259937b5a152631eac6d40e",
-    "Models/Events/ColorfulPhilosophers.cs": "275cd45e34eea3221c5335ac5742918518f9c60ae5ec0fa262a27436a892b38f",
-    "Models/Events/ColossalFlower.cs": "48c00377a1e1532d771fc9631e3567820db60cba2ff51b7f71ea5ab761c7d081",
-    "Models/Events/CrystalSphere.cs": "888afb8462f2f32c0dab110f3f7aa50964382e17d5fa24b8ed6e47c0876b182e",
-    "Models/Events/Darv.cs": "6d723632ea4bab226855a8fcb28d67384c0f738834ec1369c185b58be709b22e",
-    "Models/Events/DenseVegetation.cs": "30111c5079d078af1d77fab3c0f1a412e9f9dc2bf046ab101eb7ab77af07d9e9",
+    "Events/Custom/CrystalSphereEvent/CrystalSphereMinigame.cs": "6647d83505b74ef87bb839101a56aedbcc520d1930d3bc46fe0978a43113e9db",
+    "Models/EventModel.cs": "0ee001e0ca92c483b6a0b34e35d953fead8cd6cc4dd834a04e9e1cd2bdb54098",
+    "Models/Events/AbyssalBaths.cs": "c421f54e76a614aa22f859f57d5befbe04117dbcdf8345400c0d5fd67ec0b2ce",
+    "Models/Events/Amalgamator.cs": "0e82c2a394bbb53425d8a9a0bb8c7ee54e65c11a7b2bd245f9cb34ba10928aed",
+    "Models/Events/AromaOfChaos.cs": "b5d1d67844a0a6274e35a5570fec8cd5c36a47d95b7fd788e11674de8611ce9c",
+    "Models/Events/BattlewornDummy.cs": "a0d65209564345378b44c8a3268e7a82603aae55cdbb75bcb950cb5b29afb515",
+    "Models/Events/BrainLeech.cs": "96dad5aad43a7740b1ba8e44ae47e8159de6e37fa7cc5186bfdc4b24549a498a",
+    "Models/Events/Bugslayer.cs": "e23fbd42f08545aa9113db393c4b9d3d60998568c0a4b2774aa88c0bc9a4da59",
+    "Models/Events/ByrdonisNest.cs": "4ee1b4969ee01f7dbe8f95e3d772ec682a714ec2f01b64eca995db2f95fa032e",
+    "Models/Events/ColorfulPhilosophers.cs": "1f78638c0d7f75ac9956e88ad775fb7bf1f392a93b7bcefa98319e93e48f3047",
+    "Models/Events/ColossalFlower.cs": "bf385fc353f55aa6dea5043469320bd959048195f47fc85caf5596b7bfae1569",
+    "Models/Events/CrystalSphere.cs": "ae02081b6fafb925d41a17da58e4744bb989fade87d16840006ffa868ff13daa",
+    "Models/Events/Darv.cs": "c123cc9e3689abf63eb929d603881b0704d4c0d0cb8fee2ad8aa8cb2a423f58e",
+    "Models/Events/DenseVegetation.cs": "5651abb38c1f914887e0c03a122b1f9dc7d69c024685cdd2c82b07c9509cdf89",
     "Models/Events/DeprecatedAncientEvent.cs": "6759cf195b5fa2ce1b154fb2c6ca5524d6a5ecea00a820c1f62dfd2f025dcff9",
     "Models/Events/DeprecatedEvent.cs": "bfd92e4b5b4987a9b807565aa43a535fd6ae8a9aa2c09e83ace84590710c42e7",
-    "Models/Events/DollRoom.cs": "c206c212ce29fd493152563f493be3f6a54688b580a08713d634ff056de25167",
-    "Models/Events/DoorsOfLightAndDark.cs": "dd3d4ffd117c133f5ffb9970517bee466fbf64a62047c05a01cf47891c5bcbb1",
-    "Models/Events/DrowningBeacon.cs": "2e50668cc813075fae1ed03fc7b39453a5f25e7bfa5b4d4cea6d6f011002ff8c",
-    "Models/Events/EndlessConveyor.cs": "91c415ee23cbfae484972eab507855f1650573cb1748beb2a39329e51defaff3",
-    "Models/Events/FakeMerchant.cs": "38ccce730fd58ff8f49bfe7e4c4c7cd69981dd78ebf5e7c747647be8c729cd2b",
-    "Models/Events/FieldOfManSizedHoles.cs": "32e713203454c923b43f45a6f9d34ee95beadb9ab0f64e40928ae91a5febd590",
-    "Models/Events/GraveOfTheForgotten.cs": "651ff2f100b9964313a2d6b23e15104a86e4458509adbbc0c2602aac09481be6",
-    "Models/Events/HungryForMushrooms.cs": "da5872f6298892d71e7bcf571842bc39ffe0d15521ead55da84aa356066c487c",
-    "Models/Events/InfestedAutomaton.cs": "e6bebde83ee0efbd36afb0411ec75816efac07095848e3cb75f61bb0a77403b3",
-    "Models/Events/JungleMazeAdventure.cs": "fbb2e55cce3e00b56e0aca83b6b21240850c694def99033fdae0b27846503f6d",
-    "Models/Events/LostWisp.cs": "df8684ee5931787ed00b8dd7e57aaf26309254d63177dc62e83ea43f01ac0306",
-    "Models/Events/LuminousChoir.cs": "c680ab0135aadf18e00e8e757e47e9b915f691887f153b996b4a6886c2c56b01",
-    "Models/Events/Mocks/MockEventModel.cs": "b50b384680ac8373e5e19d3a15b1867eda7a6fd2024df498cf1e025229bd2bcf",
-    "Models/Events/MorphicGrove.cs": "673f0f585cb8a2c164dde8ec68214b0e156c70d047fbbdd9470d73cb1d74918a",
-    "Models/Events/Neow.cs": "d365ee761a8f09982d4ce7791718b4d7170e6348f98e5d2c0c47db4d6b8c6700",
-    "Models/Events/Nonupeipe.cs": "2e20507e3f6b7f16f507feafb0a6860e23bec7a6b602fa5e344f46540655eb31",
-    "Models/Events/Orobas.cs": "164bc6a7dc9ed79fc09d59c99bdf61e2bfcb235f4ae8d835c5620fc1037ddf6f",
-    "Models/Events/Pael.cs": "54008fb185c0b04760b5b2896111827dc48d173dd1683f10afc695782d8c50b3",
-    "Models/Events/PotionCourier.cs": "5a26b63bbbf329c1ac7dee6a5c6d82768f5a3d3d7def574b5d36db39fe0c45d5",
-    "Models/Events/PunchOff.cs": "2fc438670321160d8ea36f504a50bcf37429c810718e95c8113d00211f879c8e",
-    "Models/Events/RanwidTheElder.cs": "424bda743112481d340538b3002072edd3084e65eb95b56a72a5092f903adfb8",
-    "Models/Events/Reflections.cs": "bb894825b5321da122b6620e0085275dd655dd0cef0ebd798fad8417b1345f1c",
-    "Models/Events/RelicTrader.cs": "5419dab9b0224633381e754fd78157e352c77e8a79f2ebd0281ada39dbffc28c",
-    "Models/Events/RoomFullOfCheese.cs": "c3988dd9110666b53507081e4ea19e0b63fec43bafbe702855758bf820c9d72c",
-    "Models/Events/RoundTeaParty.cs": "9e6b3396f6e9a297fd649190cae40ef990b9fedc3cdce5177ff7fb9f3b6762ac",
-    "Models/Events/SapphireSeed.cs": "746ef166fc1a60c67da2927152d867a52211a1b9d5556cbd4d5e2f87ded95cf8",
-    "Models/Events/SelfHelpBook.cs": "efaa3eeaf96fb3ca30477b12e1598bdb8374d58b87880f8129efa888ee6ed46e",
-    "Models/Events/SlipperyBridge.cs": "2b1863f7d08b809c55eba455bd8482c71ea85e1c848ae3f71eeedd3283ddc818",
-    "Models/Events/SpiralingWhirlpool.cs": "a4b472bc58f0e0884c8873aaec97d8e2e6e0eddbf084413356e3c024e8d08955",
-    "Models/Events/SpiritGrafter.cs": "8581027042de5886e930d3c92ca1ac813a50b767f1f404c6e19252a73677eb84",
-    "Models/Events/StoneOfAllTime.cs": "5c588be3bdaa05134b0d49a9018d0cb6768d8a81bf9d32e71e58016d62f39354",
-    "Models/Events/SunkenStatue.cs": "3a0220ca5d9637dc92900f6e2380caf6b0229b7d1f73ee4323c94fd87260ac2c",
-    "Models/Events/SunkenTreasury.cs": "eb117f6e7b2b8b8e211599f157fa99617e5f834e1dce7c8b0db6569901c9aa77",
-    "Models/Events/Symbiote.cs": "eb2f1b0bc9c18dbca1770e3149629eeb840559d151053479b903a96db19dcb1d",
-    "Models/Events/TabletOfTruth.cs": "9771d5cb6f7c76ba38b4f343160c0e113ac13a067403164fba54992da5d20dee",
-    "Models/Events/Tanx.cs": "6ecc93471b8c7824f00015989c2b89a286f64e90ae304fbe5d752be4ff03851c",
-    "Models/Events/TeaMaster.cs": "fc390aab07ab209f6e9526de52642bf1b5008e60c4e3c5cb5297904cae536198",
-    "Models/Events/Tezcatara.cs": "35d671c2231fd8bd7d44732b05b90e3bf35a9db7afbd89ef59769aa4100b360c",
-    "Models/Events/TheArchitect.cs": "bcd6bbbd0041c895b80b4381cc4bfcfe64692e8e26bdf37938df952cb2a131ce",
-    "Models/Events/TheFutureOfPotions.cs": "29476d44a49abe759cea9431480601c11310e63ba5e8fce7d666c8ff88a9b83a",
-    "Models/Events/TheLanternKey.cs": "7a0b9d1f3db5a66c29639e25a3924568f720258397dce14ef1ba052c8120d154",
-    "Models/Events/TheLegendsWereTrue.cs": "a1dd9b37e6d882bdcf2e3ea06672ced16d95792e15b5d7b296e86705b6943c00",
-    "Models/Events/ThisOrThat.cs": "4402a2f72326ffecc103ea1f2bd246cd86f07bb63df929bd362f44dc12dc70d3",
-    "Models/Events/TinkerTime.cs": "db8b5abc58b8ef68282c124fbcf6ff22c97564dced34f2ce670816794c89de3a",
-    "Models/Events/TrashHeap.cs": "cccbf83cbcf62f352d7bf4bf940e270fda64219bacb20a8d96fdcc8eb7dfd2a3",
-    "Models/Events/Trial.cs": "e6cd8c7064e003270ba689bb721ce6e8bbf6adca6b11ff6aec4dde043106d9fd",
-    "Models/Events/UnrestSite.cs": "9d86af0cf155f27fbe3c7093cad2893af563267c409429df03a5da8c9d4add62",
-    "Models/Events/Vakuu.cs": "7187cc5d11ed7f9c5aa06fd35a498c17bfbce335122777f861f3c3137c0c5717",
-    "Models/Events/WarHistorianRepy.cs": "1e88ffab7cd63423e6c7b7b07afe6ab8683b689cb1f4b3b22d336be3716ac299",
-    "Models/Events/WaterloggedScriptorium.cs": "06f6e6a0fc8821ad02411ca8481479496ddb42b1cf72b0e77e904173b8b4e4f0",
-    "Models/Events/WelcomeToWongos.cs": "60f6e916e718960d1d5c117ccd134337e725c9fffd114cd4765d4ca96c7f23b8",
-    "Models/Events/Wellspring.cs": "c57cfe5da7bc023f4758c518741d61f205eebd0da6d3b4d501cd8d599428d0d9",
-    "Models/Events/WhisperingHollow.cs": "d854997fa77fba0ab818afceb0acbe4b4a22fed40e3e9ff92e94a8bb9eb6ffe9",
-    "Models/Events/WoodCarvings.cs": "55912c1de946e15f2259d69f69333e8831f8fa4ae75cc760ff386186fcc03dfa",
-    "Models/Events/ZenWeaver.cs": "c06fba76f9c342710be0306dddf2df8dcb885802a4b59afd3737940a60de8bf5",
-    "Nodes/Events/Custom/NFakeMerchant.cs": "133e9b074a194734f05715d60614c4098ba7125a4bd76f4791f4171acbf5ff83",
-    "Rewards/RewardType.cs": "b9d803828678f32f4b85882c72dafb1d8dc7d6b47a283923a3a168a5f96923de"
+    "Models/Events/DollRoom.cs": "dd27f0a0068717cef33d4bd8a6ce8233b8fc7da9c79d76ebfe3c72e9a736e56d",
+    "Models/Events/DoorsOfLightAndDark.cs": "ca62547e2b60a4228ad4f4f2473bc0c45749ba79d58fd56e172f54cde18a7dfb",
+    "Models/Events/DrowningBeacon.cs": "4d1adfd666f2d694492f228f0593dba1dafef49df4a9cc77c5ba58066c1bbf0d",
+    "Models/Events/EndlessConveyor.cs": "805367679810dfe8ae0a1892c7dfde757c51563c3f71fbf946192fe0282d7683",
+    "Models/Events/FakeMerchant.cs": "91c62012e390bedc6bb898786669eaf2595b77f838e864ad7e936f8e2cb10d6e",
+    "Models/Events/FieldOfManSizedHoles.cs": "769ac71c35a9337bc1b38b0df665fd891074af36096147e3fc252ca9d74813b1",
+    "Models/Events/GraveOfTheForgotten.cs": "abe11a8d269e359ff210c7218c3331e0271fc7874459827cf620ca9b67f28ac1",
+    "Models/Events/HungryForMushrooms.cs": "320297df168bfe577679a2f907f612a9a9f7c110bab3f05b885d37b3014f23cf",
+    "Models/Events/InfestedAutomaton.cs": "f1c764cbc1eeafb6386f58de46a85cd24388d04c3f8ab70f5476182edea60876",
+    "Models/Events/JungleMazeAdventure.cs": "bf97c0e8675cd5c0b2c10d917887d2ffcb650ca28945d4efa6a76eb22dc82407",
+    "Models/Events/LostWisp.cs": "f3e436172ad6102eed594842a68b42071d4dd9dc40ca934f8d223d8b50f0744c",
+    "Models/Events/LuminousChoir.cs": "5485dba86d645daf94c42bac6eda3da89f152a7f1d12d0d837d0a132ba5c46d1",
+    "Models/Events/Mocks/MockEventModel.cs": "a0b5646d4748c3bd59be3f58de6f4c16dd123af8ca6f539f10894b7fdd4fe57e",
+    "Models/Events/MorphicGrove.cs": "898a8e6fb3ac058b608ce6a52ad0f9477ae4fa67b00d91f7c1a2cd5474a66d11",
+    "Models/Events/MuseumOfTorture.cs": "2f085483744fd1624d4fb14b9892ce1405eb1b177ad01facb34eb67599aa29ab",
+    "Models/Events/Neow.cs": "4e73ef1b897ca6710cd57c38ed44029a69ee48f9ae5b36920c81607781929fa9",
+    "Models/Events/Nonupeipe.cs": "e196f8b77eaf63ea12f6ad0fe3f01d8ebad0627633a1103f6bd385c67698c78e",
+    "Models/Events/Orobas.cs": "a0c9869916c061a3d428764151496dc1278870c536621af61cf2098d6fb5d1f2",
+    "Models/Events/Pael.cs": "d2e0ce97f686d0cc70b3979a6dbdc9a560e7eabe988d343ca608e13c86871449",
+    "Models/Events/PotionCourier.cs": "9019182f4935203f0e565f71801de7b2d3437965d4ca1c5a5144196e3fd759b7",
+    "Models/Events/PunchOff.cs": "88734a18d72a74dc9f50ddcfd7e37527fe14cc2b34cebbbe048d091b68766be1",
+    "Models/Events/RanwidTheElder.cs": "0ecc2ee980f2ce46c02eb199c41f4f9fe243fb463b6e28d39f3c869d1c852c17",
+    "Models/Events/Reflections.cs": "ae6da4b0ffe35e9b5b2e1ba7e8d0edb8023e46b47a93d502a0531b3ac80b07fa",
+    "Models/Events/RelicTrader.cs": "b3a226884dca7a4fa8d8a6f4e45b285ff29ea6912967c741e54de490f9812ff9",
+    "Models/Events/RoomFullOfCheese.cs": "59abfa8ec18d7a24bd955f3a1a3bab2372ec643893e89f4c9d6e6e980e7a44e0",
+    "Models/Events/RoundTeaParty.cs": "d0c15e0973cb77b8c5b8a24ed34057a37f6270acf77eecc979d59abc10ccff38",
+    "Models/Events/SapphireSeed.cs": "10bb7a2a70f443f3590e24b3462252c9dd5665c14936cd01ef4228f752e87570",
+    "Models/Events/SelfHelpBook.cs": "80ecb3b553adafe16cb3bba64fc734f973730b98f5906dc9d044c4458c46bb25",
+    "Models/Events/ShrineOfTheWarlord.cs": "e809f94be291364cf5c60b0760806c575363035d105eccb8ca1f4df05e15af3d",
+    "Models/Events/SlipperyBridge.cs": "ecca12e911a56c631d02310bfee99d65f721b5594f0bfd6ae94070a138eab60c",
+    "Models/Events/SpiralingWhirlpool.cs": "20feb880c3a7077ea19ce7035c78447ceb72b09f242a35b118fca8a3ac937a23",
+    "Models/Events/SpiritGrafter.cs": "7aa034be659b82ee6b7a837cac62bd1feca12f1dbe403712830b977f04c3cdff",
+    "Models/Events/StoneOfAllTime.cs": "6203ad81b87d1c02210f85da53a73b564beb6b4f898e5db0047d1ac075c7f647",
+    "Models/Events/SunkenStatue.cs": "c3114a1a1cb57ab74ec4e23d232ab275dddd2a77c3b9658cca78db2f59b3cce7",
+    "Models/Events/SunkenTreasury.cs": "3a8119189f46801deddae56f9539e95897018d30f9f7c9c5018b92c4fd9c8d76",
+    "Models/Events/Symbiote.cs": "3920e28c3e11a605a12de43c3cb29b4ffb0e1f123a4ba1520d23e84e78145159",
+    "Models/Events/TabletOfTruth.cs": "ab7996671b739965f8a35c622645b5bd6d791fb9eabe59c043938678fa454315",
+    "Models/Events/Tanx.cs": "86ff5d637a635035d937cf2f8e706a78e32bfbb18a1d6e9aa2533cf4f4e5651d",
+    "Models/Events/TeaMaster.cs": "5785b9b23edcb76f355437c1e11032d424d558aaa8ce21ba0c53e47e2355294f",
+    "Models/Events/Tezcatara.cs": "0c3365b5c9902f6a49ef6581fab3329581f1b8f0d47bb0fa6a188112ec137409",
+    "Models/Events/TheArchitect.cs": "c13a5f329039491b6b68c51ece0c9f77869ea03ee054df274d0938f8d8b1ae1e",
+    "Models/Events/TheFutureOfPotions.cs": "e61d9c9946490f8bd5ad2d494252d118ac57ddc0a11e6e05dca54373f48d1416",
+    "Models/Events/TheLanternKey.cs": "d6313c7030ecb713a5c83537b59a3c2cb17627a8109faf7f7799db1cf8ba1687",
+    "Models/Events/TheLegendsWereTrue.cs": "f515c83933a86b1ecb637c56ab0532017e120ee663fbb4e0886a7cefc183b0b9",
+    "Models/Events/ThermaeNonupeipe.cs": "cfb6fb51d534f5c0f43130cf19826d9b8eeb364a2c3a8e5d9217d6ba4e9e2251",
+    "Models/Events/ThisOrThat.cs": "2a5d073e1d1188cc5614ce717f95a1e878fab24ad8bb2ee1330501eb9473efaf",
+    "Models/Events/TinkerTime.cs": "3c1ce1201e977fb0635bbeaf3ed9f138b5a6d6f87e92b5f45993e7864ffdcb72",
+    "Models/Events/TrashHeap.cs": "75196ef63fa6e126eb08395896913dd92f50fd9698ea8b0d70838cf0546260c0",
+    "Models/Events/Trial.cs": "2698f177888b053b5fab815f7fc110d34530b6df7c3ff71f7f139f24bb25b50c",
+    "Models/Events/UnrestSite.cs": "104db27f25ab9c75fc9e1942ae528bb66d5d1293777baefbc9ea46c8abf56804",
+    "Models/Events/Vakuu.cs": "6955a1877c6a8eaa1c2f5c64cf1cde37a628ecadeaa0ce0a230872f4033a7155",
+    "Models/Events/WarHistorianRepy.cs": "daa8bcfd671fe671898e86e21456c63559de9c7df18391fb2051bbfe942a1ce4",
+    "Models/Events/WaterfallOfObviousSecrets.cs": "d89bc474640cc6bd7587cd994ae80d4d010f9ad10c97bda83b9e762c3193036e",
+    "Models/Events/WaterloggedScriptorium.cs": "41f20b5836219d35ddc88ab84d5034ddaeda106610e3924c025640215e416be5",
+    "Models/Events/WelcomeToWongos.cs": "e2b4a4efa1d45cb7fca8d7f79d165693114ab60aa4a4c9d95fa0eeb4642caf94",
+    "Models/Events/Wellspring.cs": "3b0a914d3f68f9ebbbfb2b50b1db55dc9d574b7d00a355e3208183d67656a9d6",
+    "Models/Events/WhisperingHollow.cs": "dd0851e38b60f9c0789a61ce80d6297e8f45ee74ddb1d5022ff212cc6f52f48b",
+    "Models/Events/WoodCarvings.cs": "4b47eacb56a22909540fe0d1de3c48e9437c13367a05699c85f3eec535ad6c95",
+    "Models/Events/WuppyInTrouble.cs": "737a80953de3e9425a2a4ee7683ca7dd9768ad666884f993c4415468715c9106",
+    "Models/Events/ZenWeaver.cs": "8f247c78279ecfafb46f751c34f5af2a98fba8e0b67c0a7d50510412a111eb62",
+    "Nodes/Events/Custom/NFakeMerchant.cs": "ef707e1494c7984e02aefa907e7c265a0ce27438127c07bd02bef04e3e03b454",
+    "Rewards/RewardType.cs": "e55e21fabee7a45ab924b9e4035449d41608fc30aeb13d8127905d446e54621b"
   }
 }

@@ -77,6 +77,12 @@ pub enum SoloCommand {
     PickRelicReward { reward_index: Option<u32> },
     OpenReward { reward_index: u32 },
     Collect,
+    /// GoldReward button on the rewards screen (display index).
+    CollectGold { reward_index: u32 },
+    /// Solo NTreasureRoom proceed as Skip: leave the open chest's relic.
+    SkipTreasureRelic,
+    /// Solo NTreasureRoom chest button (OpenChest): chest gold, then the relic is offered.
+    OpenTreasure,
 }
 impl SoloCommand {
     pub const fn action(self) -> ActionKind {
@@ -109,7 +115,9 @@ impl SoloCommand {
             Self::SkipRelic => A::SkipRelic,
             Self::PickRelicReward { .. } => A::PickRelicReward,
             Self::OpenReward { .. } => A::OpenReward,
-            Self::Collect => A::Collect,
+            Self::Collect | Self::CollectGold { .. } => A::Collect,
+            Self::SkipTreasureRelic => A::TreasureSkip,
+            Self::OpenTreasure => A::TreasureOpen,
         }
     }
 }
@@ -123,6 +131,9 @@ pub enum Command {
     Solo(SoloCommand),
     /// A caller-local selection toggle. Dispatch advances the same generation.
     ToggleSelection { index: u32 },
+    /// NDeckCardSelectScreen's preview cancel: hides the preview and clears the caller-local
+    /// selection (CancelSelection, NDeckCardSelectScreen.cs:233-251).
+    CancelSelectionPreview,
     MpBeginRemoval,
     MpCancelRemoval,
     MpChooseNeow { option: u32 },
@@ -135,12 +146,34 @@ pub enum Command {
     MpEndTurn,
     MpReadyForEnemyTurn,
     MpResolveCombatChoice { index: Option<u32> },
+    /// NRewardButton on the CardReward: opens its card screen.
+    MpOpenCardReward,
+    /// NRewardButton on an extra CardReward (CombatRoom.ExtraRewards): opens its card screen.
+    MpOpenExtraCardReward { index: u32 },
+    /// NRewardButton on a CardRemovalReward: opens its deck removal screen.
+    MpOpenCardRemoval { index: u32 },
+    /// The open removal screen's preview confirm: remove the selected deck card.
+    MpTakeCardRemoval { instance: u32 },
+    /// The open removal screen's Close: no card, the CardRemovalReward stays.
+    MpCancelCardRemoval,
+    /// The open card screen's Skip alternative: closes it, the CardReward stays.
+    MpSkipCardScreen,
+    /// A card on the open card screen.
     MpTakeCard { index: u32 },
+    /// The open card screen's REROLL alternative (Driftwood): new cards, the screen stays open.
+    MpRerollCardReward,
+    /// The open card screen's SACRIFICE alternative (Pael's Wing at `relic`): completes the reward.
+    MpSacrificeCardReward { relic: u32 },
     MpTakeSpecialCard { reward_index: u32 },
     MpTakePotion,
     MpTakeExtraPotion { index: u32 },
     MpTakeExtraRelic { index: u32 },
+    /// One GoldReward button, by its index among the owner's GoldRewards.
+    MpTakeGold { index: u32 },
+    /// Recorded gold-then-proceed tail (human_replay fold); never published by the encoder.
     MpTakeGoldSkipRemaining,
+    /// NRewardsScreen proceed: every unclaimed reward, gold included, is forfeited.
+    MpProceedRewards,
     MpMerchant(MerchantCommand),
     MpMerchantPickup { index: Option<u32> },
     MpMerchantPickupCards { selection: SelectionSpan },
@@ -169,9 +202,12 @@ pub enum Command {
     MpRestMend { target: Option<u8> },
     MpRestCardReward { index: Option<u32> },
     MpRestPotionReward { accept: bool },
+    /// Cook's deck selection: the preview confirm of two removable cards, or Close with none.
+    MpRestCookCards { selection: SelectionSpan },
     MpSkipRest,
     MpOpenTreasure,
-    MpVoteTreasure { index: Option<u32> },
+    /// PickRelicAction(player, index, roundIndex) (0.114.0): the vote names its treasure round.
+    MpVoteTreasure { index: Option<u32>, round: u32 },
 }
 
 impl Command {
@@ -181,6 +217,7 @@ impl Command {
             Self::Invalid => A::Absent,
             Self::Solo(c) => c.action(),
             Self::ToggleSelection { .. } => A::Choose,
+            Self::CancelSelectionPreview => A::Skip,
             Self::MpBeginRemoval => A::BeginRemoval,
             Self::MpCancelRemoval => A::CancelRemoval,
             Self::MpChooseNeow { .. } => A::ChooseNeow,
@@ -190,11 +227,19 @@ impl Command {
             Self::MpDiscardPotion { .. } => A::DiscardPotion,
             Self::MpEndTurn => A::EndTurn,
             Self::MpReadyForEnemyTurn => A::ReadyForEnemyTurn,
+            Self::MpOpenCardReward | Self::MpOpenExtraCardReward { .. } | Self::MpOpenCardRemoval { .. } => A::OpenReward,
+            Self::MpTakeCardRemoval { .. } => A::RemoveCard,
+            Self::MpRerollCardReward => A::RerollCardReward,
+            Self::MpSacrificeCardReward { .. } => A::SacrificeCardReward,
+            Self::MpCancelCardRemoval => A::CancelRemoval,
+            Self::MpSkipCardScreen => A::Skip,
             Self::MpTakeCard { .. } => A::PickCard,
             Self::MpTakeSpecialCard { .. } => A::PickSpecialCard,
             Self::MpTakePotion | Self::MpTakeExtraPotion { .. } | Self::MpEventPotion { .. } => A::PickPotion,
             Self::MpTakeExtraRelic { .. } => A::PickRelicReward,
+            Self::MpTakeGold { .. } => A::Collect,
             Self::MpTakeGoldSkipRemaining => A::TakeGoldSkipRemaining,
+            Self::MpProceedRewards => A::SkipRewards,
             Self::MpMerchant(MerchantCommand::BuyCard { .. }) => A::BuyCard,
             Self::MpMerchant(MerchantCommand::BuyRelic { .. }) => A::BuyRelic,
             Self::MpMerchant(MerchantCommand::BuyPotion { .. }) => A::BuyPotion,
@@ -213,6 +258,7 @@ impl Command {
             Self::MpEventOption { .. } | Self::MpBridgeOption { .. } | Self::MpCheeseOption { .. } => A::EventChoice,
             Self::MpEventCards { .. } | Self::MpPrecariousShearsCards { .. } | Self::MpCheeseCards { .. }
                 | Self::MpMerchantPickupCards { .. } => A::ConfirmChoice,
+            Self::MpRestCookCards { selection } => if selection.len == 0 { A::Skip } else { A::ConfirmChoice },
             Self::MpMerchantPickup { index } => if index.is_some() { A::Choose } else { A::Skip },
             Self::MpFinishEventPotions => A::SkipPotion,
             Self::MpFinishWhisperingOption => A::SkipRewards,
@@ -223,8 +269,8 @@ impl Command {
             Self::MpRestOption { .. } => A::RestOption,
             Self::MpSkipRest => A::Skip,
             Self::MpOpenTreasure => A::TreasureOpen,
-            Self::MpVoteTreasure { index: Some(_) } => A::TreasureVote,
-            Self::MpVoteTreasure { index: None } => A::TreasureSkip,
+            Self::MpVoteTreasure { index: Some(_), .. } => A::TreasureVote,
+            Self::MpVoteTreasure { index: None, .. } => A::TreasureSkip,
             Self::MpSelectNeowCard { index } | Self::MpRestCardReward { index } =>
                 if index.is_some() { A::PickCard } else { A::Skip },
             Self::MpResolveCombatChoice { index } =>
@@ -240,7 +286,7 @@ impl Command {
     pub const fn selection(self) -> Option<SelectionSpan> {
         match self {
             Self::MpEventCards { selection } | Self::MpPrecariousShearsCards { selection }
-                | Self::MpMerchantPickupCards { selection } => Some(selection),
+                | Self::MpMerchantPickupCards { selection } | Self::MpRestCookCards { selection } => Some(selection),
             _ => None,
         }
     }

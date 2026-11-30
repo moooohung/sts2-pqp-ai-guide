@@ -17,7 +17,7 @@ static class ModHoverTip
         return (IHoverTip)tip;
     }
 
-    static void Set(object tip, string name, string value)
+    static void Set(object tip, [GameMember(System.Reflection.MemberTypes.Property, Type = typeof(HoverTip))] string name, string value)
     {
         if (AccessTools.Property(typeof(HoverTip), name)?.GetSetMethod(true) is { } setter) setter.Invoke(tip, [value]);
         else (AccessTools.Field(typeof(HoverTip), $"<{name}>k__BackingField")

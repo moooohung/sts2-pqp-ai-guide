@@ -6,32 +6,6 @@ if (args is ["--hold-journal", var journalRoot, var journalId])
     await StorageSafetyTests.HoldJournal(journalRoot, journalId);
     return;
 }
-
-if (args.Length == 3 && args[0] == "--probe-disabled")
-{
-    string gameDir = Path.GetFullPath(args[1]);
-    System.Runtime.Loader.AssemblyLoadContext.Default.Resolving += (_, name) => {
-        string path = Path.Combine(gameDir, name.Name + ".dll");
-        return File.Exists(path) ? System.Reflection.Assembly.LoadFrom(path) : null;
-    };
-    var assembly = System.Reflection.Assembly.LoadFrom(Path.GetFullPath(args[2]));
-    var output = new StringWriter();
-    var original = Console.Out;
-    try
-    {
-        Console.SetOut(output);
-        assembly.GetType("HumanPlayRecorder.ReleaseBootstrap", true)!
-            .GetMethod("Init")!.Invoke(null, null);
-    }
-    finally { Console.SetOut(original); }
-    string line = output.ToString();
-    if (!line.StartsWith("[HumanPlayRecorder] disabled: unsupported game build ") ||
-        line.TrimEnd().Contains('\n')) throw new Exception("unsupported build did not disable cleanly: " + line);
-    Console.Write(line);
-    Console.WriteLine("PASS: packaged beta DLL loaded and initializer returned without patching on unsupported build.");
-    return;
-}
-
 static void Require(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
@@ -40,16 +14,27 @@ if (args.Length > 1 && args[0] == "--verify-recordings")
 {
     foreach (var path in args.Skip(1))
     {
-        var actual = JsonSerializer.Deserialize<RunPayload>(await File.ReadAllBytesAsync(path), RecordingFormat.Json)!;
+        byte[] rawFixtureBytes = await File.ReadAllBytesAsync(path);
+        var actual = JsonSerializer.Deserialize<RunPayload>(rawFixtureBytes, S2hrCodec.PayloadJson)!;
         Require(actual.ascension == 10, "original recorder fixture is A10");
         var header = new RunHeader(actual.run_id, actual.mod_version, actual.game_version,
             actual.game_dll_sha256, actual.character, actual.seed, actual.active_mods, actual.started_at,
-            actual.mode, actual.party_size, actual.local_seat, actual.party, actual.shared_run_id) {ascension=actual.ascension,training=actual.training};
+            actual.mode, actual.party_size, actual.local_seat, actual.party, actual.shared_run_id)
+        {
+            ascension = actual.ascension, training = actual.training, environment_mods = actual.environment_mods,
+            patch_audit = actual.patch_audit, replay_contract = actual.replay_contract, input_seed = actual.input_seed,
+            setup = actual.setup, initial_state = actual.initial_state
+        };
         string fixtureDirectory = Path.Combine(Path.GetTempPath(), "hpr-fixture-" + Guid.NewGuid().ToString("N"));
         await using var queue = new UploadQueue(fixtureDirectory); // No worker or HTTP attempt.
         await CompletedRun.QueueAsync(queue, header, actual.actions, actual.floor_digests,
             actual.result, actual.ended_at, true);
-        Require((await File.ReadAllBytesAsync(Path.Combine(fixtureDirectory, actual.run_id + ".json"))).AsSpan()
+        string expectedJson = Path.Combine(fixtureDirectory, actual.run_id + ".json");
+        string expectedOversize = Path.Combine(fixtureDirectory, actual.run_id + ".json.oversize");
+        byte[] queuedV2 = File.Exists(expectedJson)
+            ? await File.ReadAllBytesAsync(expectedJson)
+            : await File.ReadAllBytesAsync(expectedOversize);
+        Require(queuedV2.AsSpan()
             .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(actual, RecordingFormat.Json)), "real fixture queue is lossless");
         Console.WriteLine($"PASS: real A10 recording assemble/queue, seats={actual.party_size}, actions={actual.actions.Length}, floors={actual.floor_digests.Length}");
     }
@@ -304,6 +289,173 @@ Console.WriteLine("PASS: queue 404 retention, malformed acknowledgement retentio
 }
 Console.WriteLine("PASS: replay owner/public consent stamped into receipts; acceptance callback");
 {
+    // A recording made on a game build other than the verified one: it uploads, and its receipt names that build's
+    // own DLL hash and loaded-content fingerprint with the decision "unverified" (the server keeps it out of
+    // training until it verifies the build). "trainable" stays bound to the verified build and its shipped catalog.
+    string otherBuild = new string('1', 64), otherFingerprint = new string('2', 64);
+    var unverifiedHttp = new QueueHandler { Code = 201, Body = null };
+    await using var unverified = new UploadQueue(Path.Combine(directory, "unverified-build"), unverifiedHttp, utcNow: () => testNow, jitter: () => 0.5);
+    var unverifiedPayload = payload with { run_id = Guid.NewGuid().ToString(), game_version = "v0.999.0",
+        game_dll_sha256 = otherBuild, training = new(otherFingerprint, "unverified") };
+    await unverified.EnqueueAsync(unverifiedPayload);
+    Require(await unverified.AttemptAsync(unverifiedPayload.run_id), "unverified-build recording uploaded");
+    using var receipt = JsonDocument.Parse(unverifiedHttp.LastReceipt!);
+    Require(receipt.RootElement.GetProperty("decision").GetString() == "unverified" &&
+        receipt.RootElement.GetProperty("game_dll_sha256").GetString() == otherBuild &&
+        receipt.RootElement.GetProperty("vanilla_fingerprint").GetString() == otherFingerprint &&
+        receipt.RootElement.GetProperty("game_version").GetString() == "v0.999.0",
+        "unverified receipt names its own build, fingerprint and decision");
+    Require(!UploadMetadata.Admissible("trainable", GameBuild.VanillaFingerprint, otherBuild) &&
+        !UploadMetadata.Admissible("trainable", otherFingerprint, GameBuild.Sha256) &&
+        UploadMetadata.Admissible("trainable", GameBuild.VanillaFingerprint, GameBuild.Sha256) &&
+        !UploadMetadata.Admissible("unverified", "short", otherBuild) &&
+        UploadMetadata.Admissible("unverified", otherFingerprint, new string('a', 64)) &&
+        !UploadMetadata.Admissible("unverified", otherFingerprint, new string('A', 64)) &&
+        !UploadMetadata.Admissible("skipped: content", otherFingerprint, otherBuild),
+        "trainable only on the verified build and catalog; unverified needs a well-formed build and fingerprint");
+}
+Console.WriteLine("PASS: unverified-build recording uploads marked unverified with its own build identity");
+{
+    // Today's server refuses unverified builds (invalid_recording / invalid_receipt): the recording stays on this PC,
+    // is not sent again and does not slow the queue, and the refusal is logged once per session, not per run.
+    var refusedDir = Path.Combine(directory, "unverified-refused");
+    var refusedHttp = new QueueHandler { Code = 422, Body = """{"error":"invalid_receipt"}""",
+        CatboxCode = System.Net.HttpStatusCode.PreconditionFailed, ServerCopyCode = System.Net.HttpStatusCode.UnprocessableEntity };
+    await using var refusedQueue = new UploadQueue(refusedDir, refusedHttp, utcNow: () => testNow, jitter: () => 0.5);
+    var errors = new StringWriter();
+    var standardError = Console.Error;
+    Console.SetError(errors);
+    try
+    {
+        var refusedRuns = Enumerable.Range(0, 2).Select(_ => payload with { run_id = Guid.NewGuid().ToString(),
+            game_dll_sha256 = new string('1', 64), training = new(new string('2', 64), "unverified") }).ToArray();
+        foreach (var run in refusedRuns)
+        {
+            await refusedQueue.EnqueueAsync(run);
+            Directory.CreateDirectory(Path.Combine(refusedDir, "incomplete"));
+            await File.WriteAllTextAsync(Path.Combine(refusedDir, "incomplete", run.run_id + ".jsonl"), "{}\n");
+            int sentBefore = refusedHttp.CatboxCalls + refusedHttp.ServerCopyCalls + refusedHttp.ReceiptCalls;
+            // Each step one settled-item interval later: a refusal counted as a failure would back off longer.
+            testNow = testNow.AddSeconds(61);
+            Require(!await refusedQueue.AttemptAsync(run.run_id) &&
+                File.Exists(Path.Combine(refusedDir, run.run_id + ".json.rejected")) &&
+                !File.Exists(Path.Combine(refusedDir, run.run_id + ".json")) &&
+                File.Exists(Path.Combine(refusedDir, "incomplete", run.run_id + ".jsonl")) &&
+                new LocalStorageBudget(refusedDir).IsServerRejected(run.run_id) && refusedHttp.ReceiptCalls == 0,
+                "a refused unverified recording is kept on this PC (journal, rejected copy) and marked refused");
+            int sentAfter = refusedHttp.CatboxCalls + refusedHttp.ServerCopyCalls + refusedHttp.ReceiptCalls;
+            testNow = testNow.AddSeconds(61);
+            Require(!await refusedQueue.AttemptAsync(run.run_id) &&
+                refusedHttp.CatboxCalls + refusedHttp.ServerCopyCalls + refusedHttp.ReceiptCalls == sentAfter && sentAfter > sentBefore,
+                "a refused unverified recording was sent again");
+        }
+        // The same refusal at the receipt (the body was stored elsewhere) is settled the same way.
+        refusedHttp.CatboxCode = System.Net.HttpStatusCode.OK;
+        var receiptRefused = payload with { run_id = Guid.NewGuid().ToString(),
+            game_dll_sha256 = new string('1', 64), training = new(new string('2', 64), "unverified") };
+        await refusedQueue.EnqueueAsync(receiptRefused);
+        testNow = testNow.AddSeconds(61);
+        Require(!await refusedQueue.AttemptAsync(receiptRefused.run_id) && refusedHttp.ReceiptCalls == 1 &&
+            File.Exists(Path.Combine(refusedDir, receiptRefused.run_id + ".json.rejected")),
+            "an unverified recording whose receipt the server refuses is kept, not retried");
+        // Settled, not failed: the next run is tried at once, without a failure back-off.
+        var next = payload with { run_id = Guid.NewGuid().ToString() };
+        refusedHttp.Code = 201; refusedHttp.Body = null;
+        await refusedQueue.EnqueueAsync(next);
+        testNow = testNow.AddSeconds(61);
+        Require(await refusedQueue.AttemptAsync(next.run_id), "an unverified refusal slowed the queue's other uploads");
+    }
+    finally { Console.SetError(standardError); }
+    int logged = errors.ToString().Split('\n').Count(line => line.Contains("unverified game builds", StringComparison.Ordinal));
+    Require(logged == 1, $"the unverified refusal was logged {logged} times, expected once per session");
+}
+Console.WriteLine("PASS: a refused unverified-build upload stays on this PC, is not retried, does not slow the queue and logs once");
+{
+    // A receipt saved by an earlier attempt (its post failed transiently) of an unverified build's recording: the
+    // server's refusal of that saved receipt is settled exactly like a fresh refusal.
+    var savedDir = Path.Combine(directory, "unverified-saved-receipt");
+    var savedHttp = new QueueHandler { Code = 503, Body = null, CatboxCode = System.Net.HttpStatusCode.PreconditionFailed };
+    await using var savedQueue = new UploadQueue(savedDir, savedHttp, utcNow: () => testNow, jitter: () => 0.5);
+    var savedRun = payload with { run_id = Guid.NewGuid().ToString(), game_dll_sha256 = new string('1', 64),
+        training = new(new string('2', 64), "unverified") };
+    await savedQueue.EnqueueAsync(savedRun);
+    Directory.CreateDirectory(Path.Combine(savedDir, "incomplete"));
+    await File.WriteAllTextAsync(Path.Combine(savedDir, "incomplete", savedRun.run_id + ".jsonl"), "{}\n");
+    testNow = testNow.AddSeconds(61);
+    Require(!await savedQueue.AttemptAsync(savedRun.run_id) && savedHttp.ReceiptCalls == 1 &&
+        File.Exists(Path.Combine(savedDir, savedRun.run_id + ".json.receipt")),
+        "fixture: a transient receipt failure did not leave the saved receipt");
+    savedHttp.Code = 422;
+    savedHttp.Body = """{"error":"invalid_receipt"}""";
+    testNow = testNow.AddHours(1);
+    var errors = new StringWriter();
+    var standardError = Console.Error;
+    Console.SetError(errors);
+    try {
+        Require(!await savedQueue.AttemptAsync(savedRun.run_id) && savedHttp.ReceiptCalls == 2 &&
+            File.Exists(Path.Combine(savedDir, savedRun.run_id + ".json.rejected")) &&
+            File.Exists(Path.Combine(savedDir, savedRun.run_id + ".json.receipt.rejected")) &&
+            File.Exists(Path.Combine(savedDir, "incomplete", savedRun.run_id + ".jsonl")) &&
+            new LocalStorageBudget(savedDir).IsServerRejected(savedRun.run_id),
+            "a refused saved receipt of an unverified build was not kept on this PC and marked refused");
+        testNow = testNow.AddSeconds(61);
+        int sent = savedHttp.CatboxCalls + savedHttp.ServerCopyCalls + savedHttp.ReceiptCalls;
+        Require(!await savedQueue.AttemptAsync(savedRun.run_id) &&
+            savedHttp.CatboxCalls + savedHttp.ServerCopyCalls + savedHttp.ReceiptCalls == sent,
+            "a refused saved receipt of an unverified build was sent again");
+        // Settled, not failed: the next run is tried one settled-item interval later.
+        var next = payload with { run_id = Guid.NewGuid().ToString() };
+        savedHttp.Code = 201; savedHttp.Body = null;
+        await savedQueue.EnqueueAsync(next);
+        testNow = testNow.AddSeconds(61);
+        Require(await savedQueue.AttemptAsync(next.run_id), "a refused saved receipt slowed the queue's other uploads");
+    }
+    finally { Console.SetError(standardError); }
+    Require(!errors.ToString().Contains("unverified game builds", StringComparison.Ordinal),
+        "the unverified refusal was reported again in the same session");
+}
+Console.WriteLine("PASS: a saved receipt of an unverified build that the server refuses is settled like a fresh refusal");
+{
+    // The party hold never deletes a run kept on this PC: an unverified multiplayer run past its hold, and a refused
+    // one whose recording is queued again, keep their recording and journal and send nothing; an ordinary one past
+    // its hold is still purged.
+    var heldDir = Path.Combine(directory, "kept-past-hold");
+    var heldHttp = new QueueHandler { Code = 201, Body = null };
+    await using var heldQueue = new UploadQueue(heldDir, heldHttp, utcNow: () => testNow, jitter: () => 0.5);
+    var ended = testNow.AddHours(-1);
+    HumanPlayRecorder.RunPayload Party(HumanPlayRecorder.RunPayload run) => run with { run_id = Guid.NewGuid().ToString(),
+        shared_run_id = Guid.NewGuid().ToString(), started_at = ended.AddHours(-1).ToString("O"), ended_at = ended.ToString("O") };
+    var unverifiedParty = Party(mpPayload) with { game_dll_sha256 = new string('1', 64), training = new(new string('2', 64), "unverified") };
+    var refusedParty = Party(mpPayload);
+    var ordinaryParty = Party(mpPayload);
+    var heldBudget = new LocalStorageBudget(heldDir);
+    string Journal(HumanPlayRecorder.RunPayload run) => Path.Combine(heldDir, "incomplete", run.run_id + ".jsonl");
+    string Body(HumanPlayRecorder.RunPayload run) => Path.Combine(heldDir, run.run_id + ".json");
+    foreach (var run in new[] { unverifiedParty, refusedParty, ordinaryParty })
+    {
+        await heldQueue.EnqueueAsync(run);
+        Directory.CreateDirectory(Path.Combine(heldDir, "incomplete"));
+        await File.WriteAllTextAsync(Journal(run), "{}\n");
+    }
+    heldBudget.MarkServerRejected(refusedParty.run_id);
+    testNow = testNow.Add(UploadQueue.PartyHold).AddHours(1);
+    await heldQueue.ExpireHeldAsync();
+    Require(!File.Exists(Body(ordinaryParty)) && !File.Exists(Journal(ordinaryParty)),
+        "fixture: an ordinary multiplayer run past its hold was not purged");
+    foreach (var kept in new[] { unverifiedParty, refusedParty })
+    {
+        Require(File.Exists(Body(kept)) && File.Exists(Journal(kept)),
+            $"the party hold deleted a run kept on this PC ({kept.training?.decision}, refused={heldBudget.IsServerRejected(kept.run_id)})");
+        int sent = heldHttp.CatboxCalls + heldHttp.ServerCopyCalls + heldHttp.ReceiptCalls;
+        testNow = testNow.AddSeconds(61);
+        Require(!await heldQueue.AttemptAsync(kept.run_id) && File.Exists(Body(kept)) && File.Exists(Journal(kept)) &&
+            heldHttp.CatboxCalls + heldHttp.ServerCopyCalls + heldHttp.ReceiptCalls == sent,
+            "an attempt past the hold deleted or sent a run kept on this PC");
+    }
+    Require(heldBudget.IsServerRejected(refusedParty.run_id), "the party hold cleared a server refusal");
+}
+Console.WriteLine("PASS: the party hold never deletes an unverified or refused run (recording and journal kept, nothing sent); an ordinary one past its hold is purged");
+{
     // Catbox refusing uploads (412 Invalid uploader) must not hold runs back: the server keeps the copy.
     var fallbackHttp = new QueueHandler { Code = 201, Body = null, CatboxCode = System.Net.HttpStatusCode.PreconditionFailed };
     await using var fallback = new UploadQueue(Path.Combine(directory, "server-copy"), fallbackHttp, utcNow: () => testNow, jitter: () => 0.5);
@@ -456,8 +608,17 @@ sealed class QueueHandler : HttpMessageHandler
     public int CatboxCalls;
     public System.Net.HttpStatusCode CatboxCode = System.Net.HttpStatusCode.OK;
     public int ServerCopyCalls;
+    public System.Net.HttpStatusCode ServerCopyCode = System.Net.HttpStatusCode.Created;
+    public byte[]? LastServerCopy;
     public int ReceiptCalls;
     public byte[]? LastReceipt;
+    // The status/capability endpoint (SPEC section 14 G4/M3).
+    public int StatusCode = 200;
+    public int StatusCalls;
+    // Default: a server that does not take v3, so the tests of the published v2 path run on that path.
+    public string[]? RecordingFormats = ["v2"];
+    // By default RunEndpoint omits recording_formats so every MP test proves status-only capability discovery.
+    public string[]? RunRecordingFormats = null;
     // The run-clearance endpoint (a multiplayer run asks before any byte leaves the PC).
     public string RunState = "cleared";
     public int RunCode = 200;
@@ -468,6 +629,19 @@ sealed class QueueHandler : HttpMessageHandler
     {
         if(request.Headers.UserAgent.ToString()!=UploadQueue.UserAgent)
             throw new Exception("missing or identifying User-Agent");
+        if (request.RequestUri == UploadQueue.StatusEndpoint)
+        {
+            StatusCalls++;
+            ValidRequest &= request.Method == HttpMethod.Get;
+            string statusJson = RecordingFormats is null
+                ? """{"unverified":true,"index_bytes":0}"""
+                : JsonSerializer.Serialize(new { unverified = true, index_bytes = 0, recording_formats = RecordingFormats });
+            var statusResponse = new HttpResponseMessage((System.Net.HttpStatusCode)StatusCode)
+                { Content = new StringContent(statusJson) };
+            if (RetrySeconds is { } statusSeconds && StatusCode is 429 or 503)
+                statusResponse.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(statusSeconds));
+            return statusResponse;
+        }
         if (request.RequestUri == UploadQueue.CatboxEndpoint)
         {
             CatboxCalls++;
@@ -478,8 +652,16 @@ sealed class QueueHandler : HttpMessageHandler
                 parts.All(p => p.Headers.ContentDisposition?.Name?.Trim('"') != "userhash");
             using var compressed = await parts[1].ReadAsStreamAsync(ct);
             using var gzip = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress);
-            using var recording = await JsonDocument.ParseAsync(gzip, cancellationToken: ct);
-            ValidRequest &= recording.RootElement.GetProperty("schema").GetString() == "sts2-human-run-v2";
+            using var rawStream = new MemoryStream();
+            await gzip.CopyToAsync(rawStream, ct);
+            byte[] plain = rawStream.ToArray();
+            byte[] jsonBytes = S2hrCodec.IsS2hr(plain) ? S2hrCodec.DecodeToV2(plain, S2hrLimits.Untrusted) : plain;
+            using var recording = JsonDocument.Parse(jsonBytes);
+            string? docSchema = recording.RootElement.GetProperty("schema").GetString();
+            string? fileName = parts[1].Headers.ContentDisposition?.FileName?.Trim('"');
+            // A v3 container never goes to Catbox: its upload must be repeatable under the same address.
+            ValidRequest &= docSchema is "sts2-human-run-v1" or "sts2-human-run-v2" &&
+                !S2hrCodec.IsS2hr(plain) && fileName == "recording.json.gz";
             return new HttpResponseMessage(CatboxCode) {
                 Content = new StringContent(CatboxCode == System.Net.HttpStatusCode.OK ? "https://files.catbox.moe/abc123.gz" : "Invalid uploader") };
         }
@@ -487,7 +669,11 @@ sealed class QueueHandler : HttpMessageHandler
         {
             ServerCopyCalls++;
             ValidRequest &= request.Method == HttpMethod.Post && request.Content?.Headers.ContentType?.MediaType == "application/gzip";
-            string sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(await request.Content!.ReadAsByteArrayAsync(ct)));
+            byte[] gz = await request.Content!.ReadAsByteArrayAsync(ct);
+            LastServerCopy = gz;
+            string sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(gz));
+            if (ServerCopyCode != System.Net.HttpStatusCode.Created)
+                return new HttpResponseMessage(ServerCopyCode) { Content = new StringContent("""{"error":"invalid_recording"}""") };
             return new HttpResponseMessage(System.Net.HttpStatusCode.Created) {
                 Content = new StringContent($$"""{"url":"{{UploadQueue.ServerRecordingPrefix}}{{sha}}.gz","sha256":"{{sha}}"}""") };
         }
@@ -497,8 +683,9 @@ sealed class QueueHandler : HttpMessageHandler
             ValidRequest &= request.Method == HttpMethod.Post &&
                 request.Content?.Headers.ContentType?.ToString() == "application/json; charset=utf-8";
             LastRun = await request.Content!.ReadAsByteArrayAsync(ct);
+            string formatsPart = RunRecordingFormats is null ? "" : $",\"recording_formats\":{JsonSerializer.Serialize(RunRecordingFormats)}";
             var runResponse = new HttpResponseMessage((System.Net.HttpStatusCode)RunCode)
-                { Content = new StringContent($$"""{"run":"x","state":"{{RunState}}"}""") };
+                { Content = new StringContent($$"""{"run":"x","state":"{{RunState}}"{{formatsPart}}}""") };
             if (RetrySeconds is { } runSeconds)
                 runResponse.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(runSeconds));
             return runResponse;
@@ -513,10 +700,11 @@ sealed class QueueHandler : HttpMessageHandler
         string hash = receipt.RootElement.GetProperty("sha256").GetString()!;
         ValidRequest &= !receipt.RootElement.TryGetProperty("actions", out _) &&
             receipt.RootElement.GetProperty("catbox_url").GetString() == (CatboxCode == System.Net.HttpStatusCode.OK &&
+                receipt.RootElement.GetProperty("schema").GetString() != S2hrCodec.ContainerSchema &&
                 receipt.RootElement.GetProperty("party_size").GetInt32() == 1 ?
                 "https://files.catbox.moe/abc123.gz" : UploadQueue.ServerRecordingPrefix + hash + ".gz");
         var response = new HttpResponseMessage((System.Net.HttpStatusCode)Code)
-            { Content = new StringContent(Body ?? $$"""{"sha256":"{{hash}}","status":"accepted","receipt_sha256":"{{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(receiptBytes))}}"}""") };
+            { Content = new StringContent(Body ?? $$"""{"sha256":"{{hash}}","status":"{{(Code == 200 ? "duplicate" : "accepted")}}","receipt_sha256":"{{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(receiptBytes))}}"}""") };
         if (RetrySeconds is { } seconds)
             response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
         return response;

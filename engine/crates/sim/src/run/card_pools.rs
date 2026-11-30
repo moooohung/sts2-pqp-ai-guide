@@ -95,13 +95,31 @@ const NECROBINDER: &[&str] = &[
     "TIMES_UP", "TRANSFIGURE", "UNDEATH", "UNDERWORLD", "UNLEASH", "VEILPIERCER",
     "WISP",
 ];
+// FoolCardPool.GenerateAllCards (all Fool epochs revealed).
+const FOOL: &[&str] = &[
+    "ALL_IS_WELL_CARD", "ANGUISH", "ARCHERY_CARD", "ARROW_STAB", "BLOSSOM_SHOT", "BLOT_OUT_THE_SKY",
+    "BOUNCE", "BOW_SMACK", "BRACE", "BRIGHTEN_UP", "CHO_BARBS_CARD", "CHO_CHORUS",
+    "CHO_FIRM", "CHO_KI", "CHO_LIMBS", "CHO_READY", "CODA", "COMPOST_CARD",
+    "COVERING_FIRE_CARD", "DEEP_STRETCH", "DEFEND_FOOL", "DISLIKE_YOU_CARD", "DIVINE_SHOT", "ECSTASY_CARD",
+    "ENCORE_CARD", "ENNUI_CARD", "ENRAPTURE", "ENSEMBLE_CARD", "EPIC_RETRIEVAL", "EXPLOSIVE_ARROWS_CARD",
+    "FLORESCENCE", "GROWTH", "HARMONIC_SHIELD", "HEAVY_SHOT", "HIDDEN_ROOTS_CARD", "HOBBLING_SHOT",
+    "HONING_CARD", "JEST", "KI_CHANT", "KI_HOP", "KI_REST", "KI_VERSE_CARD",
+    "KI_WHIP", "LOCKED_IN", "FOOLISH_SHOT", "LOST_LUTE_CARD", "LULLABY_CARD", "MELODIC_SHOT",
+    "MOTIF_CARD", "MOURNING_BLOW", "MYTHIC_FORM_CARD", "NAIL", "NOCK", "OPTIMISM", "PUNCH_OF_JOY",
+    "QUICK_SHOT", "QUIETUS_CARD", "QUIVER", "RAIN_SHOT", "TWIN_SHOT", "RECALL",
+    "REPEAT_SHOT", "RHYTHM_STRIKE", "RUMMAGE", "SELF_DEPRECATE", "SERRATED_ARROWS_CARD", "SHOW_OFF_CARD",
+    "SIMPLETON_CARD", "SKY_SHOT", "SONG_PATH_CARD", "SORROWFUL_STRIKE", "STEADY_CADENCE", "STRIKE_FOOL",
+    "TIMBER", "TRICK_SHOT", "TUNE_CARD", "UPROOT", "VIOLENT_CHORD_CARD", "VITRIOL",
+    "WAH_BLAST", "WAH_CHO", "WAH_CHO_KI", "WAH_HAMMER", "WAH_KI", "WAH_SYMPHONY",
+    "WAH_SWEEP", "WAH_TOUCH", "WHISTLING_ARROWS", "WREST", "YAH_CARD", "YOGA",
+];
 const COLORLESS: &[&str] = &[
     "ALCHEMIZE", "ANOINTED", "AUTOMATION", "BEACON_OF_HOPE", "BEAT_DOWN", "BELIEVE_IN_YOU",
     "BOLAS", "CALAMITY_CARD", "CATASTROPHE", "COORDINATE_CARD", "DARK_SHACKLES", "DISCOVERY",
     "DRAMATIC_ENTRANCE", "ENTROPY", "EQUILIBRIUM", "ETERNAL_ARMOR", "FASTEN", "FINESSE",
     "FISTICUFFS", "FLASH_OF_STEEL", "GANG_UP", "GOLD_AXE", "HAND_OF_GREED", "HIDDEN_GEM",
     "HUDDLE_UP", "IMPATIENCE", "INTERCEPT_CARD", "JACK_OF_ALL_TRADES", "JACKPOT", "KNOCKDOWN",
-    "LIFT", "MASTER_OF_STRATEGY", "MAYHEM_CARD", "MIMIC", "MIND_BLAST", "NOSTALGIA_CARD",
+    "LIFT", "MASTER_OF_STRATEGY", "MAYHEM_CARD", "MIMIC", "MIND_BLAST", "MY_SHINIES", "NOSTALGIA_CARD",
     "OMNISLICE", "PANACHE_CARD", "PANIC_BUTTON", "PREP_TIME", "PRODUCTION", "PROLONG",
     "PROWESS", "PURITY", "RALLY", "REND", "RESTLESSNESS", "ROLLING_BOULDER", "SALVO",
     "SCRAWL", "SECRET_TECHNIQUE", "SECRET_WEAPON", "SEEKER_STRIKE", "SHOCKWAVE", "SPLASH",
@@ -115,20 +133,26 @@ const CURSE: &[&str] = &[
 ];
 const STATUS: &[&str] = &[
     "BECKON", "BURN", "DAZED", "DEBRIS", "FRANTIC_ESCAPE", "INFECTION",
-    "WITHER", "SLIMED", "SOOT", "TOXIC", "VOID", "WOUND",
+    "WITHER", "SADNESS", "SLIMED", "SOOT", "TOXIC", "VOID", "WOUND",
 ];
-// C# TokenCardPool.GenerateAllCards. The r7 schema represents these with STATUS
-// rarity, so distinguish the source-format token models from real status cards.
+// C# TokenCardPool.GenerateAllCards (0.114.0 `Models/CardPools/TokenCardPool.cs`, in
+// its order). The r7 schema represents these with STATUS rarity, so
+// distinguish the source-format token models from real status cards.
 const TOKEN: &[&str] = &[
-    "DISINTEGRATION", "FUEL", "GIANT_ROCK", "LUMINESCE", "MIND_ROT",
-    "MINION_DIVE_BOMB", "MINION_SACRIFICE", "MINION_STRIKE", "SHIV", "SLOTH_STATUS",
-    "SOUL", "SOVEREIGN_BLADE", "SWEEPING_GAZE", "WASTE_AWAY",
+    "AMNESIA_CARD", "DEATH", "DISINTEGRATION", "FUEL", "GIANT_ROCK", "JOY", "JUDGEMENT", "JUSTICE",
+    "LUMINESCE", "MIND_ROT", "MINION_DIVE_BOMB", "MINION_SACRIFICE", "MINION_STRIKE", "SHIV",
+    "SLOTH_STATUS", "SOUL", "SOVEREIGN_BLADE", "SWEEPING_GAZE", "STRENGTH_CARD", "TEMPERANCE",
+    "THE_CHARIOT", "THE_DEVIL", "THE_FOOL", "THE_LOVERS", "THE_EMPEROR", "THE_EMPRESS",
+    "THE_HANGED_MAN", "THE_HERMIT", "THE_HIEROPHANT", "THE_HIGH_PRIESTESS", "THE_MAGICIAN",
+    "THE_MOON", "THE_SHOT", "THE_STAR", "THE_SUN", "THE_TOWER", "THE_WORLD", "WASTE_AWAY",
+    "WHEEL_OF_FORTUNE",
 ];
 
 const POOLS: &[(crate::character::CardPool, &[&str])] = &[
     (crate::character::CardPool::Ironclad, IRONCLAD), (crate::character::CardPool::Silent, SILENT), (crate::character::CardPool::Defect, DEFECT),
     (crate::character::CardPool::Regent, REGENT), (crate::character::CardPool::Necrobinder, NECROBINDER), (crate::character::CardPool::Colorless, COLORLESS),
     (crate::character::CardPool::Curse, CURSE), (crate::character::CardPool::Status, STATUS),
+    (crate::character::CardPool::Fool, FOOL),
 ];
 
 pub(super) fn cards(pool: crate::character::CardPool, multiplayer: bool) -> Result<Vec<CardId>, &'static str> {
@@ -161,6 +185,13 @@ pub(super) fn transformations(original: &Card, multiplayer: bool) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fool_canonical_pool_inserts_optimism_and_replaces_rapid_shot_in_place() {
+        assert_eq!(FOOL.len(), 91);
+        assert!(FOOL.windows(3).any(|cards| cards == ["NOCK", "OPTIMISM", "PUNCH_OF_JOY"]));
+        assert!(FOOL.windows(3).any(|cards| cards == ["RAIN_SHOT", "TWIN_SHOT", "RECALL"]));
+        assert!(!FOOL.contains(&"RAPID_SHOT"));
+    }
     #[test]
     fn run_pools_include_noncombat_cards_and_keep_original_character_and_curses() {
         for &(pool, _) in POOLS {

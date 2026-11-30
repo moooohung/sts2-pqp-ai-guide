@@ -1,0 +1,12 @@
+{
+  "allow": [
+    {
+      "match": "^Models/Powers/DoomPower\\.cs\\|global::_003CPrivateImplementationDetails_003E\\.InlineArray(ElementRef|AsReadOnlySpan)<global::_003C_003Ey__InlineArray2<Task>, Task>$",
+      "why": "compiler InlineArray helpers ILSpy emits for a two-task span (Task.WhenAll of the death animation and the doom VFX, DoomPower.cs:160-164); no game state is read"
+    },
+    {
+      "match": "^Runs/RunManager\\.cs\\|global::_003CPrivateImplementationDetails_003E\\.ThrowSwitchExpressionException$",
+      "why": "compiler helper for an unmatched switch arm (RunManager.cs:929, RoomType -> MapPointType default case); throws, reads no game state"
+    }
+  ]
+}

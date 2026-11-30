@@ -21,7 +21,7 @@ impl NativeEncoder {
         let combat = (phase == RunPhase::Combat).then(|| run.combat()).flatten();
         let global = self.global(obs, ctx, id(Namespace::RunPhase, phase as usize), 1, combat, run.native_public_boss())?;
         if let Some(c) = combat {
-            let status = self.combat(obs, c, global, false, |_| character,
+            let status = self.combat(obs, c, global, CombatSurface::Solo, |_| character,
                 |slot| c.can_discard_potion_for_player(0, slot))?;
             if let Some(map) = run.visible_map() {
                 self.map(obs, map, ctx.act_index, ctx.coord, |_| false, |index| run.native_map_visited(index))?;
@@ -30,11 +30,12 @@ impl NativeEncoder {
             self.finish(obs, status)?; return Ok(());
         }
         let mut seat = Row { kind: RowKind::Seat, detail: [id(Namespace::Character, character as usize),
-            ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], parent: global, ..Row::default() };
+            ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], parent: global, ..Row::default() };
         ints(&mut seat.numbers, &[(0, 0), (1, 0), (2, ctx.hp), (3, ctx.max_hp), (6, ctx.max_energy),
             (8, ctx.gold), (9, ctx.max_potion_slots)])?;
         seat.flags.set(Flag::Alive, ctx.hp > 0); seat.flags.set(Flag::Participating, true);
         self.seat_rows[0] = Self::row(obs, seat)?;
+        self.seat_characters[0] = Some(character);
         self.inventory(obs, 0, &ctx.deck, &ctx.relics, &ctx.potions, ctx.max_potion_slots.max(0) as usize, None)?;
         if let Some(map) = run.visible_map() {
             self.map(obs, map, ctx.act_index, ctx.coord, |index| run.native_map_reachable(index), |index| run.native_map_visited(index))?;
@@ -63,7 +64,7 @@ impl NativeEncoder {
             RunPhase::RestSite => {
                 for offer in run.native_rest_offers() {
                     let mut row = Row { kind: RowKind::RestService, detail: [id(Namespace::RestOptionKind, offer.kind as usize),
-                        ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[0], ..Row::default() };
+                        ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[0], ..Row::default() };
                     ints(&mut row.numbers, &[(3, as_i32(offer.index)?)])?; row.flags.set(Flag::Locked, !offer.enabled);
                     if offer.kind == RestOptionKind::Heal {
                         let heal = if self.legacy_mode { run.native_rest_base_heal_amount() } else { run.native_rest_heal_amount() };
@@ -85,11 +86,20 @@ impl NativeEncoder {
                 }
             }
             RunPhase::Treasure => {
-                let relic = run.native_treasure_relic();
+                // The relic holders appear only once the chest opens (NTreasureRoom.OpenChest).
+                let relic = run.native_treasure_relic().filter(|_| !run.native_treasure_chest_closed());
                 let row = Row { kind: RowKind::Treasure, model: relic.map_or(ContentId::ABSENT, |id_| id(Namespace::RelicId, id_.index())),
                     owner: self.seat_rows[0], ..Row::default() };
                 let handle = Self::row(obs, row)?;
-                if active { self.simple(obs, Command::Solo(SoloCommand::Collect), handle, true)?; }
+                if active && run.native_treasure_chest_closed() {
+                    self.simple(obs, Command::Solo(SoloCommand::OpenTreasure), handle, true)?;
+                } else if active && run.native_treasure_picking_finished() {
+                    // RelicPickingFinished enables the room's Proceed (NTreasureRoom.cs:249-255).
+                    self.simple(obs, Command::Solo(SoloCommand::SkipRewards), handle, true)?;
+                } else if active { self.simple(obs, Command::Solo(SoloCommand::Collect), handle, true)?; }
+                if active && relic.is_some() && !run.native_treasure_chest_closed() {
+                    self.simple(obs, Command::Solo(SoloCommand::SkipTreasureRelic), handle, true)?;
+                }
             }
             RunPhase::Combat => return Err(EncodeError::InvalidState("combat phase without combat")),
             RunPhase::RunOver | RunPhase::MapChoice => {},
@@ -97,7 +107,7 @@ impl NativeEncoder {
         if let Some(choice) = choice {
             let (min, max, optional, single) = choice.bounds();
             let mut row = Row { kind: RowKind::Choice, detail: [choice.purpose().into(), choice.effect().map_or(ContentId::ABSENT, Into::into),
-                ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[0], ..Row::default() };
+                ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[0], ..Row::default() };
             ints(&mut row.numbers, &[(1, as_i32(min)?), (2, as_i32(max)?), (3, as_i32(choice.selected_count())?), (4, 0)])?;
             for (flag, value) in [(Flag::Optional, optional), (Flag::SingleSelect, single), (Flag::Ordered, true),
                 (Flag::CanConfirm, choice.can_confirm())] { row.flags.set(flag, value); }
@@ -185,15 +195,15 @@ impl NativeEncoder {
         }
         let owner = self.seat_rows[usize::from(self.decision.actor)];
         let parent = Self::row(obs, Row { kind: RowKind::Event, model: event.into(), detail: [event.into(), ContentId::ABSENT,
-            ContentId::ABSENT, ContentId::ABSENT], owner, ..Row::default() })?;
+            ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner, ..Row::default() })?;
         if modal::is_modal_page(page) {
             let kind = if matches!(page.parameter, EventParameter::AbandonRunConfirmation(_)) { 0 } else { 1 };
             return Self::row(obs, Row { kind: RowKind::Modal, model: id(Namespace::PublicModalKind, kind),
-                detail: [page.id.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+                detail: [page.id.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
                 owner, parent, ..Row::default() });
         }
         let mut row = Row { kind: RowKind::EventPage, model: page.id.into(), detail: [page.id.into(), ContentId::ABSENT,
-            ContentId::ABSENT, ContentId::ABSENT], owner, parent, ..Row::default() };
+            ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner, parent, ..Row::default() };
         let (parameter, x, y) = event_parameter(page.parameter);
         if let Some(value) = parameter.or(x) { ints(&mut row.numbers, &[(1, value)])?; }
         if let Some(value) = y { ints(&mut row.numbers, &[(2, value)])?; }
@@ -206,7 +216,7 @@ impl NativeEncoder {
             return self.abandon_modal_option(obs, parent, index, confirm, enabled);
         }
         let mut row = Row { kind: RowKind::EventOption, model: offered.unwrap_or_else(|| visible_id.into()),
-            detail: [visible_id.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+            detail: [visible_id.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
             owner: self.seat_rows[usize::from(self.decision.actor)], parent, ..Row::default() };
         ints(&mut row.numbers, &[(0, as_i32(index)?)])?; row.flags.set(Flag::Locked, !enabled);
         let (parameter, x, y) = event_parameter(option.parameter);
@@ -311,9 +321,10 @@ impl NativeEncoder {
         for (display, index) in run.native_reward_indices().enumerate() {
             let reward = run.native_reward(index).ok_or(EncodeError::InvalidState("reward vanished"))?;
             can_skip_set |= reward.skippable;
-            let mut row = Row { kind: RowKind::Reward, detail: [reward.kind.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+            let mut row = Row { kind: RowKind::Reward, detail: [reward.kind.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
                 owner: self.seat_rows[0], ..Row::default() };
             ints(&mut row.numbers, &[(1, as_i32(display)?)])?;
+            if let NativeRewardContent::Gold(amount) = reward.content { ints(&mut row.numbers, &[(0, amount)])?; }
             for (flag, value) in [(Flag::Selected, reward.active), (Flag::Skippable, reward.skippable),
                 (Flag::SkipCompletes, reward.skip_completes)] { row.flags.set(flag, value); }
             let mut reroll_allowed = false; let mut sacrifice_allowed = false;
@@ -327,8 +338,11 @@ impl NativeEncoder {
             let focused = active && reward.active;
             let index_arg = if focused { None } else { Some(display as u32) };
             match reward.content {
-                NativeRewardContent::Cards { cards, closed, .. } => {
-                    if container_active { self.reward_action(obs, SoloCommand::OpenReward { reward_index: display as u32 }, parent, ContentId::ABSENT, None, index, true)?; }
+                NativeRewardContent::Gold(_) => {
+                    if container_active { self.reward_action(obs, SoloCommand::CollectGold { reward_index: display as u32 }, parent, ContentId::ABSENT, None, index, true)?; }
+                }
+                NativeRewardContent::Cards { cards, closed, reopenable, .. } => {
+                    if container_active && reopenable { self.reward_action(obs, SoloCommand::OpenReward { reward_index: display as u32 }, parent, ContentId::ABSENT, None, index, true)?; }
                     if reward.active && !closed {
                         for (index, card) in cards.iter().enumerate() {
                             let source = self.card(obs, card, self.seat_rows[0], parent, PileKind::None, None, None)?;

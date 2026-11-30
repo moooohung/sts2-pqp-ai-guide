@@ -225,7 +225,8 @@ mod tests {
         let k = c.new_card(0, CardId::BelieveInYou, false).unwrap();
         c.players[0].hand.push(k);
         let base = (1 + R7_MAX_HAND_SIZE) as u16;
-        for target in 0..3 {
+        assert!(decode_combat_action(base, &c, &[enemy], false).is_err());
+        for target in 1..3 {
             let binding = decode_combat_action(base + target, &c, &[enemy], false).unwrap();
             assert_eq!(binding.hand_index, 0);
             assert_eq!(binding.target, Some(target as CId));

@@ -94,7 +94,7 @@ fn untargeted_weak_preview_has_no_paper_krane_recipient_in_any_seat() {
 fn scrape_discards_entire_batch_before_a_sly_memento_mori_autoplays() {
     for owner in 0..4 {
         let mut c = setup(owner);
-        // MementoMori.cs CanonicalVars: 9 + 4 * all four discards.
+        // MementoMori.cs (0.113.0): fixed 19 damage, no discard scaling.
         let k = c.new_card(owner, CardId::MementoMori, false).unwrap();
         c.cards[k as usize].cv.sly_this_turn = true;
         c.players[owner].draw.push(k);
@@ -107,9 +107,9 @@ fn scrape_discards_entire_batch_before_a_sly_memento_mori_autoplays() {
         let target = c.enemies[0];
         c.execute_card_play(k, Some(target), false, false);
         assert_eq!(c.hist.discarded_this_turn, 4);
-        // Scrape 7 + four Tingsha hits 12 + Memento Mori 25.
+        // Scrape 7 + four Tingsha hits 12 + Memento Mori 19.
         assert_eq!(c.enemies.iter().map(|&e| c.cr(e).hp).sum::<i32>(),
-            c.enemies.len() as i32 * 200 - 44);
+            c.enemies.len() as i32 * 200 - 38);
         assert!(c.fault.is_none());
     }
 }

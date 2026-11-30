@@ -92,7 +92,10 @@ impl RunManager {
             let kind = match event.ints[0] {
                 0 => self.roll_event_potion().map(RewardItemKind::Potion),
                 1 => { self.upgrade_random_event_cards(&mut event.rng, 2); None }
-                2 => Some(RewardItemKind::Relic(self.pull_player_relic(None, false))),
+                2 => {
+                    let rarity = crate::run::events::relic_rarity(&mut event.rng);
+                    Some(RewardItemKind::Relic(self.pull_player_relic(Some(rarity), false)))
+                }
                 _ => return Err("invalid Dummy reward"),
             };
             if let Some(kind) = kind {

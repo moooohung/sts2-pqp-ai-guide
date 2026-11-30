@@ -300,7 +300,7 @@ pub fn decode_simulator_action(
 }
 
 /// Decode targeted slots using the hand card's target side, preserving the r7 action layout.
-/// C# CardModel.IsValidTarget allows living same-side players for AnyAlly, including self.
+/// Ally bindings follow the game's manual target selector.
 pub fn decode_combat_action(
     simulator_action: u16,
     combat: &crate::combat::Combat,
@@ -321,7 +321,7 @@ pub fn decode_combat_action_for_player(
     if !combat.players.is_player(actor) {
         return Err(ObsError::InvalidActionSlot);
     }
-    if combat.pending_choice.is_some() && combat.pending_choice_for_player(actor).is_none() {
+    if choice_mode && combat.pending_choice_for_player(actor).is_none() {
         return Err(ObsError::InvalidActionSlot);
     }
     let action = simulator_action as usize;
@@ -357,7 +357,7 @@ pub fn decode_combat_action_for_player(
         if let Some(&k) = combat.players[actor].hand.get(hand_index)
             && combat.card_target_type(k) == crate::tables::TargetType::AnyAlly
         {
-            if target >= combat.players.len() || !combat.cr(target as CId).is_alive() {
+            if !combat.selectable_ally(actor, target as CId) {
                 return Err(ObsError::InvalidActionSlot);
             }
             return Ok(ActionSlot {

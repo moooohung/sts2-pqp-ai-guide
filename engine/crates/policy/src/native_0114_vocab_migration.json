@@ -1,0 +1,23 @@
+{
+  "from_capture": "A6CC282C52B96AD2E01D5692B1144B33AA8E3BA4E969582F648ECB13B2F751D7",
+  "to_capture": "DDCEB87905B6096DEB7BE975922E24A53992453675DF26DF545B1C46B1826C5D",
+  "renames": [],
+  "dropped": [
+    {"registry": "ArrowStatus", "name": "Destroyed"},
+    {"registry": "Command", "name": "Call<MythicFormPower>"},
+    {"registry": "Command", "name": "Call<TheShot>"},
+    {"registry": "Command", "name": "CardCmd.Downgrade"},
+    {"registry": "Command", "name": "PowerCmd.Apply<FreeCardPower>"},
+    {"registry": "PowerId", "name": "FreeCard"},
+    {"registry": "PublicVariable", "name": "CalculatedStretch"},
+    {"registry": "VarKey", "name": "CalculatedStretch"}
+  ],
+  "dropped_flags": ["DestroyAfterImpaled"],
+  "added": [
+    {"registry": "CardId", "name": "Optimism"},
+    {"registry": "CardId", "name": "TwinShot"},
+    {"registry": "Command", "name": "CardCmd.RemoveAllUpgrades"},
+    {"registry": "Hook", "name": "AfterPlayerTurnStartEarly"},
+    {"registry": "Hook", "name": "BeforeAnimPlayedInCompendium"}
+  ]
+}

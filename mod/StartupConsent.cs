@@ -59,12 +59,18 @@ public static class StartupConsent
         enabledCallback = onChoice;
         Volatile.Write(ref enabled, 1);
     }
+    internal static void Disable()
+    {
+        Volatile.Write(ref enabled, 0);
+        enabledCallback = null;
+    }
 
     internal static void OnMainMenuReady()
     {
         if (Volatile.Read(ref enabled) == 0 || Interlocked.Exchange(ref ran, 1) != 0) return;
         var state = LoadState();
-        if (state.never_ask || OriginalRulesSettings.Enabled) return;
+        // Its first answer turns the original rules on: not offered where they are off on this game build.
+        if (state.never_ask || OriginalRulesSettings.Enabled || !GameFeatures.Enabled(GameFeature.OriginalRules)) return;
         IReadOnlyList<StartupOffendingMod> offending;
         try { offending = StartupContentScan.OffendingModsAtStartup(); }
         catch (Exception e)

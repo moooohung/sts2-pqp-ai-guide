@@ -6,14 +6,14 @@ impl MpRun {
         option: EventOptionIdentity) -> Result<(), &'static str> {
         let potions = if option.is(EventOptionId::PotionCourierInitialGrabPotions) {
             let foul = PotionId::Foulpotion;
-            [Some(foul); 3]
+            [Some(foul); crate::run::event_vars::potion_courier::FOUL_POTIONS]
         } else if option.is(EventOptionId::PotionCourierInitialRansack) {
             let player = self.roster.player_mut(seat).unwrap();
             let pool: Vec<_> = super::super::potion_pools::cards(player.character)
                 .ok_or("courier potion pool missing")?.into_iter()
                 .filter(|id| POTION_INFO[id.index()].rarity == PotionRarity::Uncommon).collect();
             if pool.is_empty() {
-                self.finish_event_seat(seat);
+                self.finish_event(seat, event);
                 return Ok(());
             }
             let potion = pool[player.rngs.rewards.choice_index(pool.len())];

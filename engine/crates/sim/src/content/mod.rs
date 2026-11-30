@@ -9,16 +9,19 @@ use smallvec::SmallVec;
 
 mod cards_basic;
 mod cards_colorless;
-pub(crate) use cards_colorless::CARD_NAME_RANK;
 mod cards_defect;
 mod cards_regent;
 mod cards_necro;
+mod cards_events_0113;
+pub(crate) mod cards_fool;
+pub(crate) use cards_events_0113::dingy_upgrade_delta;
 mod kit;
-pub(crate) use kit::move_to_hand;
+pub(crate) use kit::{move_to_hand, stable_shuffle, transform_into_created};
 mod cards_ironclad_attacks;
 mod cards_ironclad_skills;
 pub(crate) mod exhaust_calls;
 mod cards_silent;
+mod monster_attacks;
 mod monsters_act1;
 mod battleworn_dummy;
 mod monsters_act2;
@@ -126,7 +129,8 @@ impl Combat {
                 CardId::BelieveInYou | CardId::Blaze | CardId::Concoct
                 | CardId::Constellation | CardId::DemonicShield | CardId::Ignition
                 | CardId::Lift | CardId::Mimic | CardId::CoordinateCard | CardId::ImitationLearning
-                | CardId::InterceptCard | CardId::Tutor | CardId::Fade | CardId::Largesse | CardId::Soulbound)
+                | CardId::InterceptCard | CardId::Tutor | CardId::Fade | CardId::Largesse | CardId::Soulbound
+                | CardId::Enrapture)
         {
             self.fault_card = Some(self.cards[k as usize].id);
             self.unported("unverified ally card effect");
@@ -140,6 +144,8 @@ impl Combat {
             || cards_defect::play(self, k, target)
             || cards_regent::play(self, k, target)
             || cards_necro::play(self, k, target)
+            || cards_events_0113::play(self, k, target)
+            || cards_fool::play(self, k, target)
         {
             return;
         }
@@ -205,10 +211,10 @@ impl Combat {
         }
     }
 
-    pub(crate) fn fire_card_after_death(&mut self, prevented: bool) {
+    pub(crate) fn fire_card_after_death(&mut self, prevented: bool, source: Option<KRef>) {
         for l in self.card_listeners(CardHook::AfterDeathHooks) {
             if !self.card_listener_valid(l) { continue; }
-            cards_necro::after_death(self, l, prevented);
+            cards_necro::after_death(self, l, prevented, source);
         }
     }
 
@@ -259,10 +265,10 @@ impl Combat {
     }
 
     /// Card-level `fire_card_after_card_generated_for_combat` listeners (after powers/relics).
-    pub fn fire_card_after_card_generated(&mut self, generated: KRef, _by_player: bool) {
+    pub fn fire_card_after_card_generated(&mut self, generated: KRef, creator: Option<CId>) {
         for l in self.card_listeners(CardHook::AfterCardGeneratedForCombatHooks) {
             if !self.card_listener_valid(l) { continue; }
-            cards_defect::on_after_card_generated(self, l, generated);
+            cards_defect::on_after_card_generated(self, l, generated, creator);
         }
     }
 
@@ -313,16 +319,9 @@ impl Combat {
         }
     }
 
-    /// Card-level `before_hand_draw` listeners over all piles.
-    pub fn fire_card_before_hand_draw(&mut self, owner: CId) {
-        // fire: core/combat.py:1291-1301
-        for l in self.card_listeners(CardHook::BeforeHandDrawHooks) {
-            if !self.card_listener_valid(l) { continue; }
-            cards_regent::on_before_hand_draw(self, l, owner);
-            if self.is_over {
-                return;
-            }
-        }
+    /// C# Hook.AfterAutoPrePlayPhaseEnteredEarly card callback, awaited by TurnStartWalk.
+    pub(crate) fn fire_card_after_auto_pre_play_early(&mut self, listener: KRef, owner: CId) {
+        cards_regent::on_after_auto_pre_play_early(self, listener, owner);
     }
 
     /// `CardInstance.allows_hand_card_play`: only listener cards currently in hand participate.
@@ -381,6 +380,7 @@ impl Combat {
             || cards_defect::resolve(self, r, selected)
             || cards_regent::resolve(self, r, selected)
             || cards_necro::resolve(self, r, selected)
+            || cards_fool::resolve(self, r, selected)
             || potions::resolve(self, r, selected)
             // relic fire: relics/rare.py:327
             || self.resolve_relic_choice(r, selected)
@@ -479,10 +479,9 @@ impl Combat {
         creature.monster_id = def.monster_id;
         creature.hp_range = Some(def.hp);
         let mut ai = MonsterAi {
-            kind, band, current: initial, log: ArrayVec::new(), used: 0, performed_first: false, next_unset: false,
+            kind, band, current: initial, log: ArrayVec::new(), used: 0, performed_first: false, performing_move: false, next_unset: false,
             performed_once: 0, stun_follow_up: 0, stun_move: Default::default(), revive_follow_up: 0, revive_performed_once: false,
             flags, rng: Rng::new(0),
-            rolled_stun_follow_up: false,
         };
         // C# MonsterMoveStateMachine constructor logs an initial visible move.
         ai.log_selected_move(initial);
@@ -611,15 +610,18 @@ impl Combat {
             _ => {}
         }
         if self.combat_started {
-            self.fire(Hook::AfterCreatureAddedToCombat, crate::hooks::Ev::Creature(c), None);
+            // CreatureCmd.Add: CombatManager.AfterCreatureAdded rolls the
+            // player-side move before Hook.AfterCreatureAddedToCombat.
             if self.side == Side::Player {
                 self.roll_enemy_move(c);
             }
+            self.fire(Hook::AfterCreatureAddedToCombat, crate::hooks::Ev::Creature(c), None);
         }
     }
 
     /// Encounter setups by r7 encounter id (`setup_<id lowercase>`).
     pub fn setup_encounter_id(&mut self, encounter_id: crate::identity::EncounterId, rng: &mut Rng) {
+        self.encounter = Some(encounter_id);
         if battleworn_dummy::setup(self, encounter_id, rng)
             || monsters_act1::setup_encounter(self, encounter_id, rng)
             || monsters_underdocks::setup_encounter(self, encounter_id, rng)

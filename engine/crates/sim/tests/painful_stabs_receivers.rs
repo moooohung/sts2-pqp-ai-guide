@@ -19,8 +19,9 @@ fn painful_stabs_counts_each_receivers_unblocked_hits_not_the_command_target() {
             c.creatures[owner as usize].block = (owner as i32) * 5;
         }
         c.attack_stack.push(AttackCtx {
-            attacker: Some(attacker), target: None, props: Props::MOVE,
-            base_damage: None, results: Vec::new(),
+            id: 0, attacker: Some(attacker), target: None, props: Props::MOVE, card: None,
+            scope: c.attack_scope, base_damage: None, results: Vec::new(), attacker_was_dead: false,
+            attacking: true,
         });
         // Two AoE hits in deliberately reverse seat order. No single target
         // describes this command; each receiver independently absorbs block.
@@ -30,8 +31,7 @@ fn painful_stabs_counts_each_receivers_unblocked_hits_not_the_command_target() {
                 c.apply_damage(owner, damage, Props::MOVE, Some(attacker));
             }
         }
-        // Complete the explicit scope through the public pending-command flush.
-        c.pending_auto_attack = true;
+        // Complete the running code's command through the public pending-command flush.
         c.flush_pending_attack();
         assert_eq!(c.fault, None);
         for owner in 0..seats {

@@ -54,7 +54,10 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // ── COMMON ──
         CardId::BallLightning => {
             hit(c, k, target(t));
-            c.channel_orb(who, OrbKind::Lightning);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                c.channel_orb(who, OrbKind::Lightning);
+            });
         }
         CardId::Barrage => {
             let n = c.players[who].orbs.orbs.len() as i32;
@@ -63,8 +66,11 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         CardId::BeamCell => {
             let t = target(t);
             hit(c, k, t);
-            let v = var(c, k, VarKey::Vulnerable, 1);
-            c.apply_power_to(t, PowerId::Vulnerable, v, None);
+            c.after_card_attack(k, t, |c, k, t, _| {
+                let t = target(t);
+                let v = var(c, k, VarKey::Vulnerable, 1);
+                c.apply_power_to(t, PowerId::Vulnerable, v, None);
+            });
         }
         CardId::BoostAway => {
             block(c, k);
@@ -86,20 +92,27 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         }
         CardId::ColdSnap => {
             hit(c, k, target(t));
-            c.channel_orb(who, OrbKind::Frost);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                c.channel_orb(who, OrbKind::Frost);
+            });
         }
         // C# Rebound.OnPlay: finish damage before applying the owner's pile modifier.
         CardId::Rebound => {
             hit(c, k, target(t));
-            c.flush_pending_attack();
-            self_power(c, k, PowerId::Rebound, 1);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                self_power(c, k, PowerId::Rebound, 1);
+            });
         }
         CardId::CompileDriver => {
             hit(c, k, target(t));
-            let n = c.count_distinct_orb_kinds(who);
-            if n > 0 {
-                draw(c, k, n);
-            }
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                let n = c.count_distinct_orb_kinds(who);
+                if n > 0 {
+                    draw(c, k, n);
+                }
+            });
         }
         CardId::Coolheaded => {
             c.channel_orb(who, OrbKind::Frost);
@@ -108,21 +121,29 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         }
         CardId::FocusedStrikeCard => {
             hit(c, k, target(t));
-            let n = var(c, k, VarKey::FocusPower, 1);
-            self_power(c, k, PowerId::FocusedStrike, n);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let n = var(c, k, VarKey::FocusPower, 1);
+                self_power(c, k, PowerId::FocusedStrike, n);
+            });
         }
         CardId::GoForTheEyes => {
             let t = target(t);
             hit(c, k, t);
-            if intends_to_attack(c, t) {
-                let n = var(c, k, VarKey::Weak, 1);
-                c.apply_power_to(t, PowerId::Weak, n, None);
-            }
+            c.after_card_attack(k, t, |c, k, t, _| {
+                let t = target(t);
+                if intends_to_attack(c, t) {
+                    let n = var(c, k, VarKey::Weak, 1);
+                    c.apply_power_to(t, PowerId::Weak, n, None);
+                }
+            });
         }
         CardId::GunkUp => {
-            let n = var(c, k, VarKey::Repeat, 3);
+            let n = var(c, k, VarKey::HitCount, 3);
             hit_n(c, k, target(t), n);
-            status_to_discard(c, who, CardId::Slimed);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                status_to_discard(c, who, CardId::Slimed);
+            });
         }
         CardId::Hologram => {
             block(c, k);
@@ -146,8 +167,10 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         }
         CardId::SweepingBeam => {
             hit_all(c, k);
-            let n = var(c, k, VarKey::Cards, 1);
-            draw(c, k, n);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let n = var(c, k, VarKey::Cards, 1);
+                draw(c, k, n);
+            });
         }
         CardId::Turbo => {
             let n = var(c, k, VarKey::Energy, 2);
@@ -155,21 +178,27 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             status_to_discard(c, who, CardId::Void);
         }
         CardId::Uproar => {
-            hit_n(c, k, target(t), 2);
-            let attacks = |c: &Combat, playable_only: bool| -> Vec<KRef> {
-                c.players[who].draw.iter().copied().filter(|&q| {
-                    let card = &c.cards[q as usize];
-                    card.card_type == CardType::Attack && (!playable_only || !card.is_unplayable())
-                }).collect()
-            };
-            let mut cands = attacks(c, true);
-            if cands.is_empty() {
-                cands = attacks(c, false);
-            }
-            if !cands.is_empty() {
+            hit_n(c, k, target(t), var(c, k, VarKey::HitCount, 2));
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                let attacks = |c: &Combat, playable_only: bool| -> Vec<KRef> {
+                    c.players[who].draw.iter().copied().filter(|&q| {
+                        let card = &c.cards[q as usize];
+                        card.card_type == CardType::Attack && (!playable_only || !card.is_unplayable())
+                    }).collect()
+                };
+                // Uproar.cs:34-39: the playable list is shuffled even when empty (0.113.0
+                // UnstableShuffle draws its child seed first), then the fallback list.
+                let mut cands = attacks(c, true);
                 stable_shuffle(c, &mut cands);
-                c.auto_play_card(cands[0], None, false);
-            }
+                if cands.is_empty() {
+                    cands = attacks(c, false);
+                    stable_shuffle(c, &mut cands);
+                }
+                if let Some(&card) = cands.first() {
+                    c.auto_play_card(card, None, false);
+                }
+            });
         }
         // ── UNCOMMON ──
         CardId::BulkUp => {
@@ -200,7 +229,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             for i in 0..c.players[who].orbs.orbs.len() {
                 if c.players[who].orbs.orbs[i].kind == OrbKind::Dark {
                     for _ in 0..n {
-                        c.orb_passive_at(who, i);
+                        c.orb_passive_once(who, i);
                     }
                 }
             }
@@ -227,11 +256,14 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         }
         CardId::Ftl => {
             hit(c, k, target(t));
-            let max = var(c, k, VarKey::PlayMax, if c.cards[k as usize].upgraded { 4 } else { 3 });
-            if plays_finished(c, who) < max {
-                let n = var(c, k, VarKey::Cards, 1);
-                draw(c, k, n);
-            }
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                let max = var(c, k, VarKey::PlayMax, if c.cards[k as usize].upgraded { 4 } else { 3 });
+                if plays_finished(c, who) < max {
+                    let n = var(c, k, VarKey::Cards, 1);
+                    draw(c, k, n);
+                }
+            });
         }
         CardId::Fusion => c.channel_orb(who, OrbKind::Plasma),
         CardId::Glacier => {
@@ -258,26 +290,40 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         CardId::NullCard => {
             let t = target(t);
             hit(c, k, t);
-            let n = var(c, k, VarKey::Weak, 2);
-            c.apply_power_to(t, PowerId::Weak, n, None);
-            c.channel_orb(who, OrbKind::Dark);
+            c.after_card_attack(k, t, |c, k, t, _| {
+                let who = c.cards[k as usize].owner;
+                let t = target(t);
+                let n = var(c, k, VarKey::Weak, 2);
+                c.apply_power_to(t, PowerId::Weak, n, None);
+                c.channel_orb(who, OrbKind::Dark);
+            });
         }
+        // Overclock.cs: the Burn is added after the awaited Draw.
         CardId::Overclock => {
             let n = var(c, k, VarKey::Cards, 2);
-            draw(c, k, n);
-            status_to_discard(c, who, CardId::Burn);
+            c.draw_then(k, n, None, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                status_to_discard(c, who, CardId::Burn);
+            });
         }
         CardId::Refract => {
-            let n = var(c, k, VarKey::Repeat, 2);
+            let n = var(c, k, VarKey::HitCount, 2);
             hit_n(c, k, target(t), n);
-            for _ in 0..n {
-                c.channel_orb(who, OrbKind::Glass);
-            }
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                let n = var(c, k, VarKey::Repeat, 2);
+                for _ in 0..n {
+                    c.channel_orb(who, OrbKind::Glass);
+                }
+            });
         }
         CardId::RocketPunch => {
             hit(c, k, target(t));
-            let n = var(c, k, VarKey::Cards, 1);
-            c.draw_cards_at_end_of_play(who, n);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                let n = var(c, k, VarKey::Cards, 1);
+                c.draw_cards_at_end_of_play(who, n);
+            });
         }
         CardId::Scavenge => {
             let e = var(c, k, VarKey::Energy, 2);
@@ -290,11 +336,14 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         }
         CardId::Scrape => {
             hit(c, k, target(t));
-            if c.is_over {
-                return true;
-            }
-            let n = var(c, k, VarKey::Cards, 4);
-            c.draw_cards_then_discard_nonzero(who,n);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                if c.is_over {
+                    return;
+                }
+                let n = var(c, k, VarKey::Cards, 4);
+                c.draw_cards_then_discard_nonzero(who,n);
+            });
         }
         CardId::ShadowShield => {
             block(c, k);
@@ -316,12 +365,14 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         CardId::Subroutine => self_power(c, k, PowerId::Subroutine, 1),
         CardId::Sunder => {
             let t = target(t);
-            let alive = c.cr(t).is_alive();
             hit(c, k, t);
-            if alive && c.cr(t).is_dead() {
-                let n = var(c, k, VarKey::Energy, 3);
-                gain_energy(c, who, n);
-            }
+            // Sunder.cs:35: the command's own WasTargetKilled.
+            c.after_card_attack(k, Some(t), |c, k, _, a| {
+                if a.any_target_killed() {
+                    let n = var(c, k, VarKey::Energy, 3);
+                    gain_energy(c, owner(c, k), n);
+                }
+            });
         }
         CardId::Synchronize => {
             let n = c.count_distinct_orb_kinds(who) * var(c, k, VarKey::CalcExtra, 2);
@@ -331,7 +382,9 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         }
         CardId::Synthesis => {
             hit(c, k, target(t));
-            self_power(c, k, PowerId::FreePower, 1);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                self_power(c, k, PowerId::FreePower, 1);
+            });
         }
         CardId::Tempest => {
             for _ in 0..x_plus_upgrade(c, k).max(0) {
@@ -343,22 +396,25 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             hit(c, k, t);
             // AttackCommand.Execute (including AfterAttack) completes before
             // the following OrbCmd.Passive calls.
-            c.flush_pending_attack();
-            let orbs = c.players[who].orbs.orbs.clone();
-            for orb in orbs {
-                if orb.kind == OrbKind::Lightning {
-                    // TeslaCoil.OnPlay awaits Passive twice per Lightning orb
-                    // when upgraded, with the explicit card target.
-                    for _ in 0..if c.cards[k as usize].upgraded {2}else{1} {
-                        let v = c.orb_passive_value(who, orb);
-                        let activation = c.record_orb_activation(who, orb, "passive", false);
-                        activation.target(t);
-                        if v > 0 {
-                            c.apply_damage(t, v, Props::UNPOWERED, Some(who));
+            c.after_card_attack(k, t, |c, k, t, _| {
+                let who = c.cards[k as usize].owner;
+                let t = target(t);
+                let orbs = c.players[who].orbs.orbs.clone();
+                for orb in orbs {
+                    if orb.kind == OrbKind::Lightning {
+                        // TeslaCoil.OnPlay awaits Passive twice per Lightning orb
+                        // when upgraded, with the explicit card target.
+                        for _ in 0..if c.cards[k as usize].upgraded {2}else{1} {
+                            let v = c.orb_passive_value(who, orb);
+                            let activation = c.record_orb_activation(who, orb, "passive", false);
+                            activation.target(t);
+                            if v > 0 {
+                                c.apply_damage(t, v, Props::UNPOWERED, Some(who));
+                            }
                         }
                     }
                 }
-            }
+            });
         }
         CardId::ThunderCard => {
             let n = var(c, k, VarKey::ThunderPower, 6);
@@ -374,26 +430,30 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // ── RARE ──
         CardId::AdaptiveStrike => {
             hit(c, k, target(t));
-            let iid = c.run.new_card_id();
-            let mut clone = c.cards[k as usize].clone_with_id(iid);
-            clone.set_energy_cost(0, crate::card::CostExpiry::Combat, false);
-            let g = c.cards.len() as KRef;
-            c.card_hook_mask |= CARD_HOOKS[clone.id.index()];
-            c.cards.push(clone);
-            c.add_generated_card(g, PileKind::Discard, PilePos::Bottom, true);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let mut clone = c.create_clone(k);
+                clone.set_energy_cost(0, crate::card::CostExpiry::Combat, false);
+                let g = c.cards.len() as KRef;
+                c.card_hook_mask |= CARD_HOOKS[clone.id.index()];
+                c.cards.push(clone);
+                c.add_generated_card(g, PileKind::Discard, PilePos::Bottom, true);
+            });
         }
         CardId::AllForOne => {
             hit(c, k, target(t));
-            let discard: Vec<KRef> = c.players[who].discard.clone();
-            for q in discard {
-                let card = &c.cards[q as usize];
-                if !matches!(card.card_type, CardType::Attack | CardType::Skill | CardType::Power) || card.x_cost {
-                    continue;
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                let discard: Vec<KRef> = c.players[who].discard.clone();
+                for q in discard {
+                    let card = &c.cards[q as usize];
+                    if !matches!(card.card_type, CardType::Attack | CardType::Skill | CardType::Power) || card.x_cost {
+                        continue;
+                    }
+                    if c.modified_card_cost(who, q) == 0 {
+                        move_to_hand(c, q);
+                    }
                 }
-                if c.modified_card_cost(who, q) == 0 {
-                    move_to_hand(c, q);
-                }
-            }
+            });
         }
         CardId::BufferCard => {
             let n = var(c, k, VarKey::BufferPower, 1);
@@ -431,7 +491,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             for &q in &statuses {
                 exhaust(c, q);
             }
-            for _ in 0..statuses.len() {
+            for _ in 0..c.attack_hit_count(k, statuses.len() as i32) {
                 if c.cr(who).is_dead() {
                     break;
                 }
@@ -448,24 +508,43 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             block_base(c, k, base);
             let inc = var(c, k, VarKey::Increase, 3);
             increase_block(c, k, inc);
+            // GeneticAlgorithm.OnPlay also calls BuffFromPlay on its DeckVersion, so the growth
+            // carries into later combats (gate seed 33634286198667).
+            let (deck, who) = (c.cards[k as usize].deck_version, c.cards[k as usize].deck_owner);
+            if let Some(original) = deck.and_then(|i| c.player_deck_mut(who).get_mut(i as usize))
+                .filter(|original| original.id == CardId::GeneticAlgorithm)
+            {
+                original.cv.genetic_algorithm_growth += inc;
+                original.block = Some(original.block.unwrap_or(0) + inc);
+                if let Some(v) = original.vars.iter_mut().find(|(key, _)| *key == VarKey::Block) { v.1 += inc; }
+            } else if deck.is_some() {
+                c.unported("Genetic Algorithm missing deck version");
+            }
         }
         CardId::HelixDrill => {
+            // HelixDrill.cs (0.113.0): energy spent this turn minus the unfinished
+            // current play's own EnergySpent, not its present cost.
             let mut hits = c.hist.energy_spent_this_turn[who as usize];
-            if c.players[who].play.contains(&k) {
-                hits -= c.modified_card_cost(who, k);
+            if c.pending_play.iter().any(|play| play.card == k) {
+                hits -= c.cards[k as usize].energy_spent;
             }
             hit_n(c, k, target(t), hits);
         }
         CardId::Hyperbeam => {
             hit_all(c, k);
-            let n = var(c, k, VarKey::FocusPower, 3);
-            self_power(c, k, PowerId::HyperbeamFocusDown, n);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let n = var(c, k, VarKey::FocusPower, 3);
+                self_power(c, k, PowerId::HyperbeamFocusDown, n);
+            });
         }
         CardId::IceLance => {
             hit(c, k, target(t));
-            for _ in 0..var(c, k, VarKey::Repeat, 3) {
-                c.channel_orb(who, OrbKind::Frost);
-            }
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                for _ in 0..var(c, k, VarKey::Repeat, 3) {
+                    c.channel_orb(who, OrbKind::Frost);
+                }
+            });
         }
         // C# Ignition.OnPlay channels Plasma for cardPlay.Target.Player.
         CardId::Ignition => c.channel_orb(t.expect("IGNITION without target"), OrbKind::Plasma),
@@ -475,9 +554,12 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         }
         CardId::MeteorStrike => {
             hit(c, k, target(t));
-            for _ in 0..3 {
-                c.channel_orb(who, OrbKind::Plasma);
-            }
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                for _ in 0..3 {
+                    c.channel_orb(who, OrbKind::Plasma);
+                }
+            });
         }
         CardId::Modded => {
             let slots = var(c, k, VarKey::Repeat, 1);
@@ -505,9 +587,12 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // EvokeNext() - every orb is evoked twice.
         CardId::Shatter => {
             hit_all(c, k);
-            for _ in 0..c.players[who].orbs.orbs.len() {
-                evoke_front_times(c, who,2);
-            }
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                for _ in 0..c.players[who].orbs.orbs.len() {
+                    evoke_front_times(c, who,2);
+                }
+            });
         }
         CardId::SignalBoost => {
             let n = var(c, k, VarKey::SignalBoostPower, 1);
@@ -526,7 +611,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         }
         CardId::TrashToTreasure => self_power(c, k, PowerId::TrashToTreasure, 1),
         CardId::Voltaic => {
-            for _ in 0..c.hist.lightning_channeled {
+            for _ in 0..c.hist.public_lightning_channels[usize::from(who)] {
                 c.channel_orb(who, OrbKind::Lightning);
             }
         }
@@ -603,14 +688,198 @@ pub(crate) fn resolve(c: &mut Combat, r: Resolver, selected: &[KRef]) -> bool {
     true
 }
 
-/// ROCKET_PUNCH `after_card_generated_for_combat`: a Status the owner gets makes it free this turn.
-pub(crate) fn on_after_card_generated(c: &mut Combat, listener: KRef, generated: KRef) {
+/// RocketPunch.AfterCardGeneratedForCombat: each Status its owner creates for itself costs it
+/// 1 less until played (EnergyCost.AddUntilPlayed(-1)), across turns.
+pub(crate) fn on_after_card_generated(c: &mut Combat, listener: KRef, generated: KRef, creator: Option<CId>) {
     if c.cards[listener as usize].id != CardId::RocketPunch || !c.cards[generated as usize].is_status() {
         return;
     }
-    if c.cards[generated as usize].owner != c.cards[listener as usize].owner {
+    let owner = c.cards[listener as usize].owner;
+    if creator != Some(owner) || c.cards[generated as usize].owner != owner {
         return;
     }
-    let card = &mut c.cards[listener as usize];
-    card.set_energy_cost(0, crate::card::CostExpiry::Turn, false);
+    c.cards[listener as usize].add_energy_cost(-1, crate::card::CostExpiry::Played);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{rng::Rng, run::{RunManager, RunOptions}};
+
+    #[test]
+    fn overclock_adds_its_burn_after_a_draw_suspended_by_stratagem() {
+        // Overclock.cs awaits Draw before adding the Burn; the empty draw pile's shuffle
+        // awaits StratagemPower.AfterShuffle's selection (StratagemPower.cs:17-27).
+        let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
+        run.relics.clear();
+        let mut c=Combat::new(run,1);
+        c.setup_encounter("CORPSE_SLUGS_NORMAL",&mut Rng::new(7));
+        c.start_combat();
+        c.apply_power_to(0,PowerId::Stratagem,1,Some(0));
+        c.players[0].energy=3;
+        c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+        for _ in 0..5 {
+            let q=c.new_card(0,CardId::StrikeDefect,false).unwrap();c.players[0].discard.push(q);
+        }
+        let k=c.new_card(0,CardId::Overclock,false).unwrap();c.players[0].hand.push(k);
+        assert!(c.play_card(0,0,None));
+        assert!(c.fault.is_none(),"{:?}",c.fault);
+        assert!(c.pending_choice.is_some(),"Stratagem's selection suspends the draw");
+        assert!(c.players[0].discard.is_empty(),"no Burn before the draw finishes");
+        assert!(c.resolve_pending_choice(Some(0)));
+        assert!(c.fault.is_none(),"{:?}",c.fault);
+        assert!(c.pending_choice.is_none());
+        assert_eq!(c.players[0].hand.len(),3,"Stratagem's pick, then Overclock's two draws");
+        let burns=c.players[0].discard.iter().filter(|&&q|c.cards[q as usize].id==CardId::Burn).count();
+        assert_eq!(burns,1);
+        assert!(c.hist.finished_plays.iter().any(|&(_,_,q)|q==k));
+    }
+
+    #[test]
+    fn feral_counts_earlier_attacks_by_their_play_energy_value() {
+        // FeralPower.cs:33 counts Resources.EnergyValue == 0: an autoplay's is the card's cost
+        // (CardCmd.cs:123-129), a manual play's the energy paid before Chemical X (PlayCardAction.cs:96-100).
+        let setup=|relics:&[crate::tables::RelicId]|{
+            let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
+            run.relics=relics.iter().map(|&id|crate::relic::Relic::new(id)).collect();
+            let mut c=Combat::new(run,1);
+            c.setup_encounter("CORPSE_SLUGS_NORMAL",&mut Rng::new(7));
+            c.start_combat();
+            c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+            c
+        };
+        let claw_returns_after_feral=|c:&mut Combat|{
+            c.apply_power_to(0,PowerId::Feral,1,Some(0));
+            let claw=c.new_card(0,CardId::Claw,false).unwrap();
+            c.players[0].hand.push(claw);
+            assert!(c.play_card(0,0,Some(0)),"{:?}",c.fault);
+            assert!(c.fault.is_none(),"{:?}",c.fault);
+            c.players[0].hand.contains(&claw)
+        };
+        let mut havoc=setup(&[]);
+        havoc.players[0].energy=3;
+        let bash=havoc.new_card(0,CardId::Bash,false).unwrap();
+        havoc.players[0].draw.push(bash);
+        let k=havoc.new_card(0,CardId::Havoc,false).unwrap();
+        havoc.players[0].hand.push(k);
+        assert!(havoc.play_card(0,0,None),"{:?}",havoc.fault);
+        assert!(havoc.hist.play_start_cards.contains(&bash));
+        assert!(claw_returns_after_feral(&mut havoc),"an autoplayed 2-cost Bash has EnergyValue 2");
+        let mut chemical=setup(&[crate::tables::RelicId::ChemicalX]);
+        chemical.players[0].energy=0;
+        let whirlwind=chemical.new_card(0,CardId::Whirlwind,false).unwrap();
+        chemical.players[0].hand.push(whirlwind);
+        assert!(chemical.play_card(0,0,None),"{:?}",chemical.fault);
+        assert!(chemical.hist.play_start_cards.contains(&whirlwind));
+        assert!(!claw_returns_after_feral(&mut chemical),"a Whirlwind paid with 0 energy has EnergyValue 0");
+    }
+
+    fn feral_combat() -> Combat {
+        let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
+        run.relics.clear();
+        let mut c=Combat::new(run,1);
+        c.setup_encounter("CORPSE_SLUGS_NORMAL",&mut Rng::new(7));
+        c.start_combat();
+        c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+        c
+    }
+
+    fn play_new_claw(c:&mut Combat)->KRef {
+        let claw=c.new_card(0,CardId::Claw,false).unwrap();
+        c.players[0].hand.insert(0,claw);
+        assert!(c.play_card(0,0,Some(0)),"{:?}",c.fault);
+        assert!(c.fault.is_none(),"{:?}",c.fault);
+        claw
+    }
+
+    #[test]
+    fn feral_stacking_keeps_its_count_of_returned_attacks() {
+        // PowerCmd.cs:116-120 stacks an existing Feral through ModifyAmount; only a new
+        // instance runs AfterApplied (PowerCmd.cs:157-159), which recounts this turn's plays.
+        let mut c=feral_combat();
+        let feral=c.apply_power_to(0,PowerId::Feral,1,Some(0)).unwrap();
+        let first=play_new_claw(&mut c);
+        assert!(c.players[0].hand.contains(&first));
+        assert_eq!(c.powers[feral as usize].vars[0],1);
+        assert!(c.play_card(0,0,Some(0)),"{:?}",c.fault);
+        assert!(c.players[0].discard.contains(&first),"Feral 1 has returned its one Attack");
+        assert_eq!(c.apply_power_to(0,PowerId::Feral,1,Some(0)),Some(feral));
+        assert_eq!(c.powers[feral as usize].amount,2);
+        assert_eq!(c.powers[feral as usize].vars[0],1,"stacking does not recount");
+        let second=play_new_claw(&mut c);
+        assert!(c.players[0].hand.contains(&second),"the second Feral returns another Attack");
+    }
+
+    #[test]
+    fn feral_does_not_return_a_history_course_dupe() {
+        // FeralPower.ModifyCardPlayResultLocation returns early for card.IsDupe.
+        let mut c=feral_combat();
+        c.players[0].turn_number=2;
+        let previous=c.new_card(0,CardId::Claw,false).unwrap();
+        c.hist.finished_plays.push((0,1,previous));
+        let mut relic=crate::relic::Relic::new(crate::tables::RelicId::HistoryCourse);
+        relic.owner=0;
+        c.run.relics.push(relic);
+        let feral=c.apply_power_to(0,PowerId::Feral,1,Some(0)).unwrap();
+        let cards=c.cards.len();
+        c.fire(crate::tables::Hook::AfterAutoPrePlayPhaseEntered,crate::hooks::Ev::Creature(0),None);
+        assert!(c.fault.is_none(),"{:?}",c.fault);
+        let dupe=cards as KRef;
+        assert!(c.cards[dupe as usize].cv.is_dupe && c.hist.play_start_cards.contains(&dupe));
+        assert!(!c.players[0].hand.contains(&dupe));
+        assert_eq!(c.powers[feral as usize].vars[0],0,"the dupe uses up no return");
+        let claw=play_new_claw(&mut c);
+        assert!(c.players[0].hand.contains(&claw));
+    }
+
+    #[test]
+    fn hello_world_cards_count_as_created_by_their_owner() {
+        // HelloWorldPower.cs:28 adds its Commons with Owner.Player as the creator, which
+        // Supermassive's count (generated_by_creator) and Rocket Punch read.
+        let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
+        run.relics.clear();
+        let mut c=Combat::new(run,1);
+        c.setup_encounter("CORPSE_SLUGS_NORMAL",&mut Rng::new(7));
+        c.set_character_pool(0,crate::character::Character::Defect).unwrap();
+        c.start_combat();
+        c.apply_power_to(0,PowerId::HelloWorld,2,Some(0));
+        let before=(c.hist.generated_by_creator[0],c.hist.generated_by_player_combat);
+        c.end_player_turn();
+        assert!(c.fault.is_none(),"{:?}",c.fault);
+        assert_eq!((c.hist.generated_by_creator[0],c.hist.generated_by_player_combat),(before.0+2,before.1+2));
+    }
+
+    #[test]
+    fn rocket_punch_costs_one_less_per_status_until_played_across_turns() {
+        // Seed 45148650401204: Boost Away's Dazed lets Rocket Punch cost 1 on the next turn.
+        let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
+        run.relics.clear();
+        let mut c=Combat::new(run,1);
+        c.setup_encounter("CORPSE_SLUGS_NORMAL",&mut Rng::new(7));
+        c.start_combat();
+        let punch=c.new_card(0,CardId::RocketPunch,false).unwrap();
+        c.players[0].draw.push(punch);
+        let dazed=c.new_card(0,CardId::Dazed,false).unwrap();
+        c.add_generated_card(dazed,PileKind::Discard,crate::combat::PilePos::Bottom,true);
+        assert_eq!(c.cards[punch as usize].cost,1);
+        c.cards[punch as usize].end_of_turn_cleanup();
+        assert_eq!(c.cards[punch as usize].cost,1);
+    }
+
+    #[test]
+    fn rocket_punch_ignores_a_status_created_by_a_monster_or_a_teammate() {
+        // RocketPunch.cs:37-40 returns unless the creator is its owner; monsters pass null.
+        let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
+        run.relics.clear();
+        let mut c=Combat::new(run,1);
+        let teammate=c.add_player(70,70,3,0,&[]);
+        c.setup_encounter("CORPSE_SLUGS_NORMAL",&mut Rng::new(7));
+        c.start_combat();
+        let punch=c.new_card(0,CardId::RocketPunch,false).unwrap();
+        c.players[0].draw.push(punch);
+        c.create_card_in_pile(0,CardId::Dazed,false,PileKind::Discard,crate::combat::PilePos::Bottom).unwrap();
+        let slimed=c.new_card(0,CardId::Slimed,false).unwrap();
+        c.add_generated_card_by(slimed,PileKind::Discard,crate::combat::PilePos::Bottom,Some(teammate));
+        assert_eq!(c.cards[punch as usize].cost,2);
+    }
 }

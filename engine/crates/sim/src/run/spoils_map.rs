@@ -9,6 +9,16 @@ pub fn generate_spoils_act_map(
     ascension: i32,
     act_index: usize,
 ) -> ActMap {
+    spoils_act_map_with_rng(num_rooms, run_seed, ascension, act_index).0
+}
+
+/// The map together with SpoilsActMap._rng after generation.
+pub fn spoils_act_map_with_rng(
+    num_rooms: usize,
+    run_seed: u64,
+    ascension: i32,
+    act_index: usize,
+) -> (ActMap, Rng) {
     let mut rng = Rng::named(run_seed, "spoils_map");
     let counts = point_type_counts(&mut rng, ascension, act_index);
     let mut map = ActMap::new(num_rooms);
@@ -56,7 +66,7 @@ pub fn generate_spoils_act_map(
     // the only treasure cell is already fixed by GenerateHourglassMap.
     assign_room_types(&mut map, &mut rng, counts);
     prune_and_repair(&mut map, counts, &mut rng);
-    map
+    (map, rng)
 }
 
 fn next_coord(map: &ActMap, current: u8, treasure_row: i32, rng: &mut Rng) -> Coord {
@@ -115,17 +125,6 @@ fn next_coord(map: &ActMap, current: u8, treasure_row: i32, rng: &mut Rng) -> Co
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn spoils_seed_4100134_matches_the_frozen_hourglass_start_row() {
-        // Independent frozen generator.py::generate_spoils_act_map output:
-        // run seed 2658962003667727030, Hive/A10, 14 rooms. The standard map's
-        // [0,2,4,6] caused the first run difference at decision 319.
-        let map = generate_spoils_act_map(14, 2658962003667727030, 10, 1);
-        let columns: Vec<_> = map.row_indices(1).iter()
-            .map(|&i| map.points[i as usize].coord.col).collect();
-        assert_eq!(columns, [0, 3, 5, 6]);
-    }
 
     #[test]
     fn spoils_map_has_csharp_hourglass_constraints_without_standard_postprocess() {

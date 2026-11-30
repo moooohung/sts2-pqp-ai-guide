@@ -10,6 +10,8 @@ mod engine_tables;
 #[path = "src/content_hash.rs"]
 mod content_hash;
 mod build_public_vars;
+mod build_descriptors;
+mod census_rules;
 
 fn read_json(path: &Path) -> Value {
     println!("cargo:rerun-if-changed={}", path.display());
@@ -114,7 +116,8 @@ fn main() {
     let public_vars = build_public_vars::load(&sim, &native, &original);
     registries.insert("PublicVariable".into(), public_vars.names.clone());
     build_public_vars::emit(out, &public_vars);
-    for (name, key) in [("PublicModalKind", "public_modal_kinds"), ("PublicModalAction", "public_modal_actions")] {
+    for (name, key) in [("PublicModalKind", "public_modal_kinds"), ("PublicModalAction", "public_modal_actions"),
+        ("ArrowStatus", "arrow_statuses")] {
         registries.insert(name.into(), schema[key].as_array().unwrap().iter()
             .map(|v| v.as_str().unwrap().to_owned()).collect());
     }
@@ -132,6 +135,11 @@ fn main() {
     let relations: Vec<_> = schema["relations"].as_array().unwrap().iter()
         .map(|v| v.as_str().unwrap().to_owned()).collect();
     registries.insert("Relation".into(), relations.clone());
+    let descriptors = build_descriptors::generate(root, &sim, &registries);
+    for (name, members) in &descriptors.registries {
+        assert!(registries.insert(name.clone(), members.clone()).is_none(), "descriptor registry {name} collides");
+    }
+    build_descriptors::emit(out, &descriptors);
 
     let binding = read_source(&root.join("src/binding.rs"));
     let layout = read_source(&root.join("src/layout.rs"));
@@ -206,7 +214,21 @@ fn main() {
         assert!(fields.len() <= 16);
         writeln!(code, "&[{}],", fields.iter().map(&field).collect::<Vec<_>>().join(",")).unwrap();
     }
-    writeln!(code, "];\npub const CANDIDATE_FIELDS: &[NumericField] = &[{}];",
+    // Lanes a row kind first carries in policy v7: the policy feeds them through a separate,
+    // zero-initialised encoder input so a migrated checkpoint's outputs do not move.
+    writeln!(code, "];\n/// Per RowKind (index = RowKind as usize): numeric lanes new in policy v7.\npub const NEW_LANES: [u16; {}] = [0,", row_names.len() + 1).unwrap();
+    for row in schema["rows"].as_array().unwrap() {
+        let mask = row["numeric"].as_array().unwrap().iter().enumerate()
+            .filter(|(_, f)| f["since"].as_u64() == Some(7)).fold(0u16, |m, (lane, _)| m | 1 << lane);
+        writeln!(code, "{mask},").unwrap();
+    }
+    writeln!(code, "];\n/// Per RowKind: rows new in policy v7 (their edges are link edges).\npub const FRESH_ROWS: [bool; {}] = [false,{}];",
+        row_names.len() + 1, schema["rows"].as_array().unwrap().iter()
+            .map(|r| (r["since"].as_u64() == Some(7)).to_string()).collect::<Vec<_>>().join(",")).unwrap();
+    let first_link = relations.iter().position(|r| r == "Applies").unwrap();
+    writeln!(code, "/// Relations from this wire id on are descriptor links (policy v7 link block).\npub const LINK_RELATIONS_FROM: u16 = {};",
+        first_link + 1).unwrap();
+    writeln!(code, "pub const CANDIDATE_FIELDS: &[NumericField] = &[{}];",
         schema["candidate_numeric"].as_array().unwrap().iter().map(&field).collect::<Vec<_>>().join(",")).unwrap();
     writeln!(code, "pub mod row_fields {{").unwrap();
     for row in schema["rows"].as_array().unwrap() {

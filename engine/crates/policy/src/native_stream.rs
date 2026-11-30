@@ -14,6 +14,10 @@ pub(crate) struct StreamedFacts {
 pub(crate) struct StreamEdges {
     pub(crate) input:NativeDecision,
     pub(crate) main:Vec<usize>,
+    /// Per chunk row: 1-based streamed fact index (0 for main rows), so the second round
+    /// can read every fact's round-1 entity across chunks.
+    #[serde(default)]
+    pub(crate) facts:Vec<usize>,
 }
 
 pub(super) struct StreamSummary {
@@ -21,12 +25,14 @@ pub(super) struct StreamSummary {
     pub(super) owners:Tensor<3>,
     pub(super) pools:Tensor<3>,
     pub(super) messages:Tensor<3>,
+    /// Round-1 entities of the streamed facts, [b, 1 + packed fact rows, h] (row 0 absent).
+    pub(super) facts:Option<Tensor<3>>,
 }
 
 impl NativeDecision {
     pub(crate) fn empty_stream_chunk(&self)->Self {
         Self {rows:vec![self.rows[0].clone()],candidates:vec![],sources:vec![],targets:vec![],slots:vec![],
-            actors:vec![],owners:vec![],relations:vec![],direct:DirectContext::default(),groups:vec![0],
+            actors:vec![],owners:vec![],relations:vec![],links:vec![],direct:DirectContext::default(),groups:vec![0],
             legacy:vec![false],projection:None,multiplicity:vec![1],pool_multiplicity:vec![0],
             message_multiplicity:vec![0],degree:vec![],totals:Some(self.pool_totals()),streamed:None}
     }
@@ -37,9 +43,8 @@ struct Fact {feature:Features,multiplicity:u32,owner:u8,group:u8,legacy:bool}
 
 #[cfg(feature="obs-v2")]
 fn feature(row:&Row)->Features {
-    let mut ids=[ContentId::ABSENT;ID_LANES+2];
-    ids[0]=ContentId {namespace:Namespace::RowKind,value:row.kind as u16};
-    ids[1]=row.model;ids[2..].copy_from_slice(&row.detail);
+    let kind=ContentId {namespace:Namespace::RowKind,value:row.kind as u16};
+    let ids=decision::feature_ids(kind,row.model,&row.detail);
     Features::new(ids,&row.numbers.integers,&row.numbers.floats,row.numbers.integer_present,
         row.numbers.float_present,row.flags.value,row.flags.present)
 }
@@ -141,7 +146,8 @@ pub(super) fn pack(root:&mut NativeDecision,v:&ObservationView<'_>)->Result<(),S
         let mut input=chunk(root,&facts,ids,&degree,totals,false);
         input.relations=std::mem::take(relations);
         let main=ids.iter().map(|&id|if id<=n {id}else{0}).collect();
-        output.edges.push(StreamEdges {input,main});ids.clear();positions.clear();
+        let facts=ids.iter().map(|&id|if id>n {id-n}else{0}).collect();
+        output.edges.push(StreamEdges {input,main,facts});ids.clear();positions.clear();
     };
     for [from,to,kind] in edges {
         let extra=usize::from(!positions.contains_key(&from))+usize::from(from!=to && !positions.contains_key(&to));
@@ -167,29 +173,67 @@ impl NativePolicy {
         let h=self.hidden;let device=p.ints.device();
         let mut out=StreamSummary {legacy:Tensor::zeros([p.b,h],&device),
             owners:Tensor::zeros([p.b,MAX_SEATS,h],&device),pools:Tensor::zeros([p.b,1,3*h],&device),
-            messages:Tensor::zeros([p.b,p.r+1,h],&device)};
+            messages:Tensor::zeros([p.b,p.r+1,h],&device),facts:None};
+        let mut facts=vec![Tensor::zeros([p.b,1,h],&device)];
         for input in &p.stream_rows {
             let all=self.encode_packed(input).reshape([p.b,input.r+input.k,h]);
             let state=all.slice([0..p.b,0..input.r,0..h]);
             out.legacy=out.legacy+self.state_context(input,state.clone()).reshape([p.b,h]);
             out.owners=out.owners+self.owner_summaries(input,state.clone());
             if relational {
+                facts.push(state.clone());
                 let state=Tensor::cat(vec![Tensor::zeros([p.b,1,h],&device),state],1);
                 out.pools=out.pools+self.v2.as_ref().unwrap().pools(input,state);
             }
         }
         if relational {
-            for StreamBatch {input,main} in &p.stream_edges {
+            let mut facts=Tensor::cat(facts,1);
+            for edge in &p.stream_edges {
+                let input=&edge.input;
                 let all=self.encode_packed(input).reshape([p.b,input.r+input.k,h]);
                 let state=Tensor::cat(vec![Tensor::zeros([p.b,1,h],&device),
                     all.slice([0..p.b,0..input.r,0..h])],1);
                 let messages=self.v2.as_ref().unwrap().children.forward(input,state);
                 out.pools=out.pools+self.v2.as_ref().unwrap().pools(input,messages.clone());
-                let mask=main.clone().not_equal_elem(0).float().reshape([p.b,input.r+1,1]);
-                let refs=main.clone().reshape([p.b,input.r+1,1]).repeat_dim(2,h);
-                out.messages=out.messages.scatter(1,refs,messages*mask,IndexingUpdateOp::Add);
+                let (main,main_mask)=edge.main_refs(h);
+                out.messages=out.messages.scatter(1,main,messages.clone()*main_mask,IndexingUpdateOp::Add);
+                let (fact,fact_mask)=edge.fact_refs(h);
+                facts=facts.scatter(1,fact,messages*fact_mask,IndexingUpdateOp::Add);
             }
+            out.facts=Some(facts);
         }
         Some(out)
+    }
+    /// Second-round messages over the streamed edges (OBS_FINAL_DESIGN §4.2.2): the main
+    /// rows' share [b, r+1, h] and the facts' pool share, both before the γ₂ gate.
+    pub(super) fn stream_round2(&self,p:&NativeBatch,entities:Tensor<3>,extra:&StreamSummary,
+        block:&relations::ChildAggregation)->(Tensor<3>,Tensor<3>) {
+        let h=self.hidden;let device=entities.device();
+        let v2=self.v2.as_ref().unwrap();
+        let facts=extra.facts.clone().unwrap();
+        let mut messages=Tensor::zeros([p.b,p.r+1,h],&device);
+        let mut pools=Tensor::zeros([p.b,1,3*h],&device);
+        for edge in &p.stream_edges {
+            let (main,main_mask)=edge.main_refs(h);
+            let (fact,fact_mask)=edge.fact_refs(h);
+            let state=entities.clone().gather(1,main.clone())*main_mask.clone()
+                +facts.clone().gather(1,fact)*fact_mask;
+            let round=block.forward(&edge.input,state);
+            pools=pools+v2.pools(&edge.input,round.clone());
+            messages=messages.scatter(1,main,round*main_mask,IndexingUpdateOp::Add);
+        }
+        (messages,pools)
+    }
+}
+impl StreamBatch {
+    /// Chunk row → main row handle ([b, r+1, h] index) and its mask ([b, r+1, 1]).
+    fn main_refs(&self,h:usize)->(Tensor<3,Int>,Tensor<3>) {
+        let shape=[self.main.dims()[0],self.main.dims()[1],1];
+        (self.main.clone().clamp_min(0).reshape(shape).repeat_dim(2,h),self.main.clone().greater_elem(0).float().reshape(shape))
+    }
+    /// Chunk row → packed fact position (negative entries of `main`) and its mask.
+    fn fact_refs(&self,h:usize)->(Tensor<3,Int>,Tensor<3>) {
+        let shape=[self.main.dims()[0],self.main.dims()[1],1];
+        (self.main.clone().neg().clamp_min(0).reshape(shape).repeat_dim(2,h),self.main.clone().lower_elem(0).float().reshape(shape))
     }
 }

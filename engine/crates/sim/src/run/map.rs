@@ -12,7 +12,7 @@ use crate::tables::MapPointType;
 mod spoils_map;
 #[cfg(test)]
 mod segment_tests;
-pub use spoils_map::generate_spoils_act_map;
+pub use spoils_map::{generate_spoils_act_map, spoils_act_map_with_rng};
 
 pub const MAP_WIDTH: i32 = 7;
 const MAP_ITERATIONS: usize = 7;
@@ -245,7 +245,9 @@ fn generate_path(map: &mut ActMap, start: u8, rng: &mut Rng) {
 fn type_valid(map: &ActMap, point: u8, point_type: MapPointType) -> bool {
     let p = &map.points[point as usize];
     let row = p.coord.row;
-    if row < 6 && matches!(point_type, MapPointType::RestSite | MapPointType::Elite) {
+    if (row < 5 && point_type == MapPointType::RestSite)
+        || (row < 6 && point_type == MapPointType::Elite)
+    {
         return false;
     }
     if row >= map.map_length - 3 && point_type == MapPointType::RestSite {
@@ -319,6 +321,11 @@ fn point_type_counts(
     }
 }
 
+fn next_valid_point_type(map: &ActMap, pool: &mut VecDeque<MapPointType>, point: u8) -> Option<MapPointType> {
+    let index = pool.iter().position(|&candidate| type_valid(map, point, candidate))?;
+    pool.remove(index)
+}
+
 fn assign_room_types(map: &mut ActMap, rng: &mut Rng, counts: (usize, usize, usize, usize)) {
     let (num_elites, num_shops, num_unknowns, num_rests) = counts;
     for point in map.row_indices(map.map_length - 1) {
@@ -361,14 +368,8 @@ fn assign_room_types(map: &mut ActMap, rng: &mut Rng, counts: (usize, usize, usi
             if pool.is_empty() {
                 break;
             }
-            let n = pool.len();
-            for _ in 0..n {
-                let candidate = pool.pop_front().unwrap();
-                if type_valid(map, point, candidate) {
-                    map.points[point as usize].point_type = candidate;
-                    break;
-                }
-                pool.push_back(candidate);
+            if let Some(candidate) = next_valid_point_type(map, &mut pool, point) {
+                map.points[point as usize].point_type = candidate;
             }
         }
     }
@@ -604,7 +605,10 @@ fn repair_type(
     let current = map
         .room_indices()
         .iter()
-        .filter(|&&i| map.points[i as usize].point_type == point_type)
+        .filter(|&&i| {
+            let p = &map.points[i as usize];
+            p.can_be_modified && p.point_type == point_type
+        })
         .count();
     let mut missing = target_count.saturating_sub(current);
     if missing == 0 {
@@ -623,6 +627,18 @@ fn repair_type(
         (c.col, c.row)
     });
     rng.shuffle(&mut candidates);
+    if point_type != MapPointType::Unknown {
+        let mut unknowns: Vec<_> = map.room_indices().into_iter().filter(|&i| {
+            let p = &map.points[i as usize];
+            p.can_be_modified && p.point_type == MapPointType::Unknown
+        }).collect();
+        unknowns.sort_by_key(|&i| {
+            let c = map.points[i as usize].coord;
+            (c.col, c.row)
+        });
+        rng.shuffle(&mut unknowns);
+        candidates.extend(unknowns);
+    }
     let mut changed = false;
     for point in candidates {
         if missing == 0 {
@@ -818,4 +834,62 @@ pub fn generate_act_map(
     spread_adjacent(&mut map);
     straighten_paths(&mut map);
     map
+}
+
+#[cfg(test)]
+mod port_0113_tests {
+    use super::*;
+
+    fn empty_map() -> ActMap {
+        let mut map = ActMap::new(14);
+        map.start = map.get_or_create(Coord::new(3, 0));
+        map.boss = map.get_or_create(Coord::new(3, map.map_length));
+        map
+    }
+
+    #[test]
+    fn rest_sites_start_on_row_five_but_elites_still_start_on_six() {
+        let mut map = empty_map();
+        let four = map.get_or_create(Coord::new(3, 4));
+        let five = map.get_or_create(Coord::new(3, 5));
+        let six = map.get_or_create(Coord::new(3, 6));
+        assert!(!type_valid(&map, four, MapPointType::RestSite));
+        assert!(type_valid(&map, five, MapPointType::RestSite));
+        assert!(!type_valid(&map, five, MapPointType::Elite));
+        assert!(type_valid(&map, six, MapPointType::Elite));
+    }
+
+    #[test]
+    fn ineligible_queue_entries_keep_their_relative_order() {
+        let mut map = empty_map();
+        let point = map.get_or_create(Coord::new(3, 2));
+        let mut pool = VecDeque::from([
+            MapPointType::RestSite, MapPointType::Elite,
+            MapPointType::Shop, MapPointType::Unknown,
+        ]);
+        assert_eq!(next_valid_point_type(&map, &mut pool, point), Some(MapPointType::Shop));
+        assert_eq!(pool, VecDeque::from([
+            MapPointType::RestSite, MapPointType::Elite, MapPointType::Unknown,
+        ]));
+        let mut blocked = VecDeque::from([MapPointType::RestSite, MapPointType::Elite]);
+        let before = blocked.clone();
+        assert_eq!(next_valid_point_type(&map, &mut blocked, point), None);
+        assert_eq!(blocked, before);
+    }
+
+    #[test]
+    fn repair_excludes_fixed_points_and_uses_unknowns_after_monsters() {
+        let mut map = empty_map();
+        let fixed = map.get_or_create(Coord::new(1, 5));
+        map.points[fixed as usize].point_type = MapPointType::RestSite;
+        map.points[fixed as usize].can_be_modified = false;
+        let unknown = map.get_or_create(Coord::new(5, 6));
+        map.points[unknown as usize].point_type = MapPointType::Unknown;
+        let mut rng = Rng::new(113);
+        assert!(repair_type(&mut map, MapPointType::RestSite, 1, &mut rng));
+        assert_eq!(map.points[unknown as usize].point_type, MapPointType::RestSite);
+        assert_eq!(map.points[fixed as usize].point_type, MapPointType::RestSite);
+        // StableShuffle is called on both lists, even with zero monsters.
+        assert_eq!(rng.counter, 2);
+    }
 }

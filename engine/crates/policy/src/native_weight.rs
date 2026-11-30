@@ -66,6 +66,30 @@ impl NativeDecision {
             let mass=self.edge_mass(from,to);out[from]+=mass;out[to]+=mass;
         }
     }
+    /// Degree over the descriptor-link edges only: the link block normalises on its own, so the
+    /// main block's messages keep their weights when links are added.
+    pub(crate) fn fill_link_degree(&self,out:&mut Vec<u64>) {
+        out.resize(self.rows.len()+1,0);out.fill(0);
+        for &[from,to,_] in &self.links {
+            let mass=self.edge_mass(from,to);out[from]+=mass;out[to]+=mass;
+        }
+    }
+    /// (candidate position, row handle, weight): for a candidate with a source row and no
+    /// target, the mean over the rows its source Applies to or Selects (OBS_FINAL_DESIGN §4.2.4).
+    pub(crate) fn fan_out(&self)->Vec<(usize,usize,f32)> {
+        let (applies,selects)=(Relation::Applies.wire_id() as usize,Relation::Selects.wire_id() as usize);
+        let mut out=Vec::new();
+        for (candidate,(&source,&target)) in self.sources.iter().zip(&self.targets).enumerate() {
+            if source==0 || target!=0 {continue;}
+            let start=out.len();
+            for &[from,to,kind] in &self.links {
+                if from==source && (kind==applies || kind==selects) {out.push((candidate,to,0.));}
+            }
+            let weight=1./(out.len()-start).max(1) as f32;
+            for entry in &mut out[start..] {entry.2=weight;}
+        }
+        out
+    }
     pub(crate) fn pool_totals(&self)->PoolTotals {
         if let Some(totals)=self.totals {return totals;}
         let mut totals=PoolTotals::default();

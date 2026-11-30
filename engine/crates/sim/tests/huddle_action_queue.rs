@@ -21,6 +21,22 @@ fn discard(c: &mut Combat, player: u8) {
     }
 }
 
+#[test]
+fn hand_choice_cancels_new_same_owner_play_on_arrival() {
+    use sts2_sim::action_queue::CombatAction;
+    let mut c = combat(2);
+    let nightmare = c.new_card(1, CardId::Nightmare, false).unwrap();
+    let defend = c.new_card(1, CardId::DefendIronclad, false).unwrap();
+    let strike = c.new_card(1, CardId::StrikeIronclad, false).unwrap();
+    c.players[1].hand.extend([nightmare, defend, strike]);
+    c.players[1].energy = 5;
+    c.enqueue_player_action(1, CombatAction::PlayCard {card: nightmare, target: None}).unwrap();
+    assert!(c.pending_choice_for_player(1).is_some());
+    c.enqueue_player_action(1, CombatAction::PlayCard {card: defend, target: None}).unwrap();
+    c.resume_queued_choice(1, Some(0)).unwrap();
+    assert!(c.players[1].hand.contains(&defend));
+}
+
 fn answer_teammates(c: &mut Combat, owner: u8, seats: u8) {
     assert_eq!(c.fault, None);
     for player in (0..seats).rev() {

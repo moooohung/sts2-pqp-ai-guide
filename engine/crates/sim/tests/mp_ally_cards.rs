@@ -122,12 +122,15 @@ fn midnight_uses_all_seats_exhaust_history_and_deals_exact_damage_for_each_owner
 
 #[test]
 fn ally_action_slots_bind_player_seats_for_all_fifteen_cards_and_all_actors() {
-    use sts2_sim::obs::{decode_combat_action_for_player, R7_MAX_HAND_SIZE};
+    use sts2_sim::obs::{decode_combat_action_for_player, ObsError, R7_MAX_HAND_SIZE};
     let mut run = RunManager::new(1, RunOptions::default()).run_ctx().clone();
     run.deck.clear();
     let mut c = Combat::new(run, 1);
     for _ in 1..4 { c.add_player(50, 50, 3, 0, &[]); }
     c.setup_encounter("SLUDGE_SPINNER_WEAK", &mut Rng::new(1));
+    // Original 0.113.1: each constructor declares AnyAlly. Manual targeting
+    // excludes the caster in both NTargetManager and NControllerCardPlay,
+    // even though CardModel.IsValidTarget only checks life and side.
     let cards = [
         CardId::BelieveInYou, CardId::Blaze, CardId::Concoct, CardId::Constellation,
         CardId::CoordinateCard, CardId::DemonicShield, CardId::Fade,
@@ -141,7 +144,15 @@ fn ally_action_slots_bind_player_seats_for_all_fifteen_cards_and_all_actors() {
             c.players[owner].hand.push(k);
             for target in 0..4u8 {
                 let slot = (1 + R7_MAX_HAND_SIZE + usize::from(target)) as u16;
-                let action = decode_combat_action_for_player(slot, &c, owner, &c.enemies, false).unwrap();
+                let decoded = decode_combat_action_for_player(slot, &c, owner, &c.enemies, false);
+                if owner == target {
+                    assert!(matches!(decoded, Err(ObsError::InvalidActionSlot)),
+                        "{id:?} owner {owner}: caster slot must be rejected");
+                    continue;
+                }
+                let action = decoded.unwrap_or_else(|error| {
+                    panic!("{id:?} owner {owner} target {target}: {error}")
+                });
                 assert_eq!((action.actor, action.hand_index, action.target), (owner, 0, Some(target)),
                     "{id:?} owner {owner} target {target}");
             }
@@ -149,7 +160,10 @@ fn ally_action_slots_bind_player_seats_for_all_fifteen_cards_and_all_actors() {
     }
     c.kill_creature(3);
     let dead_target = (1 + R7_MAX_HAND_SIZE + 3) as u16;
-    assert!(decode_combat_action_for_player(dead_target, &c, 0, &c.enemies, false).is_err());
+    assert!(matches!(
+        decode_combat_action_for_player(dead_target, &c, 0, &c.enemies, false),
+        Err(ObsError::InvalidActionSlot)
+    ));
     assert_eq!(c.fault, None);
 }
 
@@ -228,9 +242,12 @@ fn thorns_uses_each_damage_card_source_not_the_enclosing_active_card() {
         assert_eq!(c.cr(owner).hp, hp);
         c.apply_damage_with_card_source(enemy, 1, Props::UNPOWERED, Some(owner), Some(strike));
         assert_eq!(c.cr(owner).hp, hp);
-        // Conversely, Omnislice splash reacts even with another active context.
+        // ThornsPower.cs:15 (0.113.0) dropped its Omnislice exception: an unpowered hit
+        // never reacts, while Omnislice's Move-prop splash reacts as a powered attack.
         c.active_card = Some(strike);
         c.apply_damage_with_card_source(enemy, 1, Props::UNPOWERED, Some(owner), Some(omni));
+        assert_eq!(c.cr(owner).hp, hp);
+        c.apply_damage_with_card_source(enemy, 1, Props::MOVE, Some(owner), Some(omni));
         assert_eq!(c.cr(owner).hp, hp - 2);
         assert_eq!(c.fault, None);
     }

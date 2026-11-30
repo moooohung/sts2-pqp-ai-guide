@@ -2,16 +2,16 @@
 //! the same state, then runs the policy on both. The native side is staged from the original game's
 //! own facts (`shop-spec.json`), never from the live snapshot.
 use super::*;
-use sts2_sim::run::{MerchantFixture, MerchantFixtureCard, MerchantFixtureOffer};
+use sts2_sim::run::{MerchantFixture, MerchantFixtureCard, MerchantFixtureOffer, RunFixture, SeatFixture, ShopFixture};
 use sts2_sim::tables::{CardId, PotionId, RelicId, card_info};
 
-fn card(name: &str) -> Result<CardId, String> {
+pub(super) fn card(name: &str) -> Result<CardId, String> {
     CardId::ALL.into_iter().find(|&id| card_info(id, false).is_some_and(|info| info.entry == name))
         .ok_or_else(|| format!("unknown card {name}"))
 }
 // The live adapter resolves game entries the same way: the exact name, else the name without separators.
 fn normalized(name: &str) -> String { name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect() }
-fn relic(name: &str) -> Result<RelicId, String> {
+pub(super) fn relic(name: &str) -> Result<RelicId, String> {
     RelicId::from_name(name).or_else(|| RelicId::ALL.into_iter().find(|id| normalized(&format!("{id:?}")) == normalized(name)))
         .ok_or_else(|| format!("unknown relic {name}"))
 }
@@ -46,32 +46,51 @@ fn coordinate(value: &Value) -> Result<(i32, i32), String> {
     let at = |index: usize| value[index].as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("coordinate");
     Ok((at(0)?, at(1)?))
 }
+fn list(value: &Value) -> Result<&Vec<Value>, String> { value.as_array().ok_or_else(|| "list".to_string()) }
+fn int(value: &Value, name: &str) -> Result<i32, String> {
+    value[name].as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(|| name.to_string())
+}
 
-pub fn staged_run(spec: &Value) -> Result<RunManager, String> {
-    let seed: u64 = spec["numeric_seed"].as_str().ok_or("numeric_seed")?.parse().map_err(|_| "numeric_seed")?;
-    let options = RunOptions { ascension: spec["ascension"].as_i64().ok_or("ascension")? as i32, ..RunOptions::default() };
-    let mut run = RunManager::from_numeric_seed(seed, options, Character::Ironclad);
-    let shop = &spec["shop"];
-    let list = |value: &Value| value.as_array().cloned().ok_or_else(|| "list".to_string());
-    run.stage_merchant_fixture(&MerchantFixture {
+pub(super) fn deck(cards: &Value) -> Result<Vec<(CardId, bool)>, String> {
+    list(cards)?.iter().map(|c| Ok((card(c["id"].as_str().ok_or("deck id")?)?, c["upgrades"].as_i64().unwrap_or(0) > 0))).collect()
+}
+/// A seat's inventory: the spec itself (a solo shop) or one of its `players`.
+pub fn seat_fixture(seat: &Value) -> Result<SeatFixture, String> {
+    Ok(SeatFixture {
+        hp: int(seat, "hp")?, max_hp: int(seat, "max_hp")?, gold: int(seat, "gold")?,
+        max_potion_slots: int(seat, "max_potion_slots")?,
+        potions: list(&seat["potions"])?.iter().map(|p| p.as_str().map(potion).transpose()).collect::<Result<_, _>>()?,
+        relics: list(&seat["relics"])?.iter().map(|r| relic(r.as_str().ok_or("relic")?)).collect::<Result<_, _>>()?,
+        deck: deck(&seat["deck"])?,
+    })
+}
+pub(super) fn run_fixture(spec: &Value, seats: Vec<SeatFixture>) -> Result<RunFixture, String> {
+    Ok(RunFixture {
         act_index: spec["act_index"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("act_index")?,
         visited: list(&spec["visited"])?.iter().map(coordinate).collect::<Result<_, _>>()?,
-        total_floor: spec["total_floor"].as_i64().ok_or("total_floor")? as i32,
-        hp: spec["hp"].as_i64().ok_or("hp")? as i32, max_hp: spec["max_hp"].as_i64().ok_or("max_hp")? as i32,
-        gold: spec["gold"].as_i64().ok_or("gold")? as i32,
-        max_potion_slots: spec["max_potion_slots"].as_i64().ok_or("max_potion_slots")? as i32,
-        potions: list(&spec["potions"])?.iter().map(|p| p.as_str().map(potion).transpose()).collect::<Result<_, _>>()?,
-        relics: list(&spec["relics"])?.iter().map(|r| relic(r.as_str().ok_or("relic")?)).collect::<Result<_, _>>()?,
-        deck: list(&spec["deck"])?.iter().map(|c| Ok((card(c["id"].as_str().ok_or("deck id")?)?,
-            c["upgrades"].as_i64().unwrap_or(0) > 0))).collect::<Result<_, String>>()?,
-        cards: shop_cards(&shop["cards"])?, colorless: shop_cards(&shop["colorless"])?,
-        relic_offers: shop_offers(&shop["relics"], "relic", relic)?,
-        potion_offers: shop_offers(&shop["potions"], "potion", potion)?,
-        removal_cost: shop["removal_price"].as_i64().ok_or("removal_price")? as i32,
-        removal_used: shop["removal_used"] == true,
+        total_floor: int(spec, "total_floor")?,
         boss: encounter(&spec["boss"]).map_err(|e| format!("boss: {e}"))?,
         second_boss: if spec["second_boss"].is_null() { None } else {
             Some(encounter(&spec["second_boss"]).map_err(|e| format!("second_boss: {e}"))?) },
+        seats,
+    })
+}
+pub(super) fn shop_fixture(shop: &Value) -> Result<ShopFixture, String> {
+    Ok(ShopFixture {
+        cards: shop_cards(&shop["cards"])?, colorless: shop_cards(&shop["colorless"])?,
+        relic_offers: shop_offers(&shop["relics"], "relic", relic)?,
+        potion_offers: shop_offers(&shop["potions"], "potion", potion)?,
+        removal_cost: int(shop, "removal_price")?,
+        removal_used: shop["removal_used"] == true,
+    })
+}
+
+pub fn staged_run(spec: &Value) -> Result<RunManager, String> {
+    let seed: u64 = spec["numeric_seed"].as_str().ok_or("numeric_seed")?.parse().map_err(|_| "numeric_seed")?;
+    let options = RunOptions { ascension: int(spec, "ascension")?, ..RunOptions::default() };
+    let mut run = RunManager::from_numeric_seed(seed, options, Character::Ironclad);
+    run.stage_merchant_fixture(&MerchantFixture {
+        run: run_fixture(spec, vec![seat_fixture(spec)?])?, shop: shop_fixture(&spec["shop"])?,
     })?;
     Ok(run)
 }
@@ -148,13 +167,26 @@ pub fn encode(spec: &Value, live_snapshot: &Value, relational: bool) -> Result<E
     let mut native = Box::new(NativeObsV1::new());
     encoder.encode_solo(&run, DecisionId { episode: 0, generation: 0, actor: 0 }, &mut native).map_err(|e| format!("{e:?}"))?;
     let snapshot: sts2_native_obs::live::Snapshot = serde_json::from_value(live_snapshot.clone()).map_err(|e| e.to_string())?;
-    Ok(Encoded { native, live: snapshot.encode()? })
+    Ok(Encoded { native, live: snapshot.encode(relational)? })
 }
 
 /// Differences between the two observations; `policy_inputs_identical` is the verdict.
+/// The advisor's held-potion rule applies (`live_parity`): the mod lists potion-belt actions
+/// only on screens that offer them, so a live shop without potion options is compared with
+/// the native candidates outside the potion belt.
 pub fn compare(encoded: &Encoded, relational: bool) -> Result<Value, String> {
+    use sts2_native_obs::ActionKind;
     let (native_rows, live_rows) = (live::parity_rows(&view(&encoded.native)?), live::parity_rows(&view(&encoded.live)?));
-    let (native_input, live_input) = (policy_input(&encoded.native, relational)?, policy_input(&encoded.live, relational)?);
+    let (mut native_input, live_input) = (policy_input(&encoded.native, relational)?, policy_input(&encoded.live, relational)?);
+    let potion = |kind: ActionKind| matches!(kind, ActionKind::UsePotion | ActionKind::DiscardPotion);
+    let live_view = view(&encoded.live)?;
+    if !live_view.candidates.action[..live_view.candidate_len].iter().any(|&kind| potion(kind)) {
+        let native_view = view(&encoded.native)?;
+        let kinds = native_view.candidates.action;
+        let slots = NativeDecision::from_view(native_view)?.slots;
+        let kept: Vec<usize> = (0..slots.len()).filter(|&p| !potion(kinds[slots[p] as usize])).collect();
+        native_input = live::spliced(&native_input, &native_input, &kept);
+    }
     let mut input_differences = Vec::new();
     json_diff(&native_input, &live_input, "", &mut input_differences);
     let (native_features, live_features) = (feature_counts(&native_rows), feature_counts(&live_rows));

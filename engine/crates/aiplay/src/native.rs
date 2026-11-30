@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sts2_native_obs::*;
+use sts2_native_obs::simulated_build::SimulatedBuild;
 use sts2_policy::native::{CpuPolicy, CpuWorkspace, NativeDecision, NativePolicy, manifest_metadata,relational_manifest_metadata};
 use sts2_sim::run::{RunManager, RunOptions, mp::Character};
 use sts2_wire::policy_rng::Rng;
@@ -23,6 +24,9 @@ pub mod search;
 #[cfg(not(target_arch = "wasm32"))]
 #[path="shop_fixture.rs"]
 pub mod shop_fixture;
+#[cfg(not(target_arch = "wasm32"))]
+#[path="screen_fixture.rs"]
+pub mod screen_fixture;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -123,7 +127,30 @@ fn export_with_mix(model:&NativePolicy,meta:&WebPolicyMeta,mix:Option<&TrainingM
     }
     if let Some(gamma) = meta.gamma { store = store.metadata("gamma", gamma.to_string()); }
     model.save_into(&mut store).map_err(|e| format!("{e:?}"))?;
-    store.get_bytes().map_err(|e| format!("{e:?}"))
+    let mut bytes = store.get_bytes().map_err(|e| format!("{e:?}"))?;
+    sort_header_metadata(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// burn-store hands safetensors the metadata as a `std::collections::HashMap`, so `__metadata__`
+/// is written in a per-process random order; everything else (tensor order by dtype then name,
+/// offsets, tensor bytes) is already fixed. Rewrites that object with its keys sorted, in place:
+/// the same entries serialize to the same length, so header length, padding and tensor bytes
+/// are untouched and only the order of the metadata entries changes.
+fn sort_header_metadata(bytes: &mut [u8]) -> Result<(), String> {
+    const PREFIX: &[u8] = br#"{"__metadata__":"#;
+    let n = u64::from_le_bytes(bytes.get(..8).ok_or("missing safetensors length")?.try_into().unwrap());
+    let header = bytes.get_mut(8..8usize.checked_add(usize::try_from(n).map_err(|e| e.to_string())?)
+        .ok_or("safetensors length overflow")?).ok_or("truncated header")?;
+    let body = header.strip_prefix(PREFIX).ok_or("safetensors header does not start with its metadata")?;
+    let mut stream = serde_json::Deserializer::from_slice(body)
+        .into_iter::<std::collections::BTreeMap<String, String>>();
+    let metadata = stream.next().ok_or("missing safetensors metadata")?.map_err(|e| e.to_string())?;
+    let end = PREFIX.len() + stream.byte_offset();
+    let sorted = serde_json::to_vec(&metadata).map_err(|e| e.to_string())?;
+    if sorted.len() != end - PREFIX.len() { return Err("sorted safetensors metadata changed length".into()); }
+    header[PREFIX.len()..end].copy_from_slice(&sorted);
+    Ok(())
 }
 
 fn policy_fields(bytes:&[u8])->Result<Value,String>{
@@ -157,6 +184,14 @@ pub fn metadata(bytes: &[u8]) -> Result<WebPolicyMeta, String> {
     Ok(meta)
 }
 
+pub(crate) fn game_dll_sha256(bytes: &[u8]) -> Result<String, String> {
+    let m = policy_fields(bytes)?;
+    m["game_dll_sha256"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "missing metadata: game_dll_sha256".into())
+}
+
 /// Loads legacy or relational weights into the trainer's shared CPU inference.
 pub fn load(bytes: &[u8]) -> Result<(CpuPolicy, WebPolicyMeta), String> {
     let meta = metadata(bytes)?;
@@ -180,17 +215,54 @@ fn init_policy_model(hidden:usize,joint:bool,relational:bool)->NativePolicy {
     }
 }
 
-/// Exports authenticated v3/v4 legacy or v5/v6 relational native checkpoints.
+/// Exports authenticated v3/v4 legacy or v7/v8 relational native checkpoints (v5/v6 are refused
+/// with the descriptor migration path).
 /// state.json is streamed: only the fields below are kept, the large replay journals are skipped.
+/// Diagnostic and local exports carry the caller's label; publication uses [`export_publication`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn export_checkpoint(dir: &std::path::Path, lineage: &str, game_version: &str)
     -> Result<(Vec<u8>, WebPolicyMeta), Box<dyn std::error::Error>> {
+    export_labelled(dir, lineage, |_, _| Ok(game_version.to_owned())).map(|(bytes, meta, _)| (bytes, meta))
+}
+
+/// The publication export: labelled with the game build the checkpoint's own trainer simulated
+/// (its `simulator` record), refused unless this binary's game-build table grants that build
+/// publication and the run trained at least one update on it (`simulated_build::publishable`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn export_publication(dir: &std::path::Path, lineage: &str)
+    -> Result<(Vec<u8>, WebPolicyMeta, SimulatedBuild), Box<dyn std::error::Error>> {
+    let mut refused = None;
+    let result = export_labelled(dir, lineage, |update, record| record.as_ref()
+        .map_err(|e| format!("checkpoint_update_{update}: {e}"))
+        .and_then(|record| sts2_native_obs::simulated_build::publishable(record.as_ref(), update))
+        .map(|build| build.version.to_owned())
+        .inspect_err(|reason| refused = Some(reason.clone())));
+    if let Some(reason) = refused { return Err(Box::new(PublicationRefused(reason))); }
+    let (bytes, meta, record) = result?;
+    Ok((bytes, meta, record.ok_or("published checkpoint lost its simulator record")?))
+}
+
+/// A checkpoint whose game identity forbids publication: final for that checkpoint, unlike an
+/// I/O or upload failure.
+#[derive(Debug)]
+pub struct PublicationRefused(pub String);
+impl std::fmt::Display for PublicationRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) }
+}
+impl std::error::Error for PublicationRefused {}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn export_labelled(dir: &std::path::Path, lineage: &str,
+    label: impl FnOnce(u64, &Result<Option<SimulatedBuild>, String>) -> Result<String, String>)
+    -> Result<(Vec<u8>, WebPolicyMeta, Option<SimulatedBuild>), Box<dyn std::error::Error>> {
     use burn::module::Module;
     #[derive(Deserialize)]
     struct Config { reward: Reward, #[serde(default)] gamma: Option<f32>, #[serde(flatten)] mix:TrainingMix }
     #[derive(Deserialize)]
     struct State { schema: String, manifest: Value, hidden: u64, steps: u64, next_update: u64, training_config: Config,
-        #[serde(default="sts2_policy::native::legacy_observation_mode")] observation_mode:String }
+        #[serde(default="sts2_policy::native::legacy_observation_mode")] observation_mode:String,
+        // Raw, so a malformed record is the label's to judge, not a failed (retried) state parse.
+        #[serde(default)] simulator: Value }
     let name = dir.file_name().and_then(|n| n.to_str()).ok_or("checkpoint directory name")?;
     let update: u64 = name.strip_prefix("checkpoint_update_").and_then(|n| n.parse().ok())
         .ok_or("not a published native checkpoint directory")?;
@@ -198,6 +270,8 @@ pub fn export_checkpoint(dir: &std::path::Path, lineage: &str, game_version: &st
     let (joint,relational)=sts2_policy::native::authenticate_checkpoint(&json!({
         "schema":state.schema,"manifest":state.manifest,"observation_mode":state.observation_mode}))?;
     if state.next_update != update { return Err("checkpoint directory and state disagree on the update".into()); }
+    let record = SimulatedBuild::from_state(&json!({ (sts2_native_obs::simulated_build::STATE_KEY): state.simulator }));
+    let game_version = label(update, &record)?;
     state.training_config.mix.validate()?;
     let hidden = usize::try_from(state.hidden)?;
     let raw = std::fs::read(dir.join("policy.bpk"))?;
@@ -205,15 +279,15 @@ pub fn export_checkpoint(dir: &std::path::Path, lineage: &str, game_version: &st
     let meta = WebPolicyMeta {
         lineage: lineage.into(), update, step: state.steps, checkpoint_id: format!("{lineage}.{update}"),
         checkpoint_sha256: sha256(&raw), hidden: hidden as u32, reward: state.training_config.reward,
-        game_version: game_version.into(), gamma: state.training_config.gamma,
+        game_version, gamma: state.training_config.gamma,
     };
-    Ok((export_with_mix(&model, &meta,Some(&state.training_config.mix))?, meta))
+    Ok((export_with_mix(&model, &meta,Some(&state.training_config.mix))?, meta, record.ok().flatten()))
 }
 
 fn character(name: &str) -> Result<Character, String> {
     Ok(match name {
         "IRONCLAD" => Character::Ironclad, "SILENT" => Character::Silent, "DEFECT" => Character::Defect,
-        "NECROBINDER" => Character::Necrobinder, "REGENT" => Character::Regent,
+        "NECROBINDER" => Character::Necrobinder, "REGENT" => Character::Regent, "FOOL" => Character::Fool,
         _ => return Err("unsupported character".into()),
     })
 }
@@ -447,18 +521,19 @@ impl NativeAiPlay {
         let (options, legal) = { let view = e.game.observation()?;
             (view.candidate_len, decision.slots.len()) };
         let value = policy.forward(&decision, workspace);
-        let sum: f64 = workspace.logp.iter().map(|p| (*p as f64).exp()).sum();
+        // The native gate must sample the browser's exact CDF.
+        let sum: f64 = workspace.logp.iter().map(|p| sts2_policy::deterministic_math::exp(f64::from(*p))).sum();
         if !value.is_finite() || (sum - 1.).abs() > 1e-5 { return Err("invalid native policy distribution/value".into()); }
         // Under the reward-reopen guard the behavior distribution is the policy's,
         // renormalized over the positions it leaves; that probability is the one recorded.
         let blocked = e.game.reopen_guard(&decision.slots);
         let kept = |p: &usize| blocked.as_ref().is_none_or(|b| !b[*p]);
-        let mass: f64 = if blocked.is_some() { (0..legal).filter(kept).map(|p| (workspace.logp[p] as f64).exp()).sum() } else { 1. };
+        let mass: f64 = if blocked.is_some() { (0..legal).filter(kept).map(|p| sts2_policy::deterministic_math::exp(f64::from(workspace.logp[p]))).sum() } else { 1. };
         let u = e.rng.uniform() * mass;
         let mut cumulative = 0.;
         let mut position = (0..legal).filter(kept).last().ok_or("no legal option")?;
         for p in (0..legal).filter(kept) {
-            cumulative += (workspace.logp[p] as f64).exp();
+            cumulative += sts2_policy::deterministic_math::exp(f64::from(workspace.logp[p]));
             if u < cumulative { position = p; break; }
         }
         if let Some(state) = &mut e.search && let Some(root) = e.game.search_root() {
@@ -478,7 +553,7 @@ impl NativeAiPlay {
         let slot = decision.slots[position] as usize;
         let identity=e.game.action_identity(slot)?;
         let actor=identity.actor;
-        let logp = workspace.logp[position] - mass.ln() as f32;
+        let logp = workspace.logp[position] - sts2_policy::deterministic_math::log(mass) as f32;
         if e.frames {
             let act = e.game.act();
             if !e.acts.contains(&act) { e.acts.push(act); maps.insert(act.to_string(), e.game.map()); }
@@ -529,6 +604,7 @@ pub fn human_replay(recording: &[u8]) -> String { sts2_human_replay::view::repla
 pub fn build_info() -> String {
     json!({"source_commit":SOURCE_COMMIT,"native_main_commit":NATIVE_MAIN_COMMIT,"policy_schema":POLICY_SCHEMA,
         "action_schema":ACTION_SCHEMA,"obs_manifest":manifest_metadata(),"characters":mix::characters(),"maxPlayers":MAX_SEATS,
+        "game_version":crate::GAME_VERSION,"game_dll_sha256":crate::GAME_DLL_SHA256,
         "obs_manifests":[sts2_policy::native::observation_manifest_metadata(false,false),
             sts2_policy::native::observation_manifest_metadata(true,false)],
         "supported_policy_schemas":[POLICY_SCHEMA,JOINT_POLICY_SCHEMA],
@@ -544,11 +620,17 @@ fn relational_header(m:&Value)->Result<bool,String> {
     let Some(value)=m.get("policy_manifest") else {return Ok(false);};
     let text=value.as_str().ok_or("invalid native policy manifest")?;
     let manifest:Value=serde_json::from_str(text).map_err(|e|e.to_string())?;
-    if manifest!=relational_manifest_metadata(joint_header(m)?) {
+    let joint=joint_header(m)?;
+    // Every reader (metadata, load, the advisor, policy_is_relational) reaches this first.
+    if manifest==sts2_policy::native::pre_descriptor_checkpoint_manifest(joint) {return Err(PRE_DESCRIPTOR_WEIGHTS.into());}
+    if manifest!=relational_manifest_metadata(joint) {
         return Err("native policy manifest mismatch".into());
     }
     Ok(true)
 }
+/// Weights exported from a policy v5/v6 checkpoint (before the descriptor observation).
+pub const PRE_DESCRIPTOR_WEIGHTS:&str="policy weights were exported from a pre-descriptor (policy v5/v6) checkpoint; \
+    migrate the checkpoint (native_policy_migrate --descriptors) and re-export it (docs/r8_training_launch.md, Observation v7 cutover)";
 pub fn policy_is_joint(bytes:&[u8])->Result<bool,String>{joint_header(&policy_fields(bytes)?)}
 pub fn policy_is_relational(bytes:&[u8])->Result<bool,String>{observation_mode(&policy_fields(bytes)?)}
 fn observation_mode(m:&Value)->Result<bool,String> {
@@ -604,7 +686,10 @@ mod tests {
 
     #[test]
     fn every_registry_character_and_duplicate_party_has_owned_frames() {
-        let bytes=weights(8);
+        let meta = WebPolicyMeta { lineage: "test-run".into(), update: 7, step: 4096, checkpoint_id: "test-run.7".into(),
+            checkpoint_sha256: sha256(b"policy.bpk"), hidden: 8,
+            reward: Reward::default(), game_version: "test".into(), gamma: Some(0.999) };
+        let bytes = export(&NativePolicy::init_v2(8, &Device::flex()), &meta).unwrap();
         let catalog=mix::characters();
         assert_eq!(catalog.len(),Namespace::Character.registry().unwrap().count);
         for item in catalog{

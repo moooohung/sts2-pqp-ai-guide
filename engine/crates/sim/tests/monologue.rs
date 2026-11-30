@@ -34,7 +34,10 @@ fn capacity_monologue_remembers_every_nested_havoc_until_its_play_finishes() {
     assert!(c.resolve_pending_choice_for_player(0, Some(0)));
     assert_eq!(c.fault, None);
     assert_eq!(c.power_amount(0, PowerId::Strength), 5);
-    assert_eq!(c.powers[monologue as usize].amount, 5);
+    // MonologuePower: Amount stays at the applied 1; only StrengthApplied (the
+    // DisplayAmount) counts the Strength given.
+    assert_eq!(c.powers[monologue as usize].amount, 1);
+    assert_eq!(c.powers[monologue as usize].vars[0], 5);
     c.end_player_turn();
     assert_eq!(c.fault, None);
     assert_eq!(c.power_amount(0, PowerId::Strength), 0);

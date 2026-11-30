@@ -3,7 +3,7 @@ use super::{MpPhase, MpRun};
 use crate::{
     card::Card,
     relic::Relic,
-    tables::{CardId, CardRarity, CardTag, PotionId, PotionRarity, RelicId, CARD_MP, KW_ETERNAL, POTION_INFO},
+    tables::{CardId, CardRarity, CardTag, PotionId, RelicId, CARD_MP, KW_ETERNAL, POTION_INFO},
 };
 
 // Neow.AllPossibleOptions ancient relic order, matching run/manager's audited
@@ -92,9 +92,10 @@ impl MpRun {
     }
 
     fn begin_neows_bones(&mut self, seat: usize) -> Result<(), &'static str> {
-        // NeowsBones.cs:35-58. Build the complete Neow relic set allowed for
-        // this multiplayer owner, shuffle on PlayerRng.Rewards, and offer two
-        // mandatory RelicRewards. The curse waits for both nested pickups.
+        // NeowsBones.cs:39-43 (0.113.0). Build the complete Neow relic set
+        // allowed for this multiplayer owner, UnstableShuffle on the owner's
+        // NonCombatGeneration, and offer two mandatory RelicRewards. The curse
+        // waits for both nested pickups.
         if self.owner_pickup_pending(seat) { return Err("owner pickup choice pending"); }
         let mut relic = Relic::new(RelicId::NeowsBones);
         relic.owner = seat as u8;
@@ -106,7 +107,7 @@ impl MpRun {
             .filter(|id| !matches!(id,
                 RelicId::NeowsBones | RelicId::SilverCrucible | RelicId::WingedBoots))
             .collect();
-        self.roster.player_mut(seat).unwrap().rngs.rewards.shuffle(&mut choices);
+        self.roster.player_mut(seat).unwrap().rngs.non_combat_generation.shuffle(&mut choices);
         if choices.len() < 2 { return Err("NeowsBones relic pool too small"); }
         self.relic_rewards[seat] = Some(choices[0]);
         self.relic_reward_skippable[seat] = false;
@@ -135,15 +136,15 @@ impl MpRun {
             return Ok(());
         }
 
-        // NeowsBones.cs:42-58: multiplayer-filtered Curse pool, sorted by Id,
-        // one RunState.Rng.Niche pick, then an ordinary Deck add.
+        // NeowsBones.cs:44-53: multiplayer-filtered Curse pool, sorted by Id,
+        // one owner NonCombatGeneration pick, then an ordinary Deck add.
         let mut curses: Vec<_> = super::super::card_pools::cards(CardPool::Curse, true)?
             .into_iter()
             .filter(|id| crate::tables::card_info(*id, false).is_some_and(|c| c.gen_modifiers))
             .collect();
         curses.sort_by_key(|id| id.name());
         if curses.is_empty() { return Err("NeowsBones curse pool empty"); }
-        let index = self.world.run.rngs.niche.choice_index(curses.len());
+        let index = self.roster.player_mut(seat).unwrap().rngs.non_combat_generation.choice_index(curses.len());
         self.add_owner_card_from_id(seat, curses[index])?;
         self.neows_bones_curse_pending[seat] = false;
         Ok(())
@@ -361,15 +362,23 @@ impl MpRun {
     }
 
     fn begin_kaleidoscope(&mut self, seat: usize) -> Result<(), &'static str> {
-        // Kaleidoscope.cs:33-50. Each of two CardRewards independently shuffles
-        // the four non-owner character pools on RunState.Rng.Niche, takes three,
-        // and creates one regular reward card from each selected pool.
+        // Kaleidoscope.cs:33-50 (0.113.0). Each of two CardRewards StableShuffles
+        // the unlocked non-owner character pools (CardPoolModel.Id order, incl.
+        // FOOL between DEFECT and IRONCLAD) on the owner's NonCombatGeneration,
+        // takes three, and creates one reward card per pool.
         let owner_pool = self.roster.player(seat).unwrap().character;
         let mut rewards = Vec::with_capacity(2);
         for _ in 0..2 {
-            let mut pools = vec![crate::character::Character::Defect, crate::character::Character::Ironclad, crate::character::Character::Necrobinder, crate::character::Character::Regent, crate::character::Character::Silent];
+            let mut pools = vec![
+                crate::character::Character::Defect,
+                crate::character::Character::Fool,
+                crate::character::Character::Ironclad,
+                crate::character::Character::Necrobinder,
+                crate::character::Character::Regent,
+                crate::character::Character::Silent,
+            ];
             pools.retain(|pool| *pool != owner_pool);
-            self.world.run.rngs.niche.shuffle(&mut pools);
+            self.roster.player_mut(seat).unwrap().rngs.non_combat_generation.shuffle(&mut pools);
             let mut reward = Vec::with_capacity(3);
             for pool_name in pools.into_iter().take(3) {
                 let pool = super::super::card_pools::cards(pool_name.into(), true)?;
@@ -486,7 +495,7 @@ impl MpRun {
 
     fn apply_phial_holster(&mut self, seat: usize) -> Result<(), &'static str> {
         // PhialHolster.cs:29-34: +1 max potion count, then two out-of-combat
-        // random potions from the shared CombatPotionGeneration stream.
+        // random potions from the owner's NonCombatGeneration stream.
         let character = self.roster.player(seat).unwrap().character;
         let mut pool = super::super::potion_pools::cards(character)
             .ok_or("Phial Holster owner potion pool")?;
@@ -496,14 +505,15 @@ impl MpRun {
             player.potions.resize(player.max_potion_slots, None);
         }
         for _ in 0..2 {
-            let roll = self.world.run.rngs.combat_potion_generation.next_float(1.0);
-            let rarity = if roll <= 0.10 { PotionRarity::Rare }
-                else if roll <= 0.35 { PotionRarity::Uncommon } else { PotionRarity::Common };
+            let rarity = super::super::shop::roll_potion_rarity(
+                &mut self.roster.player_mut(seat).unwrap().rngs.non_combat_generation,
+            );
             let candidates: Vec<_> = pool.iter().copied()
                 .filter(|id| POTION_INFO[id.index()].rarity == rarity)
                 .collect();
             if candidates.is_empty() { return Err("Phial Holster potion rarity pool"); }
-            let id = candidates[self.world.run.rngs.combat_potion_generation.choice_index(candidates.len())];
+            let index = self.roster.player_mut(seat).unwrap().rngs.non_combat_generation.choice_index(candidates.len());
+            let id = candidates[index];
             // PotionFactory.CreateRandomPotions removes each selected model from
             // the option list before the next rarity roll, so duplicates cannot
             // be generated by this two-potion pickup.
@@ -698,6 +708,9 @@ mod tests {
         assert_eq!(owner.potions.iter().filter(|p| p.is_some()).count(), 2);
         let potions: Vec<_> = owner.potions.iter().flatten().copied().collect();
         assert_ne!(potions[0], potions[1]);
+        assert_eq!(owner.rngs.non_combat_generation.counter, 4);
+        assert_eq!(holster.roster.player(0).unwrap().rngs.non_combat_generation.counter, 0);
+        assert_eq!(holster.world.run.rngs.combat_potion_generation.counter, 0);
     }
 
     #[test]
@@ -782,6 +795,9 @@ mod tests {
         assert!(coffer.neow_potion_rewards[1].is_some());
 
         let kaleidoscope = force(base, 1, RelicId::Kaleidoscope);
+        // Two StableShuffles, one parent draw each, on the owner's stream only.
+        assert_eq!(kaleidoscope.roster.player(1).unwrap().rngs.non_combat_generation.counter, 2);
+        assert_eq!(kaleidoscope.roster.player(0).unwrap().rngs.non_combat_generation.counter, 0);
         let silent_pool = super::super::super::card_pools::cards(CardPool::Silent, true).unwrap();
         assert_eq!(kaleidoscope.neow_cards[1].as_ref().unwrap().len(), 3);
         assert_eq!(kaleidoscope.neow_card_queues[1].len(), 1);
@@ -813,4 +829,64 @@ mod tests {
         assert!(run.roster.player(1).unwrap().relics.iter().any(|r| r.id == RelicId::ArcaneScroll));
         assert_eq!(run.relic_rewards[1], Some(RelicId::DowsingRod));
     }
+
+
+    fn original_party(input: &serde_json::Value) -> MpRun {
+        assert_eq!(input["owner"], 1);
+        let party: Vec<_> = input["party"].as_array().unwrap().iter()
+            .map(|c| Character::from_name(c.as_str().unwrap()).expect("captured character")).collect();
+        let specs = [PlayerSpec { net_id: 2, character: party[0] },
+            PlayerSpec { net_id: 1, character: party[1] }];
+        MpRun::new(input["seed"].as_str().unwrap(), &specs, 10).unwrap()
+    }
+
+    /// The harness obtains on a fresh RunState that never entered Neow's room,
+    /// so the A10 entry HP adjustment has not happened there (as in A's solo rows).
+    fn harness_hp(run: &mut MpRun, before: &serde_json::Value) {
+        for player in before["players"].as_array().unwrap() {
+            let seat = player["seat"].as_u64().unwrap() as usize;
+            run.roster.player_mut(seat).unwrap().hp = player["hp"].as_i64().unwrap() as i32;
+        }
+    }
+
+    fn captured_potion(value: &serde_json::Value) -> Option<String> {
+        // Captures use the model entry (REGEN_POTION); PotionId names drop separators.
+        value.as_str().map(|entry| {
+            let flat = entry.replace('_', "");
+            PotionId::ALL.into_iter().find(|id| id.name().eq_ignore_ascii_case(&flat))
+                .unwrap_or_else(|| panic!("unknown captured potion {entry}")).name().to_string()
+        })
+    }
+
+    fn assert_original_state(run: &MpRun, expected: &serde_json::Value, what: &str) {
+        for player in expected["players"].as_array().unwrap() {
+            let seat = player["seat"].as_u64().unwrap() as usize;
+            let what = format!("{what} seat {seat}");
+            let p = run.roster.player(seat).unwrap();
+            assert_eq!(p.character.name(), player["character"].as_str().unwrap(), "{what}");
+            assert_eq!((p.hp, p.max_hp, p.gold), (player["hp"].as_i64().unwrap() as i32,
+                player["max_hp"].as_i64().unwrap() as i32, player["gold"].as_i64().unwrap() as i32), "{what}");
+            let relics: Vec<_> = p.relics.iter().map(|r| r.id.name()).collect();
+            let captured: Vec<_> = player["relics"].as_array().unwrap().iter()
+                .map(|r| r.as_str().unwrap()).collect();
+            assert_eq!(relics, captured, "{what}: relics");
+            let mut potions: Vec<_> = p.potions.iter().map(|x| x.map(|id| id.name().to_string())).collect();
+            potions.resize(p.max_potion_slots, None);
+            let captured: Vec<_> = player["potions"].as_array().unwrap().iter().map(captured_potion).collect();
+            assert_eq!(potions, captured, "{what}: potion slots");
+            let rng = &player["rng"];
+            for (name, stream) in [("rewards", &p.rngs.rewards), ("shops", &p.rngs.shops),
+                ("transformations", &p.rngs.transformations),
+                ("non_combat_generation", &p.rngs.non_combat_generation)] {
+                assert_eq!(stream.counter, rng[name].as_u64().unwrap(), "{what}: {name} counter");
+            }
+        }
+        let rngs = &run.world.run.rngs;
+        for (name, stream) in [("niche", &rngs.niche), ("shuffle", &rngs.shuffle),
+            ("combat_potion_generation", &rngs.combat_potion_generation)] {
+            assert_eq!(stream.counter, expected["run_rng"][name].as_u64().unwrap(), "{what}: run {name}");
+        }
+    }
+
+
 }

@@ -58,6 +58,43 @@ fn potion_cost(ctx: &mut RunCtx, id: PotionId) -> i32 {
 }
 
 impl MpRun {
+    /// MerchantSynchronizer resolves a stable entry ID in the sender's
+    /// inventory, never the local player's inventory. Refills retain the slot.
+    pub fn merchant_purchase_entry(&mut self, net_id: u64, seat: usize, entry_id: u32,
+        removal_card: Option<u32>, ignore_cost: bool) -> Result<bool, &'static str> {
+        self.roster.actor(net_id, seat)?;
+        let action = self.merchant_entry_action(seat, entry_id as usize, removal_card)?;
+        if ignore_cost && matches!(action, MerchantAction::RemoveCard(None)) {
+            return Err("free merchant removal cannot be cancelled");
+        }
+        let mut next = self.clone();
+        let bought = next.purchase_merchant_with_cost(net_id, seat, action, ignore_cost)?;
+        if bought { *self = next; }
+        Ok(bought)
+    }
+
+    fn merchant_entry_action(&self, seat: usize, entry: usize, removal_card: Option<u32>)
+        -> Result<MerchantAction, &'static str> {
+        let shop = self.shops.get(seat).ok_or("merchant inventory missing")?;
+        let cards = shop.cards.len() + shop.colorless_cards.len();
+        let relic_end = cards + shop.relics.len();
+        let potion_end = relic_end + shop.potions.len();
+        if entry < cards { Ok(MerchantAction::BuyCard(entry)) }
+        else if entry < relic_end { Ok(MerchantAction::BuyRelic(entry - cards)) }
+        else if entry < potion_end { Ok(MerchantAction::BuyPotion(entry - relic_end)) }
+        else if entry == potion_end { Ok(MerchantAction::RemoveCard(removal_card)) }
+        else { Err("merchant entry ID missing") }
+    }
+
+    pub(in crate::run) fn register_merchant_inventory(&mut self, seat: usize, inventory: shop::ShopState)
+        -> Result<(), &'static str> {
+        if self.roster.player(seat).is_none() { return Err("invalid merchant owner"); }
+        self.shops.resize_with(self.roster.players().len(), shop::ShopState::default);
+        if self.shops[seat].purchase_in_flight { return Err("merchant purchase in flight"); }
+        self.shops[seat] = inventory;
+        Ok(())
+    }
+
     fn merchant_ctx(&self, seat: usize) -> Result<RunCtx, &'static str> {
         let p = self.roster.player(seat).ok_or("invalid merchant owner")?;
         let mut ctx = self.world.run.clone();
@@ -68,13 +105,20 @@ impl MpRun {
         ctx.next_card_id = self.roster.next_card_id;
         ctx.rngs.rewards = p.rngs.rewards.clone(); ctx.rngs.shops = p.rngs.shops.clone();
         ctx.rngs.transformations = p.rngs.transformations.clone();
+        ctx.rngs.non_combat_generation = p.rngs.non_combat_generation.clone();
         for r in &mut ctx.relics { r.owner = 0; }
         for c in ctx.deck.iter_mut().chain(&mut ctx.paels_tooth_cards){c.owner=0;}
         Ok(ctx)
     }
 
     fn merchant_bags(&self, seat: usize) -> RelicBags {
-        RelicBags { shared: self.world.shared_bags.clone(), player: vec![self.world.player_bags[seat].clone()] }
+        let mut bags=RelicBags { shared: self.world.shared_bags.clone(), player: vec![self.world.player_bags[seat].clone()] };
+        // RelicGrabBag.GetAvailableDeque prunes every rarity before pulling, not just
+        // the requested bucket (including late-act exclusions).
+        for bag in &mut bags.player[0] {
+            bag.retain(|&id|super::super::RunManager::relic_allowed_at_floor(id,self.world.run.total_floor,true));
+        }
+        bags
     }
 
     fn carry_merchant(&mut self, seat: usize, mut ctx: RunCtx, mut bags: RelicBags) {
@@ -88,6 +132,7 @@ impl MpRun {
         p.hp = ctx.hp; p.max_hp = ctx.max_hp; p.max_potion_slots = ctx.max_potion_slots as usize;
         p.rngs.rewards = ctx.rngs.rewards; p.rngs.shops = ctx.rngs.shops;
         p.rngs.transformations = ctx.rngs.transformations;
+        p.rngs.non_combat_generation = ctx.rngs.non_combat_generation;
         self.roster.next_card_id = self.roster.next_card_id.max(ctx.next_card_id);
         self.world.run.rngs.niche = ctx.rngs.niche;
         self.world.run.ref_cache = ctx.ref_cache;
@@ -96,6 +141,7 @@ impl MpRun {
 
     pub(super) fn enter_merchants(&mut self) -> Result<(), &'static str> {
         self.shops.clear();
+        self.shop_proceeded.fill(false);
         for seat in 0..self.roster.players().len() {
             let character = self.roster.player(seat).unwrap().character;
             let offset = self.roster.player(seat).unwrap().card_rarity_offset as f64;
@@ -103,19 +149,8 @@ impl MpRun {
             let mut bags = self.merchant_bags(seat);
             let mut state = shop::ShopState::default();
             state.character = character; state.multiplayer = true;
-            let sale = ctx.rngs.shops.next_int(0, 4) as usize;
-            let mut stocked = Vec::new();
-            for (i, (ty, name)) in [(CardType::Attack,"Attack"), (CardType::Attack,"Attack"),
-                (CardType::Skill,"Skill"), (CardType::Skill,"Skill"), (CardType::Power,"Power")].into_iter().enumerate() {
-                let entry = card_entry(&mut ctx, character, offset, ty, name, &stocked, i == sale, None)?;
-                stocked.push(entry.card.as_ref().unwrap().id); state.cards.push(entry);
-            }
-            for rarity in [CardRarity::Uncommon, CardRarity::Rare] {
-                let entry = card_entry(&mut ctx, character, offset, CardType::Skill, "Colorless", &stocked, false, Some(rarity))?;
-                stocked.push(entry.card.as_ref().unwrap().id); state.colorless_cards.push(entry);
-            }
-            let rarities = [shop::roll_relic_rarity(&mut ctx.rngs.rewards),
-                shop::roll_relic_rarity(&mut ctx.rngs.rewards), RelicRarity::Shop];
+            let rarities = [shop::roll_relic_rarity(&mut ctx.rngs.shops),
+                shop::roll_relic_rarity(&mut ctx.rngs.shops), RelicRarity::Shop];
             let mut excluded: Vec<_> = ctx.relics.iter().map(|r| r.id).collect();
             for rarity in rarities {
                 let entry = relic_entry(&mut ctx, &mut bags, rarity, &excluded);
@@ -138,6 +173,22 @@ impl MpRun {
                 // entry is appended.
                 self.progress_discovered_potions.insert(id);
             }
+            let mut stocked = Vec::new();
+            for (ty, name) in [(CardType::Attack,"Attack"), (CardType::Attack,"Attack"),
+                (CardType::Skill,"Skill"), (CardType::Skill,"Skill"), (CardType::Power,"Power")] {
+                let entry = card_entry(&mut ctx, character, offset, ty, name, &stocked, false, None)?;
+                stocked.push(entry.card.as_ref().unwrap().id); state.cards.push(entry);
+            }
+            for rarity in [CardRarity::Uncommon, CardRarity::Rare] {
+                let entry = card_entry(&mut ctx, character, offset, CardType::Skill, "Colorless", &stocked, false, Some(rarity))?;
+                stocked.push(entry.card.as_ref().unwrap().id); state.colorless_cards.push(entry);
+            }
+            let sale = ctx.rngs.shops.choice_index(state.cards.len());
+            let entry = &mut state.cards[sale];
+            let base = match entry.card.as_ref().unwrap().rarity {
+                CardRarity::Rare => 150, CardRarity::Uncommon => 75, _ => 50 };
+            entry.on_sale = true;
+            entry.price = varied(base, ctx.rngs.shops.next_float(1.0), 0.95, 1.05) / 2;
             for entry in state.cards.iter_mut().chain(state.colorless_cards.iter_mut()) {
                 entry.card.as_mut().unwrap().owner = seat as u8;
             }
@@ -149,9 +200,9 @@ impl MpRun {
 
     pub(super) fn merchant_price(&self, seat: usize, raw: i32) -> i32 {
         // MerchantEntry.cs:16-24: decimal modifiers, ONE truncation at the end.
-        // MembershipCard.cs:19-28 intentionally checks LocalContext.IsMe.
+        // MembershipCard applies to its owner, including remote inventories.
         let p = self.roster.player(seat).unwrap();
-        let member = p.net_id == self.local_net_id && p.relics.iter().any(|r| r.enabled && r.id == RelicId::MembershipCard);
+        let member = p.relics.iter().any(|r| r.enabled && r.id == RelicId::MembershipCard);
         let courier = p.relics.iter().any(|r| r.enabled && r.id == RelicId::TheCourier);
         (raw as i64 * if courier { 4 } else { 5 } / if member { 10 } else { 5 }) as i32
     }
@@ -161,7 +212,9 @@ impl MpRun {
         if self.phase != MpPhase::Shop { return Err("not in merchant room"); }
         if self.merchant_pickups[seat].is_some() {return Ok(Vec::new());}
         let shop = self.shops.get(seat).ok_or("merchant inventory missing")?;
+        if shop.purchase_in_flight { return Ok(Vec::new()); }
         let mut offers = Vec::new();
+        if !shop.parasol_removal {
         for (index, e) in shop.cards.iter().chain(shop.colorless_cards.iter()).enumerate() {
             if let Some(card) = &e.card { let price = self.merchant_price(seat, e.price);
                 offers.push(MerchantOffer { action: MerchantAction::BuyCard(index), price, enabled: p.gold >= price,
@@ -178,10 +231,11 @@ impl MpRun {
                 && p.potions.iter().any(Option::is_none) && !p.relics.iter().any(|r| r.enabled && r.id == RelicId::Sozu),
                 card: None, relic: None, potion: Some(e.potion_id) });
         }
+        }
         if !shop.removal_used {
             let raw = if self.world.run.ascension >= 6 { 100 + 50 * p.extra_fields.card_shop_removals_used }
                 else { 75 + 25 * p.extra_fields.card_shop_removals_used };
-            let price = self.merchant_price(seat, raw);
+            let price = if shop.parasol_removal { 0 } else { self.merchant_price(seat, raw) };
             for index in super::super::rest::removable_indices(&self.merchant_ctx(seat)?) {
                 offers.push(MerchantOffer { action: MerchantAction::RemoveCard(Some(p.deck[index].instance_id)), price,
                     enabled: p.gold >= price, card: Some(p.deck[index].clone()), relic: None, potion: None });
@@ -191,11 +245,25 @@ impl MpRun {
     }
 
     pub(super) fn purchase_merchant(&mut self, net_id: u64, seat: usize, action: MerchantAction) -> Result<bool, &'static str> {
+        let free_removal = self.shops.get(seat).is_some_and(|shop| shop.parasol_removal);
+        self.purchase_merchant_with_cost(net_id, seat, action, free_removal)
+    }
+
+    fn purchase_merchant_with_cost(&mut self, net_id: u64, seat: usize, action: MerchantAction,
+        ignore_cost: bool) -> Result<bool, &'static str> {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Shop { return Err("not in merchant room"); }
-        if action == MerchantAction::RemoveCard(None) { return Ok(false); } // OneOffSynchronizer.cs:76-90 cancellation.
-        let offer = self.merchant_offers(net_id, seat)?.into_iter().find(|o| o.action == action).ok_or("merchant entry not stocked")?;
-        if !offer.enabled { return Err("merchant purchase unavailable"); }
+        if self.shops.get(seat).is_some_and(|shop| shop.purchase_in_flight) {
+            return Err("merchant purchase in flight");
+        }
+        if action == MerchantAction::RemoveCard(None) {
+            if ignore_cost { return Err("free merchant removal cannot be cancelled"); }
+            return Ok(false);
+        }
+        let mut offer = self.merchant_offers(net_id, seat)?.into_iter().find(|o| o.action == action).ok_or("merchant entry not stocked")?;
+        if !offer.enabled && !ignore_cost { return Err("merchant purchase unavailable"); }
+        if ignore_cost { offer.price = 0; }
+        self.shops[seat].purchase_in_flight = true;
         let mut ctx = self.merchant_ctx(seat)?;
         let mut bags = self.merchant_bags(seat);
         let courier = ctx.has_owned_relic(0, RelicId::TheCourier);
@@ -222,7 +290,7 @@ impl MpRun {
             MerchantAction::BuyRelic(index) => {
                 let id = offer.relic.unwrap();
                 if matches!(id,RelicId::Orrery|RelicId::Cauldron|RelicId::DollysMirror
-                    |RelicId::RoyalStamp|RelicId::PunchDagger|RelicId::Kifuda) {
+                    |RelicId::RoyalStamp|RelicId::PunchDagger|RelicId::Kifuda|RelicId::GnarledHammer) {
                     self.roster.player_mut(seat).unwrap().gold-=offer.price;
                     self.attach_merchant_pickup(seat,id);
                     self.begin_merchant_pickup(seat,id,index,offer.price)?;
@@ -237,14 +305,17 @@ impl MpRun {
                 ctx.potions.resize(ctx.max_potion_slots as usize, None);
                 self.record_relic_seen(seat, id);
                 if courier {
-                    let rarity = shop::roll_relic_rarity(&mut ctx.rngs.rewards);
+                    let rarity = shop::roll_relic_rarity(&mut ctx.rngs.shops);
                     let mut excluded: Vec<_> = ctx.relics.iter().map(|r| r.id).collect();
                     excluded.extend(self.shops[seat].relics.iter().filter(|e| e.price < shop::SOLD_OUT).map(|e| e.relic_id));
                     self.shops[seat].relics[index] = relic_entry(&mut ctx, &mut bags, rarity, &excluded);
                 } else { self.shops[seat].relics[index].price = shop::SOLD_OUT; }
             }
             MerchantAction::BuyPotion(index) => {
-                if !shop::procure_potion(&mut ctx, offer.potion.unwrap()) { return Ok(false); }
+                if !shop::procure_potion(&mut ctx, offer.potion.unwrap()) {
+                    self.shops[seat].purchase_in_flight = false;
+                    return Ok(false);
+                }
                 ctx.gold -= offer.price;
                 if courier {
                     let rarity = shop::roll_potion_rarity(&mut ctx.rngs.shops);
@@ -261,6 +332,7 @@ impl MpRun {
                 ctx.gold -= offer.price;
                 ctx.retain_run_deck_cards(|card| card.instance_id != id);
                 self.shops[seat].removal_used = true;
+                self.shops[seat].parasol_removal = false;
                 self.roster.player_mut(seat).unwrap().extra_fields.card_shop_removals_used += 1;
             }
             MerchantAction::RemoveCard(None) => unreachable!(),
@@ -274,6 +346,7 @@ impl MpRun {
             if let Some(c) = &mut entry.card { c.owner = seat as u8; }
         }
         self.carry_merchant(seat, ctx, bags);
+        self.shops[seat].purchase_in_flight = false;
         Ok(true)
     }
 
@@ -282,13 +355,47 @@ impl MpRun {
         let mut ctx=self.merchant_ctx(seat)?;
         let mut bags=self.merchant_bags(seat);
         if ctx.has_owned_relic(0,RelicId::TheCourier) {
-            let rarity=shop::roll_relic_rarity(&mut ctx.rngs.rewards);
+            let rarity=shop::roll_relic_rarity(&mut ctx.rngs.shops);
             let mut excluded:Vec<_>=ctx.relics.iter().map(|r|r.id).collect();
             excluded.extend(self.shops[seat].relics.iter().filter(|e|e.price<shop::SOLD_OUT).map(|e|e.relic_id));
             self.shops[seat].relics[index]=relic_entry(&mut ctx,&mut bags,rarity,&excluded);
         } else {self.shops[seat].relics[index].price=shop::SOLD_OUT;}
         if price>0 {for r in &mut ctx.relics {if r.id==RelicId::MawBank {r.flag1=true;}}}
         self.carry_merchant(seat,ctx,bags);
+        self.shops[seat].purchase_in_flight = false;
+        self.continue_parasol_purchases(seat)?;
+        Ok(())
+    }
+
+    pub(super) fn begin_parasol_purchases(&mut self) -> Result<(), &'static str> {
+        for seat in 0..self.roster.players().len() {
+            if self.roster.player(seat).unwrap().relics.iter()
+                .any(|r| r.enabled && r.id == RelicId::LordsParasol) {
+                self.shops[seat].parasol_next_entry = Some(0);
+                self.continue_parasol_purchases(seat)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn continue_parasol_purchases(&mut self, seat: usize) -> Result<(), &'static str> {
+        while let Some(index) = self.shops[seat].parasol_next_entry {
+            if self.merchant_pickups[seat].is_some() { return Ok(()); }
+            let shop = &self.shops[seat];
+            let removal = shop.cards.len() + shop.colorless_cards.len() + shop.relics.len() + shop.potions.len();
+            if index == removal {
+                self.shops[seat].parasol_next_entry = None;
+                self.shops[seat].parasol_removal = !self.shops[seat].removal_used
+                    && !super::super::rest::removable_indices(&self.merchant_ctx(seat)?).is_empty();
+                return Ok(());
+            }
+            let action = self.merchant_entry_action(seat, index, None)?;
+            self.shops[seat].parasol_next_entry = Some(index + 1);
+            let net = self.roster.player(seat).unwrap().net_id;
+            if self.merchant_offers(net, seat)?.iter().any(|offer| offer.action == action) {
+                self.purchase_merchant_with_cost(net, seat, action, true)?;
+            }
+        }
         Ok(())
     }
 }
@@ -305,6 +412,51 @@ mod tests {
         run.enter_merchants().unwrap();
         run.phase = MpPhase::Shop;
         run
+    }
+
+
+    #[test]
+    fn normal_inventory_generation_consumes_only_the_owners_shops_stream() {
+        let run = run(3);
+        for seat in 0..3 {
+            let p = run.roster.player(seat).unwrap();
+            assert_eq!(p.rngs.rewards.counter, 0);
+            assert_eq!(p.rngs.transformations.counter, 0);
+            assert_eq!(p.rngs.non_combat_generation.counter, 0);
+            // 2 relic rarity + 3 relic price + 9 potion + 20 colored card
+            // + 6 colorless card + sale index + sale price calls in C#.
+            assert_eq!(p.rngs.shops.counter, 42);
+            assert_eq!(run.shops[seat].cards.iter().filter(|entry| entry.on_sale).count(), 1);
+            assert!(run.shops[seat].cards.iter().chain(&run.shops[seat].colorless_cards)
+                .all(|entry| entry.card.as_ref().unwrap().owner as usize == seat));
+        }
+    }
+
+    #[test]
+    fn remote_parasol_purchases_and_mandatory_removal_are_free_and_owner_local() {
+        let mut run = run(2);
+        let other = format!("{:?}", run.roster.player(0).unwrap());
+        let mut parasol = Relic::new(RelicId::LordsParasol);
+        parasol.owner = 1;
+        run.roster.player_mut(1).unwrap().relics.push(parasol);
+        run.shops[1].cards.truncate(1);
+        run.shops[1].colorless_cards.clear();
+        run.shops[1].relics.clear();
+        run.shops[1].potions.clear();
+        let gold = run.roster.player(1).unwrap().gold;
+        let count = run.roster.player(1).unwrap().deck.len();
+        run.begin_parasol_purchases().unwrap();
+        assert_eq!(run.roster.player(1).unwrap().deck.len(), count + 1);
+        assert!(run.shops[1].parasol_removal);
+        assert!(run.merchant_purchase(101, 1, MerchantAction::RemoveCard(None)).is_err());
+        let removal = run.merchant_offers(101, 1).unwrap().remove(0);
+        assert_eq!(removal.price, 0);
+        run.merchant_purchase_entry(101, 1, 1,
+            removal.card.as_ref().map(|card| card.instance_id), true).unwrap();
+        assert_eq!(run.roster.player(1).unwrap().deck.len(), count);
+        assert_eq!(run.roster.player(1).unwrap().gold, gold);
+        assert_eq!(run.roster.player(1).unwrap().extra_fields.card_shop_removals_used, 1);
+        assert_eq!(format!("{:?}", run.roster.player(0).unwrap()), other);
     }
 
     #[test]
@@ -331,7 +483,8 @@ mod tests {
             }
             assert_eq!(format!("{run:?}"), before_queries);
             assert!(run.merchant_pickup(100,1).is_err());
-            assert!(run.leave_shop(100,0).is_err());
+            run.leave_shop(100,0).unwrap();
+            assert!(run.native_shop_proceeded(0));
             assert_eq!(run.shops[1].relics[0].price,100);
             for _ in 0..5 {
                 let Some(choice)=run.merchant_pickup(101,1).unwrap().cloned() else {break;};
@@ -360,13 +513,13 @@ mod tests {
         let mut expected:Vec<_>=run.roster.player(1).unwrap().deck.iter()
             .filter(|c|matches!(c.card_type,CardType::Attack|CardType::Skill)
                 &&!c.is_unplayable()&&c.enchantments.is_empty()).map(|c|c.instance_id).collect();
-        let mut niche=run.world.run.rngs.niche.clone();niche.shuffle(&mut expected);
+        let mut noncombat=run.roster.player(1).unwrap().rngs.non_combat_generation.clone();noncombat.shuffle(&mut expected);
         run.shops[1].relics[0].relic_id=RelicId::RoyalStamp;run.shops[1].relics[0].price=100;
         run.merchant_purchase(101,1,MerchantAction::BuyRelic(0)).unwrap();
         let Some(MerchantPickupChoice::Deck{cards,..})=run.merchant_pickup(101,1).unwrap() else{panic!("Royal Stamp selector");};
         assert_eq!(cards.iter().map(|c|c.instance_id).collect::<Vec<_>>(),expected);
         assert!(cards.iter().all(|c|c.card_type!=CardType::Power));
-        assert_eq!(run.world.run.rngs.niche.counter,niche.counter);
+        assert_eq!(run.roster.player(1).unwrap().rngs.non_combat_generation,noncombat);
     }
 
     #[test]
@@ -450,7 +603,7 @@ mod tests {
             let mut courier = Relic::new(RelicId::TheCourier); courier.owner = owner as u8;
             let mut member = Relic::new(RelicId::MembershipCard); member.owner = owner as u8;
             run.roster.player_mut(owner).unwrap().relics.extend([courier, member]);
-            assert_eq!(run.merchant_price(owner, 77), if owner == 0 { 30 } else { 61 });
+            assert_eq!(run.merchant_price(owner, 77), 30);
             let rngs: Vec<_> = run.roster.players().iter().map(|p| p.rngs.clone()).collect();
             run.merchant_purchase(100 + owner as u64, owner, MerchantAction::BuyCard(0)).unwrap();
             for seat in 0..4 {

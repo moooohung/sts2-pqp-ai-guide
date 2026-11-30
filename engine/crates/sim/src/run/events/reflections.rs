@@ -65,6 +65,22 @@ mod tests {
     }
 
     #[test]
+    fn reflections_downgrades_then_reupgrades_a_repeatable_card_once() {
+        let mut run = RunManager::new(43, RunOptions::default());
+        let mut dagger = Card::from_factory(CardId::DingyDagger, true, 500).unwrap();
+        assert!(dagger.repeat_upgrade());
+        assert!(dagger.repeat_upgrade());
+        run.run_ctx_mut().deck = vec![dagger.clone()];
+        run.current_event = super::super::super::events::initialize(
+            crate::identity::EventId::Reflections, 43, 0, 0, 80, 80);
+        run.phase = RunPhase::Event;
+        run.take_event_choice("touch_a_mirror").unwrap();
+        let card = &run.run_ctx().deck[0];
+        assert_eq!(card.current_upgrade_level(), 3);
+        assert_eq!(card.damage, dagger.damage);
+    }
+
+    #[test]
     fn reflections_touch_reupgrades_downgraded_cards_and_handles_empty_deck() {
         let mut run = RunManager::new(43, RunOptions::default());
         run.run_ctx_mut().deck.truncate(2);

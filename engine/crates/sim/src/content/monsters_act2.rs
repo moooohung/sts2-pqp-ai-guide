@@ -1,6 +1,7 @@
 //! r7 monsters/act2.py + encounters/act2.py (Hive).
 use crate::identity::EnchantmentId;
 
+use super::monster_attacks::attack;
 use super::{DEADLY_ASC, TOUGH_ASC, asc_value, state_index};
 use crate::card::{CId, KRef};
 use crate::combat::{Combat, PileKind, PilePos};
@@ -91,90 +92,6 @@ pub(crate) fn spawn_infested_wrigglers(c: &mut Combat) {
     }
 }
 
-fn attack_spec(kind: MonsterKind, state: &str, band: usize) -> Option<(i32, i32)> {
-    let hi = band != 0;
-    let v = |base, high| if hi { high } else { base };
-    match (kind, state) {
-        (MonsterKind::FakeMerchantMonster, "SWIPE_MOVE") => Some((v(13, 15), 1)),
-        (MonsterKind::FakeMerchantMonster, "SPEW_COINS_MOVE") => Some((2, 8)),
-        (MonsterKind::FakeMerchantMonster, "THROW_RELIC_MOVE") => Some((v(9, 10), 1)),
-        (MonsterKind::BowlbugEgg, "BITE_MOVE") => Some((v(7, 8), 1)),
-        (MonsterKind::BowlbugNectar, "THRASH_MOVE" | "THRASH2_MOVE") => Some((3, 1)),
-        (MonsterKind::BowlbugRock, "HEADBUTT_MOVE") => Some((v(15, 16), 1)),
-        (MonsterKind::BowlbugSilk, "THRASH_MOVE") => Some((v(4, 5), 2)),
-        (MonsterKind::Chomper, "CLAMP_MOVE") => Some((v(8, 9), 2)),
-        (MonsterKind::Crusher, "THRASH_MOVE") => Some((v(12, 14), 1)),
-        (MonsterKind::Crusher, "ENLARGING_STRIKE_MOVE") => Some((4, 1)),
-        (MonsterKind::Crusher, "BUG_STING_MOVE") => Some((v(6, 7), 2)),
-        (MonsterKind::Crusher, "GUARDED_STRIKE_MOVE") => Some((v(12, 14), 1)),
-        (
-            MonsterKind::DecimillipedeSegment
-            | MonsterKind::DecimillipedeSegmentFront
-            | MonsterKind::DecimillipedeSegmentMiddle
-            | MonsterKind::DecimillipedeSegmentBack,
-            "WRITHE_MOVE",
-        ) => Some((v(5, 6), 2)),
-        (
-            MonsterKind::DecimillipedeSegment
-            | MonsterKind::DecimillipedeSegmentFront
-            | MonsterKind::DecimillipedeSegmentMiddle
-            | MonsterKind::DecimillipedeSegmentBack,
-            "CONSTRICT_MOVE",
-        ) => Some((v(8, 9), 1)),
-        (
-            MonsterKind::DecimillipedeSegment
-            | MonsterKind::DecimillipedeSegmentFront
-            | MonsterKind::DecimillipedeSegmentMiddle
-            | MonsterKind::DecimillipedeSegmentBack,
-            "BULK_MOVE",
-        ) => Some((v(6, 7), 1)),
-        (MonsterKind::Entomancer, "BEES_MOVE") => Some((3, v(7, 8))),
-        (MonsterKind::Entomancer, "SPEAR_MOVE") => Some((v(18, 20), 1)),
-        (MonsterKind::Exoskeleton, "SKITTER_MOVE") => Some((1, v(3, 4))),
-        (MonsterKind::Exoskeleton, "MANDIBLES_MOVE") => Some((v(8, 9), 1)),
-        (MonsterKind::HunterKiller, "BITE_MOVE") => Some((v(17, 19), 1)),
-        (MonsterKind::HunterKiller, "PUNCTURE_MOVE") => Some((v(7, 8), 3)),
-        (MonsterKind::InfestedPrism, "JAB_MOVE") => Some((v(15, 17), 1)),
-        (MonsterKind::InfestedPrism, "RADIATE_MOVE") => Some((v(11, 13), 1)),
-        (MonsterKind::InfestedPrism, "WHIRLWIND_MOVE") => Some((v(5, 6), 3)),
-        (MonsterKind::InfestedPrism, "PULSATE_MOVE") => Some((v(8, 10), 1)),
-        (MonsterKind::KnowledgeDemon, "SLAP_MOVE") => Some((v(17, 18), 1)),
-        (MonsterKind::KnowledgeDemon, "KNOWLEDGE_OVERWHELMING_MOVE") => Some((v(8, 9), 3)),
-        (MonsterKind::KnowledgeDemon, "PONDER_MOVE") => Some((v(11, 13), 1)),
-        (MonsterKind::LouseProgenitor, "WEB_CANNON_MOVE") => Some((v(9, 10), 1)),
-        (MonsterKind::LouseProgenitor, "POUNCE_MOVE") => Some((v(14, 16), 1)),
-        (MonsterKind::Myte, "BITE_MOVE") => Some((v(13, 15), 1)),
-        (MonsterKind::Myte, "SUCK_MOVE") => Some((v(4, 6), 1)),
-        (MonsterKind::Ovicopter, "SMASH_MOVE") => Some((v(16, 17), 1)),
-        (MonsterKind::Ovicopter, "TENDERIZER_MOVE") => Some((v(7, 8), 1)),
-        (MonsterKind::Rocket, "TARGETING_RETICLE_MOVE") => Some((v(3, 4), 1)),
-        (MonsterKind::Rocket, "PRECISION_BEAM_MOVE") => Some((v(18, 20), 1)),
-        (MonsterKind::Rocket, "LASER_MOVE") => Some((v(31, 35), 1)),
-        (MonsterKind::SlumberingBeetle, "ROLL_OUT_MOVE") => Some((v(16, 18), 1)),
-        (MonsterKind::SpinyToad, "SPIKE_EXPLOSION_MOVE") => Some((v(23, 25), 1)),
-        (MonsterKind::SpinyToad, "TONGUE_LASH_MOVE") => Some((v(17, 19), 1)),
-        (MonsterKind::TheInsatiable, "THRASH_MOVE" | "THRASH_MOVE_2") => Some((v(8, 9), 2)),
-        (MonsterKind::TheInsatiable, "LUNGING_BITE_MOVE") => Some((v(28, 31), 1)),
-        (MonsterKind::TheObscura, "PIERCING_GAZE_MOVE") => Some((v(10, 11), 1)),
-        (MonsterKind::TheObscura, "HARDENING_STRIKE_MOVE") => Some((v(6, 7), 1)),
-        (MonsterKind::ThievingHopper, "THIEVERY_MOVE") => Some((v(17, 19), 1)),
-        (MonsterKind::ThievingHopper, "HAT_TRICK_MOVE") => Some((v(21, 23), 1)),
-        (MonsterKind::ThievingHopper, "NAB_MOVE") => Some((v(14, 16), 1)),
-        (MonsterKind::ToughEgg, "NIBBLE_MOVE") => Some((v(4, 5), 1)),
-        (MonsterKind::Tunneler, "BITE_MOVE") => Some((v(13, 15), 1)),
-        (MonsterKind::Tunneler, "BELOW_MOVE") => Some((v(23, 26), 1)),
-        (MonsterKind::Wriggler, "NASTY_BITE_MOVE") => Some((v(6, 7), 1)),
-        _ => None,
-    }
-}
-
-#[inline]
-fn attack(c: &mut Combat, e: CId, kind: MonsterKind, state: &str) {
-    let band = usize::from(c.run.ascension >= DEADLY_ASC);
-    let (damage, hits) = attack_spec(kind, state, band).expect("missing act2 attack spec");
-    c.monster_attack_players(e, damage, hits);
-}
-
 /// Initial state chosen by factory arguments; None = table default (or not ours).
 pub(crate) fn initial_state(kind: MonsterKind, flags: u32, def: &MonsterDef) -> Option<u8> {
     let id = match kind {
@@ -255,23 +172,10 @@ pub(crate) fn bowlbug_rock_regain_balance(c: &mut Combat, e: CId) {
     }
 }
 
+/// ThievingHopper.EscapeMove -> CreatureCmd.Escape (records CombatState.EscapedCreatures,
+/// which CalculateGoldProportion reads).
 fn escape_enemy(c: &mut Combat, e: CId) {
-    if !c.cr(e).is_alive() {
-        return;
-    }
-    let before=crate::between::PublicState::of(c.cr(e));
-    {
-        let cr = c.cr_mut(e);
-        cr.escaped = true;
-        cr.block = 0;
-        cr.in_combat = false;
-    }
-    if let Some(i) = c.enemies.iter().position(|&x| x == e) {
-        c.enemies.remove(i);
-    }
-    c.sort_enemies_by_slot();
-    c.record_creature_lifecycle(e,"escape",before);
-    c.check_combat_end();
+    c.escape_monster(e);
 }
 
 fn raw_remove_primary_power(c: &mut Combat, e: CId, id: PowerId) {
@@ -341,8 +245,9 @@ fn spawn_tough_egg(c: &mut Combat, ovicopter: CId) {
         .rev()
         .copied()
         .find(|slot| !c.enemies.iter().any(|&x| c.cr(x).slot == Some(*slot)));
+    let Some(slot) = slot else { return };
     let (cr, ai) = c.create_monster(MonsterKind::ToughEgg, 0);
-    let egg = c.add_enemy_in_slot(cr, ai, slot);
+    let egg = c.add_enemy_in_slot(cr, ai, Some(slot));
     if c.side == Side::Enemy
         && let Some(p) = c.find_power(egg, PowerId::Hatch)
     {
@@ -359,9 +264,11 @@ fn spawn_tough_egg(c: &mut Combat, ovicopter: CId) {
 fn thieving_hopper_swipe(c: &mut Combat, hopper: CId) {
     let mut stolen = Vec::new();
     for owner in c.living_players() {
+        // ThievingHopper.cs:194: Quest cards are never stolen.
         let mut candidates: Vec<KRef> = c.players[owner].draw.iter()
             .chain(c.players[owner].discard.iter()).copied()
-            .filter(|&k| c.cards[k as usize].deck_version.is_some()).collect();
+            .filter(|&k| c.cards[k as usize].deck_version.is_some()
+                && c.cards[k as usize].rarity != CardRarity::Quest).collect();
         let priority = |k: KRef| {
             let card = &c.cards[k as usize];
             if card.enchantments.iter().any(|&(name, _)| name == EnchantmentId::Imbued) {
@@ -370,14 +277,14 @@ fn thieving_hopper_swipe(c: &mut Combat, hopper: CId) {
             match card.rarity {
                 CardRarity::Uncommon => 0,
                 CardRarity::Common | CardRarity::Rare | CardRarity::Event => 1,
-                CardRarity::Basic | CardRarity::Quest => 2,
+                CardRarity::Basic => 2,
                 CardRarity::Ancient => 3,
                 _ => 4,
             }
         };
         let Some(best) = candidates.iter().map(|&k| priority(k)).min() else { continue };
         candidates.retain(|&k| priority(k) == best);
-        let picked = candidates[c.run.rngs.combat_card_generation.choice_index(candidates.len())];
+        let picked = candidates[c.run.rngs.combat_card_selection.choice_index(candidates.len())];
         let old_pile = c.card_pile(picked);
         c.remove_card_from_piles(picked);
         c.fire_after_card_changed_piles(picked, old_pile, None);
@@ -433,7 +340,7 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
         (MonsterKind::ThievingHopper, "HAT_TRICK_MOVE" | "NAB_MOVE") => attack(c, e, kind, state),
         (MonsterKind::ThievingHopper, "ESCAPE_MOVE") => escape_enemy(c, e),
 
-        (MonsterKind::Tunneler, "BITE_MOVE" | "BELOW_MOVE") => attack(c, e, kind, state),
+        (MonsterKind::Tunneler, "BITE_MOVE" | "FROM_BELOW_MOVE") => attack(c, e, kind, state),
         (MonsterKind::Tunneler, "BURROW_MOVE") => {
             c.apply_power_to(e, PowerId::Burrowed, 1, Some(e));
             c.gain_move_block(e, asc_value(asc, TOUGH_ASC, 37, 32));
@@ -531,7 +438,7 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
                 .map(|&p| c.powers[p as usize].id)
                 .collect();
             for id in ids {
-                if id != PowerId::Minion {
+                if !matches!(id, PowerId::Minion | PowerId::Impaled) {
                     raw_remove_primary_power(c, e, id);
                 }
             }
@@ -638,14 +545,11 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
             }
         }
 
-        (MonsterKind::InfestedPrism, "JAB_MOVE" | "WHIRLWIND_MOVE") => attack(c, e, kind, state),
-        (MonsterKind::InfestedPrism, "RADIATE_MOVE") => {
-            attack(c, e, kind, state);
-            c.gain_move_block(e, asc_value(asc, DEADLY_ASC, 13, 11));
-        }
+        (MonsterKind::InfestedPrism, "JAB_MOVE" | "JAB_MOVE_2" | "WHIRLWIND_MOVE") => attack(c, e, kind, state),
         (MonsterKind::InfestedPrism, "PULSATE_MOVE") => {
             attack(c, e, kind, state);
-            c.gain_move_block(e, asc_value(asc, TOUGH_ASC, 22, 20));
+            // InfestedPrism.cs:94: 1 Vulnerable to the targets, then Vital Spark.
+            c.monster_power_to_players(e, PowerId::Vulnerable, 1);
             c.apply_power_to(
                 e,
                 PowerId::VitalSpark,
@@ -734,7 +638,7 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
             c.gain_move_block(e, 18);
         }
 
-        (MonsterKind::Rocket, "TARGETING_RETICLE_MOVE" | "PRECISION_BEAM_MOVE" | "LASER_MOVE") => {
+        (MonsterKind::Rocket, "CALCULATING_MOVE" | "PRECISE_SMASH_MOVE" | "PRECISE_SMASH_MOVE_2" | "ROCKET_CLAW_MOVE") => {
             attack(c, e, kind, state)
         }
         (MonsterKind::Rocket, "CHARGE_UP_MOVE") => {
@@ -818,6 +722,7 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
         }
 
         E::BowlbugsNormal => {
+            c.configure_encounter_slots(&["first", "middle", "last"]);
             let mut workers = vec![
                 MonsterKind::BowlbugEgg,
                 MonsterKind::BowlbugSilk,
@@ -866,8 +771,7 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
             add_in_slot(c, MonsterKind::TheObscura, 0, "obscura");
         }
         E::TunnelerNormal => {
-            let bugs = [MonsterKind::BowlbugEgg, MonsterKind::BowlbugSilk];
-            add(c, bugs[rng.choice_index(bugs.len())], 0);
+            add(c, MonsterKind::Chomper, CHOMPER_SCREAM_FIRST);
             add(c, MonsterKind::Tunneler, 0);
         }
 
@@ -900,8 +804,9 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
         E::KaiserCrabBoss => {
             add(c, MonsterKind::Crusher, 0);
             let rocket = add(c, MonsterKind::Rocket, 0);
-            // Rocket.cs: SurroundedPower on `GetOpponentsOf(Creature)` (every player).
-            c.monster_power_to_players(rocket, PowerId::Surrounded, 1);
+            for target in c.player_side() {
+                c.apply_power_to(target, PowerId::Surrounded, 1, Some(rocket));
+            }
         }
         _ => return false,
     }
@@ -1087,38 +992,11 @@ mod tests {
     }
 
     #[test]
-    fn hopper_preserves_retained_guiltys_mutated_deck_object_when_stolen() {
-        let (mut c,hopper)=hopper_combat(2);
-        for owner in 0..2u8 {
-            let mut guilty=Card::from_factory(CardId::Guilty,false,100+owner as u32).unwrap();
-            guilty.owner=owner;
-            c.player_deck_mut(owner).clear();
-            c.push_player_deck_card(owner,guilty.clone());
-            let mut relic=crate::relic::Relic::new(RelicId::BingBong);relic.owner=owner;
-            relic.bing_bong_cards_to_skip=Some(Default::default());
-            relic.bing_bong_cards_to_skip.as_mut().unwrap().insert(guilty.clone());
-            c.run.relics.push(relic);
-            // Prior combats mutate the original, not the acquisition snapshot.
-            c.player_deck_mut(owner)[0].vars.iter_mut().find(|(k,_)|*k==VarKey::Combats).unwrap().1=2;
-            let k=c.new_card(owner,CardId::Guilty,false).unwrap();
-            c.cards[k as usize].deck_version=Some(0);c.cards[k as usize].deck_owner=owner;
-            c.players[owner].draw.clear();c.players[owner].discard.clear();
-            c.players[owner].draw.push(k);
-        }
-        thieving_hopper_swipe(&mut c,hopper);
-        for owner in 0..2u8 {
-            assert!(c.player_deck(owner).is_empty());
-            let stored=c.run.relics.iter().find(|r|r.owner==owner).unwrap()
-                .bing_bong_cards_to_skip.as_ref().unwrap().entries[0].as_ref().unwrap();
-            assert_eq!(stored.var(VarKey::Combats),Some(2));
-        }
-    }
-
-    #[test]
     fn hopper_swipe_queues_each_players_original_deck_card_without_returning_it() {
         for players in 1..=4 {
             let (mut c, hopper) = hopper_combat(players);
-            let mut rng = c.run.rngs.combat_card_generation.clone();
+            // ThievingHopper.cs:209 (0.113.0): stealing draws CombatCardSelection.
+            let mut rng = c.run.rngs.combat_card_selection.clone();
             let expected: Vec<_> = (0..players as CId).map(|owner| {
                 let k = c.players[owner].draw[1 + rng.choice_index(2)];
                 // Combat-only changes must never leak into the returned DeckVersion.
@@ -1129,7 +1007,7 @@ mod tests {
             let swipes: Vec<_> = c.cr(hopper).power_list().into_iter()
                 .filter(|&p| c.powers[p as usize].id == PowerId::Swipe).collect();
             assert_eq!(swipes.len(), players);
-            assert_eq!(c.run.rngs.combat_card_generation.counter, rng.counter);
+            assert_eq!(c.run.rngs.combat_card_selection.counter, rng.counter);
             for (owner, &p) in swipes.iter().enumerate() {
                 let owner = owner as CId;
                 let (k, removed) = expected[owner as usize];
@@ -1202,14 +1080,14 @@ mod tests {
         let selected = c.players[3].draw[1];
         c.players[3].draw.clear();
         c.players[3].discard.push(selected);
-        let mut rng = c.run.rngs.combat_card_generation.clone();
+        let mut rng = c.run.rngs.combat_card_selection.clone();
         rng.choice_index(1);
         thieving_hopper_swipe(&mut c, hopper);
         let swipes: Vec<_> = c.cr(hopper).power_list().into_iter()
             .filter(|&p| c.powers[p as usize].id == PowerId::Swipe).collect();
         assert_eq!(swipes.len(), 1);
         assert_eq!(c.powers[swipes[0] as usize].target, Some(3));
-        assert_eq!(c.run.rngs.combat_card_generation.counter, rng.counter);
+        assert_eq!(c.run.rngs.combat_card_selection.counter, rng.counter);
         for owner in 0..3 {
             assert_eq!(c.player_deck(owner).len(), 3);
         }
@@ -1244,38 +1122,13 @@ mod tests {
     fn act2_attack_intents_match_monster_defs_a0_a10() {
         let mut checked = 0usize;
         for &kind in ACT2_KINDS {
-            for band in 0..=1 {
+            for (asc, band) in [(0, 0), (8, 2), (9, 1), (10, 1)] {
                 let def = monster_def(kind, band);
                 for state in def.states {
-                    let intent = match state.kind {
-                        StateKind::Move { intents, .. } => intents.iter().find(|i| {
-                            matches!(i.kind, IntentType::Attack | IntentType::MultiAttack)
-                        }),
-                        _ => None,
-                    };
-                    match intent {
-                        Some(intent) => {
-                            let spec = attack_spec(kind, state.id, band).unwrap_or_else(|| {
-                                panic!("missing attack spec: {:?} {} band {}", kind, state.id, band)
-                            });
-                            assert_eq!(
-                                spec,
-                                (intent.damage, intent.hits),
-                                "{:?} {} band {}",
-                                kind,
-                                state.id,
-                                band
-                            );
-                            checked += 1;
-                        }
-                        None => assert!(
-                            attack_spec(kind, state.id, band).is_none(),
-                            "unexpected attack spec: {:?} {} band {}",
-                            kind,
-                            state.id,
-                            band
-                        ),
-                    }
+                    let expected = super::super::monster_attacks::reference::act2(kind, state.id, asc);
+                    assert_eq!(super::super::monster_attacks::stats(kind, state.id, asc), expected,
+                        "{kind:?} {} A{asc}", state.id);
+                    checked += usize::from(matches!(asc, 0 | 10) && expected.is_some());
                 }
             }
         }

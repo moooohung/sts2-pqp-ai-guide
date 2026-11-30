@@ -15,8 +15,11 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         CardId::Bash => {
             let t = target.expect("ANY_ENEMY card without target");
             c.deal_card_damage(k, t);
-            let vuln = c.cards[k as usize].var(VarKey::Vulnerable).unwrap_or(2);
-            c.apply_power_to(t, PowerId::Vulnerable, vuln, None);
+            c.after_card_attack(k, target, |c, k, target, _| {
+                let t = target.expect("ANY_ENEMY card without target");
+                let vuln = c.cards[k as usize].var(VarKey::Vulnerable).unwrap_or(2);
+                c.apply_power_to(t, PowerId::Vulnerable, vuln, None);
+            });
         }
         _ => return false,
     }

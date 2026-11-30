@@ -82,6 +82,7 @@ impl NativeEncoder {
                     run.select_event_cards(net_id, seat, &indices)
                 } else { return Ok(()); }
             },
+            CancelSelectionPreview => { self.ui[seat].selected_len = 0; return Ok(()); },
             MpBeginRemoval => { self.ui[seat].removal = true; return Ok(()); },
             MpCancelRemoval => { self.ui[seat].removal = false; return Ok(()); },
             MpChooseNeow { option } => run.choose_neow(net_id, seat, option as usize),
@@ -102,12 +103,22 @@ impl NativeEncoder {
                 });
                 if auto_confirm && confirm { run.resolve_combat_choice(net_id, seat, None) } else { Ok(()) }
             },
+            MpOpenCardReward => run.open_card_reward(net_id, seat),
+            MpOpenExtraCardReward { index } => run.open_extra_card_reward(net_id, seat, index as usize),
+            MpOpenCardRemoval { index } => run.open_card_removal_reward(net_id, seat, index as usize),
+            MpTakeCardRemoval { instance } => run.select_card_removal_reward(net_id, seat, Some(instance)),
+            MpCancelCardRemoval => run.select_card_removal_reward(net_id, seat, None),
+            MpSkipCardScreen => run.skip_card_screen(net_id, seat),
+            MpRerollCardReward => run.reroll_card_reward(net_id, seat),
+            MpSacrificeCardReward { relic } => run.sacrifice_card_reward(net_id, seat, relic as usize),
             MpTakeCard { index } => run.take_card_reward(net_id, seat, index as usize),
             MpTakeSpecialCard { reward_index } => run.take_special_card_reward(net_id, seat, reward_index as usize),
             MpTakePotion => changed(run.take_potion_reward(net_id, seat)),
             MpTakeExtraPotion { index } => changed(run.take_extra_potion_reward(net_id, seat, index as usize)),
             MpTakeExtraRelic { index } => run.take_extra_relic_reward(net_id, seat, index as usize),
+            MpTakeGold { index } => run.take_gold_reward(net_id, seat, index as usize),
             MpTakeGoldSkipRemaining => run.take_gold_skip_remaining_rewards(net_id, seat),
+            MpProceedRewards => run.proceed_rewards(net_id, seat),
             MpMerchant(command) => {
                 let action = match command {
                     MerchantCommand::BuyCard { index } => MerchantAction::BuyCard(index as usize),
@@ -147,12 +158,15 @@ impl NativeEncoder {
             MpRestMend { target } => run.select_rest_mend(net_id, seat, target.map(usize::from)),
             MpRestCardReward { index } => run.select_rest_card_reward(net_id, seat, index.map(|i| i as usize)),
             MpRestPotionReward { accept } => run.select_rest_potion_reward(net_id, seat, accept),
+            MpRestCookCards { .. } => run.select_rest_cook(net_id, seat, &indices[..count]),
             MpSkipRest => run.skip_rest_remaining(net_id, seat),
             MpOpenTreasure => run.open_treasure(net_id, seat),
-            MpVoteTreasure { index } => run.vote_treasure(net_id, seat, index.map(|i| i as usize)),
+            MpVoteTreasure { index, round } =>
+                run.vote_treasure_round(net_id, seat, index.map(|i| i as usize), round as usize),
         };
         if result.is_ok() && matches!(binding.command, MpEventCards { .. } | MpCheeseCards { .. }
-            | MpPrecariousShearsCards { .. } | MpMerchantPickupCards { .. }) {
+            | MpPrecariousShearsCards { .. } | MpMerchantPickupCards { .. } | MpRestCookCards { .. }
+            | MpTakeCardRemoval { .. } | MpCancelCardRemoval) {
             self.ui[seat].selected_len = 0; self.ui[seat].kind = multiplayer::SelectionKind::None;
         }
         result.map_err(DispatchError::Gameplay)
@@ -214,8 +228,10 @@ fn solo_action(run: &RunManager, command: SoloCommand, binding: Binding) -> Disp
         C::PickCard { .. } => K::PickCard, C::PickSpecialCard { .. } => K::PickSpecialCard,
         C::RerollCardReward => K::RerollCardReward, C::SacrificeCardReward => K::SacrificeCardReward,
         C::PickCardBundle { .. } => K::PickCardBundle, C::SkipRewards => K::SkipRewards,
-        C::SkipPotion => K::SkipPotion, C::PickPotion { .. } => K::PickPotion, C::SkipRelic => K::SkipRelic,
-        C::PickRelicReward { .. } => K::PickRelicReward, C::OpenReward { .. } => K::OpenReward, C::Collect => K::Collect,
+        C::SkipPotion => K::SkipPotion, C::PickPotion { .. } => K::PickPotion,
+        C::SkipRelic | C::SkipTreasureRelic => K::SkipRelic,
+        C::PickRelicReward { .. } => K::PickRelicReward, C::OpenReward { .. } | C::OpenTreasure => K::OpenReward,
+        C::Collect | C::CollectGold { .. } => K::Collect,
     };
     let mut action = RunAction::new(kind);
     match command {
@@ -232,7 +248,8 @@ fn solo_action(run: &RunManager, command: SoloCommand, binding: Binding) -> Disp
             }
         }
         C::DiscardPotion { slot } => { action.slot_index = Some(slot as usize); action.potion_id = run.run_ctx().potions.get(slot as usize).copied().flatten(); }
-        C::PickSpecialCard { reward_index } | C::OpenReward { reward_index } => action.reward_index = Some(reward_index as usize),
+        C::PickSpecialCard { reward_index } | C::OpenReward { reward_index }
+            | C::CollectGold { reward_index } => action.reward_index = Some(reward_index as usize),
         C::PickPotion { reward_index } | C::PickRelicReward { reward_index } => action.reward_index = reward_index.map(|i| i as usize),
         _ => {},
     }

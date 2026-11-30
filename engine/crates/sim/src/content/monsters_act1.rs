@@ -288,7 +288,8 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
         }
         (MonsterKind::CeremonialBeast, "PLOW_MOVE") => {
             c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 20, 18), 1);
-            if !c.is_over {
+            // CeremonialBeast.cs:224: Strength only while it still has Plow.
+            if !c.is_over && c.has_power(e, PowerId::Plow) {
                 c.apply_power_to(e, PowerId::Strength, 2, Some(e));
             }
         }
@@ -461,6 +462,7 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
             add(c, MonsterKind::Byrdonis, 0);
         }
         E::PhrogParasiteElite => {
+            c.configure_encounter_slots(&["phrog", "wriggler1", "wriggler2", "wriggler3", "wriggler4"]);
             add(c, MonsterKind::PhrogParasite, 0);
         }
 
@@ -472,6 +474,7 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
             add(c, MonsterKind::CeremonialBeast, 0);
         }
         E::TheKinBoss => {
+            c.configure_encounter_slots(&["slot1", "slot2", "leaderSlot"]);
             add(c, MonsterKind::KinFollower, KIN_FOLLOWER_DANCE);
             add(c, MonsterKind::KinFollower, 0);
             add(c, MonsterKind::KinPriest, 0);

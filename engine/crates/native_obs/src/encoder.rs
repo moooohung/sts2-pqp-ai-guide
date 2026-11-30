@@ -11,7 +11,12 @@ mod team;
 mod v2;
 mod modal;
 mod piles;
+mod combat_entities;
 mod map_cache;
+mod links;
+mod arrows;
+pub(crate) use links::{CLASS_ALIASES, card_pool_relation, descriptor_card_flags, emit_links, preview_power_token};
+pub use links::atoms;
 use piles::RowWriter;
 pub use team::{TeamObsV2, TeamAction, TeamBinding, TEAM_CANDIDATE_CAPACITY};
 #[cfg(test)]
@@ -30,6 +35,11 @@ type Result<T> = core::result::Result<T, EncodeError>;
 #[derive(Clone, Copy, Default)]
 struct CardHandle { key: u64, row: RowHandle }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+// LegacyMultiplayer: an MpRun on the legacy replay adapter applies seat actions directly, and
+// Combat refuses every play or potion while any player's choice is unresolved.
+enum CombatSurface { Solo, Multiplayer, LegacyMultiplayer, ModelSnapshot }
+
 /// Reusable encoder scratch, allocated once per environment lane.
 pub struct NativeEncoder {
     legacy_mode: bool,
@@ -40,6 +50,8 @@ pub struct NativeEncoder {
     decision: DecisionId,
     net_id: u64,
     seat_rows: [RowHandle; MAX_SEATS],
+    /// Character of each seat row, for a card's pool relative to its owner.
+    seat_characters: [Option<Character>; MAX_SEATS],
     creature_rows: [RowHandle; u8::MAX as usize + 1],
     map_rows: [RowHandle; 256],
     map_cache: map_cache::MapCache,
@@ -52,8 +64,8 @@ pub struct NativeEncoder {
 }
 impl Default for NativeEncoder { fn default() -> Self { Self::new() } }
 impl NativeEncoder {
-    /// Read-only combat-fixture projection using the same unfiltered candidate
-    /// emitter as live multiplayer. This diagnostic entry point cannot dispatch.
+    /// Read-only combat fixture using model-level target validation. A fixture can
+    /// invoke a model on a pet even when the live NTargetManager won't select it.
     pub fn encode_combat_snapshot(&mut self, combat: &Combat, characters: &[Character],
         decision: DecisionId, net_id: u64, obs: &mut NativeObsV1) -> Result<()> {
         self.combat_snapshot(combat, characters, decision, net_id, obs)?;
@@ -74,7 +86,7 @@ impl NativeEncoder {
         let global = self.global(obs, &combat.run,
             id(Namespace::MpPhase, sts2_sim::run::mp::MpPhase::Combat as usize),
             characters.len(), Some(combat), None)?;
-        let status = self.combat(obs, combat, global, true, |seat| characters[seat],
+        let status = self.combat(obs, combat, global, CombatSurface::ModelSnapshot, |seat| characters[seat],
             |slot| combat.can_discard_potion_for_player(decision.actor, slot))?;
         self.finish(obs, status)?;
         Ok(())
@@ -91,7 +103,8 @@ impl NativeEncoder {
     fn with_legacy_mode(legacy_mode: bool) -> Self { Self { legacy_mode, deferred_piles: Default::default(),
         legacy: None,
         team: false, combat_state_len: 0, decision: DecisionId::default(), net_id: 0,
-        seat_rows: [RowHandle::ABSENT; MAX_SEATS], creature_rows: [RowHandle::ABSENT; u8::MAX as usize + 1],
+        seat_rows: [RowHandle::ABSENT; MAX_SEATS], seat_characters: [None; MAX_SEATS],
+        creature_rows: [RowHandle::ABSENT; u8::MAX as usize + 1],
         map_rows: [RowHandle::ABSENT; 256], map_cache: Default::default(),
         card_rows: vec![CardHandle::default(); STATE_CAPACITY].into_boxed_slice(),
         card_len: 0, order: vec![0; STATE_CAPACITY], card_keys: vec![Row::default(); STATE_CAPACITY],
@@ -102,7 +115,7 @@ impl NativeEncoder {
         obs.clear(decision);
         if usize::from(decision.actor) >= MAX_SEATS { return Err(ContractError::InvalidSeat.into()); }
         self.decision = decision; self.net_id = net_id; self.card_len = 0;
-        self.seat_rows.fill(RowHandle::ABSENT); self.creature_rows.fill(RowHandle::ABSENT);
+        self.seat_rows.fill(RowHandle::ABSENT); self.seat_characters.fill(None); self.creature_rows.fill(RowHandle::ABSENT);
         self.map_rows.fill(RowHandle::ABSENT);
         self.deferred_piles.clear();
         Ok(())
@@ -133,7 +146,7 @@ impl NativeEncoder {
     fn global(&self, obs: &mut NativeObsV1, run: &RunCtx, phase: ContentId, seats: usize,
         combat: Option<&Combat>, boss: Option<PublicBossId>) -> Result<RowHandle> {
         let mut row = Row { kind: RowKind::Global, detail: [phase, id(Namespace::RoomType, run.room_type as usize),
-            boss.map_or(ContentId::ABSENT, Into::into), ContentId::ABSENT], ..Row::default() };
+            boss.map_or(ContentId::ABSENT, Into::into), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], ..Row::default() };
         ints(&mut row.numbers, &[(0, run.act_index), (1, run.total_floor), (2, run.ascension),
             (5, as_i32(seats)?), (6, if self.team { 0 } else { i32::from(self.decision.actor) })])?;
         if let Some((x, y)) = run.coord { ints(&mut row.numbers, &[(7, x), (8, y)])?; }
@@ -154,7 +167,7 @@ impl NativeEncoder {
             let meta = &RELIC_INFO[relic.id.index()];
             let mut row = Row { kind: RowKind::Relic, model: id(Namespace::RelicId, relic.id.index()),
                 detail: [id(Namespace::RelicRarity, meta.rarity as usize), id(Namespace::RelicPool, meta.pool as usize),
-                    ContentId::ABSENT, ContentId::ABSENT], owner: seat, parent: seat, ..Row::default() };
+                    ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner: seat, parent: seat, ..Row::default() };
             ints(&mut row.numbers, &[(1, as_i32(order)?)])?;
             if let Some(counter) = relic_counter(relic, combat) { ints(&mut row.numbers, &[(0, counter)])?; }
             row.flags.set(Flag::Used, !relic.enabled);
@@ -172,7 +185,7 @@ impl NativeEncoder {
         if let Some(potion) = potion {
             let meta = &POTION_INFO[potion.index()]; row.model = id(Namespace::PotionId, potion.index());
             row.detail = [id(Namespace::PotionRarity, meta.rarity as usize), id(Namespace::PotionUsageType, meta.usage as usize),
-                id(Namespace::PotionTargetType, meta.target as usize), ContentId::ABSENT];
+                id(Namespace::PotionTargetType, meta.target as usize), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT];
         }
         let handle = Self::row(obs, row)?;
         if potion.is_some() { self.parameters(obs, row.model, handle, owner)?; }
@@ -184,8 +197,16 @@ impl NativeEncoder {
         let target = live.map_or(card.target, |(c, k)| c.card_target_type(k));
         let mut row = Row { kind: RowKind::Card, model: id(Namespace::CardId, card.id.index()),
             detail: [id(Namespace::CardType, card.card_type as usize), id(Namespace::CardRarity, card.rarity as usize),
-                id(Namespace::TargetType, target as usize), id(Namespace::PileKind, pile as usize)], owner, parent,
-            ..Row::default() };
+                id(Namespace::TargetType, target as usize), id(Namespace::PileKind, pile as usize), ContentId::ABSENT, ContentId::ABSENT],
+            owner, parent, ..Row::default() };
+        if !self.legacy_mode {
+            // C# Kaleidoscope/PrismaticGem compare CardModel.Pool with Owner.Character.CardPool.
+            let character = self.seat_rows.iter().position(|&seat| seat == owner && seat != RowHandle::ABSENT)
+                .and_then(|seat| self.seat_characters[seat]);
+            row.detail[4] = links::card_pool_relation(card.id, character);
+            // CardModel.Keywords.Contains(Unplayable / Retain) (BeatDown, Catastrophe, Snap, ...).
+            links::descriptor_card_flags(&mut row.flags, card.id, card.is_unplayable(), card.is_retain());
+        }
         let cost = live.map_or(Ok(card.cost), |(c, k)| c.modified_card_cost_readonly(card.owner, k)).map_err(EncodeError::Gameplay)?;
         let stars = live.map_or(Ok(card.star_cost), |(c, k)| c.modified_star_cost_readonly(k)).map_err(EncodeError::Gameplay)?;
         ints(&mut row.numbers, &[(0, cost), (1, stars), (2, i32::from(card.upgraded)), (7, card.replay)])?;
@@ -239,7 +260,8 @@ impl NativeEncoder {
             self.modifier(obs, owner, handle, ContentId::ABSENT, id(Namespace::VarKey, key.index()), amount)?;
         }
         for tag in CardTag::ALL {
-            if card.tags & (1 << tag.index()) != 0 {
+            // Widened: CardTag has 9 members since 0.113.0 (Wah/Cho/Ki/Shoot).
+            if u32::from(card.tags) & (1u32 << tag.index()) != 0 {
                 self.modifier(obs, owner, handle, id(Namespace::CardTag, tag.index()), ContentId::ABSENT, 1)?;
             }
         }
@@ -248,7 +270,7 @@ impl NativeEncoder {
     fn modifier(&self, obs: &mut impl RowWriter, owner: RowHandle, parent: RowHandle,
         model: ContentId, variable: ContentId, amount: i32) -> Result<RowHandle> {
         let mut row = Row { kind: RowKind::Modifier, model, detail: [variable, ContentId::ABSENT,
-            ContentId::ABSENT, ContentId::ABSENT], owner, parent, ..Row::default() };
+            ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner, parent, ..Row::default() };
         ints(&mut row.numbers, &[(0, amount)])?; Self::row(obs, row)
     }
     fn map(&mut self, obs: &mut NativeObsV1, map: &ActMap, act: i32, current: Option<(i32, i32)>,
@@ -261,7 +283,7 @@ impl NativeEncoder {
             let index = self.map_cache.order[at]; let point = &map.points[index];
             if !(if self.legacy_mode { self.map_cache.visible[index] } else { self.map_cache.canonical[index] }) { continue; }
             let mut row = Row { kind: RowKind::MapNode, detail: [ContentId::ABSENT,
-                id(Namespace::MapPointType, point.point_type as usize), ContentId::ABSENT, ContentId::ABSENT], ..Row::default() };
+                id(Namespace::MapPointType, point.point_type as usize), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], ..Row::default() };
             ints(&mut row.numbers, &[(0, point.coord.col), (1, point.coord.row), (2, act)])?;
             reachable_now[index] = reachable(index);
             row.flags.set(Flag::Revealed, true); row.flags.set(Flag::Reachable, reachable_now[index]);
@@ -286,72 +308,22 @@ impl NativeEncoder {
         Ok(())
     }
 
-    fn combat(&mut self, obs: &mut NativeObsV1, c: &Combat, global: RowHandle, multi: bool,
+    fn combat(&mut self, obs: &mut NativeObsV1, c: &Combat, global: RowHandle, surface: CombatSurface,
         character: impl Fn(usize) -> Character, can_discard: impl Fn(usize) -> bool) -> Result<DecisionStatus> {
         let mut deferred = core::mem::take(&mut self.deferred_piles);
-        let actor = self.decision.actor; let actor_index = usize::from(actor);
-        if !c.players.is_player(actor) { return Err(ContractError::InvalidSeat.into()); }
+        if !c.players.is_player(self.decision.actor) { return Err(ContractError::InvalidSeat.into()); }
         if c.creatures.len() > self.creature_rows.len() { return Err(capacity(BufferKind::Rows, c.creatures.len(), self.creature_rows.len())); }
-        for owner in 0..c.players.len() {
-            let p = &c.players[owner as u8]; let cr = c.cr(owner as u8);
-            let mut row = Row { kind: RowKind::Seat, detail: [id(Namespace::Character, character(owner) as usize),
-                ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], parent: global, ..Row::default() };
-            ints(&mut row.numbers, &[(0, as_i32(owner)?), (1, as_i32((owner + c.players.len() - if self.team { 0 } else { actor_index }) % c.players.len())?),
-                (2, cr.hp), (3, cr.max_hp), (4, cr.block), (5, p.energy), (6, p.base_max_energy), (7, p.stars),
-                (10, as_i32(p.hand.len())?), (11, as_i32(p.draw.len())?), (12, as_i32(p.discard.len())?),
-                (13, as_i32(p.exhaust.len())?), (14, p.turn_number)])?;
-            if let Some(gold) = if owner == 0 { Some(c.run.gold) } else { p.gold } { ints(&mut row.numbers, &[(8, gold)])?; }
-            if owner == 0 { ints(&mut row.numbers, &[(9, c.run.max_potion_slots)])?; }
-            else if let Some(potions) = &p.potions { ints(&mut row.numbers, &[(9, as_i32(potions.len())?)])?; }
-            row.flags.set(Flag::Alive, cr.is_alive()); row.flags.set(Flag::Participating, c.is_player_taking_turn(owner as u8));
-            row.flags.set(Flag::Ready, c.is_player_ready_to_end_turn(owner as u8));
-            self.seat_rows[owner] = Self::row(obs, row)?;
-        }
-        for index in 0..c.creatures.len() {
-            let cr = &c.creatures[index]; if !cr.in_combat && !cr.is_player { continue; }
-            let mut row = Row { kind: RowKind::Creature, parent: global, ..Row::default() };
-            if let Some(ai) = &cr.ai { row.model = id(Namespace::MonsterKind, ai.kind.index()); }
-            row.detail[0] = id(Namespace::Side, cr.side as usize);
-            row.owner = if cr.is_player { self.seat_rows[index] }
-                else { cr.pet_owner.map_or(RowHandle::ABSENT, |owner| self.seat_rows[usize::from(owner)]) };
-            ints(&mut row.numbers, &[(0, cr.hp), (1, cr.max_hp), (2, cr.block)])?;
-            row.flags.set(Flag::Alive, cr.is_alive()); row.flags.set(Flag::Pet, cr.is_pet);
-            row.flags.set(Flag::Targetable, if cr.side == Side::Enemy { c.can_hit(index as u8) } else { cr.is_alive() });
-            if let Some(ai) = &cr.ai && let Some(next) = ai.peek_move() {
-                if let Some(intent) = ai.intents(next).first() { row.detail[1] = id(Namespace::IntentType, intent.kind.index()); }
-            }
-            self.creature_rows[index] = Self::row(obs, row)?;
-        }
-        for index in 0..c.creatures.len() {
-            let parent = self.creature_rows[index]; if parent == RowHandle::ABSENT { continue; }
-            let cr = &c.creatures[index];
-            if let Some(ai) = &cr.ai && let Some(next) = ai.peek_move() {
-                for at in 0..ai.intents(next).len() {
-                    let intent = c.public_intent(index as u8, if self.team { 0 } else { actor }, at).map_err(EncodeError::Gameplay)?
-                        .ok_or(EncodeError::InvalidState("displayed intent missing"))?;
-                    let mut row = Row { kind: RowKind::Intent, model: id(Namespace::IntentType, intent.kind.index()),
-                        parent, owner: parent, ..Row::default() };
-                    row.detail[0] = row.model;
-                    ints(&mut row.numbers, &[(3, as_i32(at)?)])?;
-                    if matches!(intent.kind, IntentType::Attack | IntentType::MultiAttack | IntentType::DeathBlow) {
-                        ints(&mut row.numbers, &[(0, intent.damage), (1, intent.hits)])?;
-                    }
-                    if intent.kind == IntentType::StatusCard { ints(&mut row.numbers, &[(2, intent.cards)])?; }
-                    Self::row(obs, row)?;
-                }
-            }
-            for power_ref in cr.power_list() {
-                let power = &c.powers[usize::from(power_ref)]; let meta = power_meta(power.id);
-                if !meta.visible { continue; }
-                let mut row = Row { kind: RowKind::Power, model: id(Namespace::PowerId, power.id.index()),
-                    detail: [id(Namespace::PowerType, meta.power_type as usize), id(Namespace::PowerStackType, meta.stack_type as usize),
-                        ContentId::ABSENT, ContentId::ABSENT], parent, owner: parent, ..Row::default() };
-                ints(&mut row.numbers, &[(0, power.amount), (1, power_counter(c, power_ref))])?;
-                let handle = Self::row(obs, row)?;
-                if let Some(target) = power.target { let target = self.creature_rows[usize::from(target)];
-                    if target != RowHandle::ABSENT { obs.push_edge(Edge { from: handle, to: target, relation: Relation::Target })?; } }
-            }
-        }
+        let arrows = self.combat_seats(obs, c, global, character)?;
+        self.combat_creatures(obs, c, global)?;
+        self.combat_intents_and_powers(obs, c, &arrows)?;
+        self.combat_inventories(obs, c, &mut deferred)?;
+        self.deferred_piles = deferred;
+        self.combat_state_len = obs.lengths().0;
+        self.combat_candidates(obs, c, surface, can_discard)
+    }
+
+    fn combat_inventories(&mut self, obs: &mut NativeObsV1, c: &Combat,
+        deferred: &mut crate::pile_stream::PileStream) -> Result<()> {
         for owner in 0..c.players.len() {
             let p = &c.players[owner as u8]; let seat = self.seat_rows[owner];
             let deck = if owner == 0 { &c.run.deck } else { &p.persistent_deck };
@@ -366,71 +338,20 @@ impl NativeEncoder {
                 ints(&mut row.numbers, &[(0, as_i32(order)?), (1, c.orb_passive_value(owner as u8, orb)),
                     (2, c.orb_evoke_value(owner as u8, orb))])?; Self::row(obs, row)?;
             }
-            if owner != actor_index && !self.team { continue; }
-            for (pile, cards, ordered) in [(PileKind::Hand, p.hand.as_slice(), true), (PileKind::Draw, p.draw.as_slice(), false),
-                (PileKind::Discard, p.discard.as_slice(), false), (PileKind::Exhaust, p.exhaust.as_slice(), false),
-                (PileKind::Play, p.play.as_slice(), false)] {
-                let summary = self.pile_summary(obs, seat, pile, cards.iter().map(|&k|
-                    c.modified_card_cost_readonly(owner as u8, k).map(|cost| (&c.cards[usize::from(k)], cost))
-                        .map_err(EncodeError::Gameplay)), 0, 0)?;
-                if cards.len() > self.order.len() {
-                    self.order.resize(cards.len(), 0); self.card_keys.resize(cards.len(), Row::default());
-                    self.preview_keys.resize_with(cards.len(), Vec::new);
-                }
-                for (at, &k) in cards.iter().enumerate() {
-                    self.order[at] = at;
-                    if !ordered {
-                        self.preview_keys[at].clear();
-                        if !self.legacy_mode {
-                            c.card_preview_into(k, None, &mut self.preview_keys[at]).map_err(EncodeError::Gameplay)?;
-                        }
-                        self.card_keys[at] = self.card_row(&c.cards[usize::from(k)], seat, seat, pile, None,
-                            Some((c, k)), &self.preview_keys[at])?;
-                    }
-                }
-                if !ordered {
-                    let keys = &self.card_keys;
-                    let previews = &self.preview_keys;
-                    self.order[..cards.len()].sort_unstable_by(|&a, &b| public_row_cmp(&keys[a], &keys[b])
-                        .then_with(|| public_card_cmp(&c.cards[usize::from(cards[a])], &c.cards[usize::from(cards[b])]))
-                        .then_with(|| public_preview_cmp(&previews[a], &previews[b])));
-                }
-                let mut at = 0;
-                while at < cards.len() {
-                    let k = cards[self.order[at]]; let card = &c.cards[usize::from(k)];
-                    if !self.legacy_mode && !ordered {
-                        let mut end = at + 1;
-                        while end < cards.len() {
-                            let next = cards[self.order[end]];
-                            if public_row_cmp(&self.card_keys[self.order[at]], &self.card_keys[self.order[end]]).is_ne()
-                                || public_card_cmp(card, &c.cards[usize::from(next)]).is_ne()
-                                || public_preview_cmp(&self.preview_keys[self.order[at]], &self.preview_keys[self.order[end]]).is_ne() { break; }
-                            end += 1;
-                        }
-                        if !obs.checking_binding() {
-                            self.deferred_card(&mut deferred, card, self.card_keys[self.order[at]],
-                                &self.preview_keys[self.order[at]], c.card_preview_x(k), summary,
-                                u32::try_from(end - at).map_err(|_| ContractError::InvalidNumericField)?)?;
-                        }
-                        at = end; continue;
-                    }
-                    let handle = if ordered { self.card(obs, card, seat, seat, pile, Some(at), Some((c, k)))? }
-                        else {
-                            let handle = self.card_from_row(obs, card, self.card_keys[self.order[at]])?;
-                            if !self.legacy_mode {
-                                self.display_variables(obs, card.id, handle, seat, None,
-                                    &self.preview_keys[self.order[at]], c.card_preview_x(k))?;
-                            }
-                            handle
-                        };
-                    self.remember(arena_key(k), handle)?;
-                    if !self.legacy_mode { obs.push_edge(Edge { from: summary, to: handle, relation: Relation::Member })?; }
-                    at += 1;
-                }
+            if owner != usize::from(self.decision.actor) && !self.team { continue; }
+            for (pile, cards) in [(PileKind::Hand, p.hand.as_slice()), (PileKind::Draw, p.draw.as_slice()),
+                (PileKind::Discard, p.discard.as_slice()), (PileKind::Exhaust, p.exhaust.as_slice()),
+                (PileKind::Play, p.play.as_slice())] {
+                self.combat_pile(obs, c, owner, pile, cards, deferred)?;
             }
         }
-        self.deferred_piles = deferred;
-        self.combat_state_len = obs.lengths().0;
+        Ok(())
+    }
+
+    fn combat_candidates(&mut self, obs: &mut NativeObsV1, c: &Combat, surface: CombatSurface,
+        can_discard: impl Fn(usize) -> bool) -> Result<DecisionStatus> {
+        let multi = surface != CombatSurface::Solo;
+        let actor = self.decision.actor; let actor_index = usize::from(actor);
         if c.fault.is_some() { return Ok(DecisionStatus::GameplayFault); }
         if c.is_over { return Ok(DecisionStatus::Terminal); }
         if let Some(choice) = c.pending_choice_for_player(actor) {
@@ -446,7 +367,7 @@ impl NativeEncoder {
             let confirm = if choice.is_multi() { selected.len() >= usize::from(choice.min) || choice.allow_skip && selected.is_empty() }
                 else { choice.allow_skip };
             let mut row = Row { kind: RowKind::Choice, model, detail: [purpose.into(), ContentId::ABSENT,
-                id(Namespace::PileKind, choice.source as usize), ContentId::ABSENT], owner: self.seat_rows[actor_index], ..Row::default() };
+                id(Namespace::PileKind, choice.source as usize), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[actor_index], ..Row::default() };
             ints(&mut row.numbers, &[(0, i32::from(choice.resolver.step)), (1, i32::from(choice.min)),
                 (2, i32::from(choice.max)), (3, as_i32(selected.len())?), (4, i32::from(actor))])?;
             for (flag, value) in [(Flag::Optional, choice.allow_skip), (Flag::SingleSelect, choice.single),
@@ -486,7 +407,8 @@ impl NativeEncoder {
             return Ok(if obs.lengths().1 > 0 { DecisionStatus::Actionable } else { DecisionStatus::Waiting });
         }
         if c.side != Side::Player || c.is_ending || !c.cr(actor).is_alive()
-            || !c.is_player_taking_turn(actor) || c.is_player_ready_to_end_turn(actor) || (!self.team && c.pending_choice.is_some()) {
+            || !c.is_player_taking_turn(actor) || c.is_player_ready_to_end_turn(actor)
+            || (matches!(surface, CombatSurface::ModelSnapshot | CombatSurface::LegacyMultiplayer) && c.pending_choice.is_some()) {
             return Ok(DecisionStatus::Waiting);
         }
         for (hand, &k) in c.players[actor].hand.iter().enumerate() {
@@ -496,6 +418,8 @@ impl NativeEncoder {
             let count = match target_type { TargetType::AnyEnemy => c.enemies.len(), TargetType::AnyAlly => c.player_side().len(), _ => 1 };
             for index in 0..count {
                 let recipient = match target_type { TargetType::AnyEnemy => Some(c.enemies[index]), TargetType::AnyAlly => Some(c.player_side()[index]), _ => None };
+                if matches!(surface, CombatSurface::Multiplayer | CombatSurface::LegacyMultiplayer) && target_type == TargetType::AnyAlly
+                    && !c.selectable_ally(actor, recipient.unwrap()) { continue; }
                 let legal = playable && recipient.is_none_or(|recipient| if target_type == TargetType::AnyEnemy { c.can_hit(recipient) } else { c.cr(recipient).is_alive() });
                 let target_arg = recipient.map(|_| index as u16);
                 let command = if multi { Command::MpPlayCard { hand: hand as u32, target: target_arg } }
@@ -604,27 +528,6 @@ fn ints(numbers: &mut Numbers, fields: &[(usize, i32)]) -> Result<()> {
 fn capacity(buffer: BufferKind, needed: usize, capacity: usize) -> EncodeError { ContractError::Capacity { buffer, needed, capacity }.into() }
 fn arena_key(k: KRef) -> u64 { u64::from(k) }
 fn deck_key(owner: usize, instance: u32) -> u64 { (1u64 << 63) | ((owner as u64) << 32) | u64::from(instance) }
-fn public_card_cmp(a: &Card, b: &Card) -> core::cmp::Ordering {
-    a.enchantments.as_slice().cmp(b.enchantments.as_slice())
-        .then_with(|| a.vars.iter().map(|(key, value)| (key.index(), value))
-            .cmp(b.vars.iter().map(|(key, value)| (key.index(), value))))
-        .then_with(|| a.tags.cmp(&b.tags))
-        .then_with(|| (a.cv.affliction.map(|v| v as u8), a.observation_affliction_amount())
-            .cmp(&(b.cv.affliction.map(|v| v as u8), b.observation_affliction_amount())))
-}
-fn public_row_cmp(a: &Row, b: &Row) -> core::cmp::Ordering {
-    (a.model.value, a.detail.map(|id| (id.namespace as u16, id.value)),
-        a.flags.present, a.flags.value, a.numbers.integer_present, a.numbers.integers)
-        .cmp(&(b.model.value, b.detail.map(|id| (id.namespace as u16, id.value)),
-            b.flags.present, b.flags.value, b.numbers.integer_present, b.numbers.integers))
-        .then_with(|| a.numbers.float_present.cmp(&b.numbers.float_present))
-        .then_with(|| a.numbers.floats.map(f32::to_bits).cmp(&b.numbers.floats.map(f32::to_bits)))
-}
-fn public_preview_cmp(a: &[sts2_sim::card_preview::CardPreviewVar],
-    b: &[sts2_sim::card_preview::CardPreviewVar]) -> core::cmp::Ordering {
-    a.iter().map(|v| (v.name, v.value, v.enchanted))
-        .cmp(b.iter().map(|v| (v.name, v.value, v.enchanted)))
-}
 fn power_counter(c: &Combat, reference: sts2_sim::creature::PRef) -> i32 {
     let p = &c.powers[usize::from(reference)];
     // Audited Models/Powers/*Power.cs DisplayAmount overrides, capture 0861BFA1.
@@ -636,7 +539,10 @@ fn power_counter(c: &Combat, reference: sts2_sim::creature::PRef) -> i32 {
         PowerId::PaleBlueDot => (5 - c.hist.play_start_cards.iter().filter(|&&k| {
             let card = &c.cards[usize::from(k)]; card.owner == p.owner && card.card_type == CardType::Attack }).count() as i32).max(0),
         PowerId::Panache => (5 - p.vars[0]).max(0), PowerId::Slow => p.vars[0] * 10,
-        PowerId::TagTeam => 1, _ => p.amount,
+        PowerId::TagTeam => 1,
+        // 0.113.0 ImpaledPower.cs:33 DisplayAmount => HitCounter, kept in vars[0] (E fool::runtime).
+        PowerId::Impaled => p.vars[0],
+        _ => p.amount,
     }
 }
 pub(crate) fn relic_counter(relic: &Relic, combat: Option<&Combat>) -> Option<i32> {
@@ -655,7 +561,11 @@ pub(crate) fn relic_counter(relic: &Relic, combat: Option<&Combat>) -> Option<i3
         RelicId::WongosMysteryTicket => (n < 5).then_some(5 - n),
         RelicId::ToyBox => (n < 15).then_some(n % 3),
         RelicId::PaelsTooth => (n > 0).then_some(n),
-        RelicId::BrilliantScarf => combat.and_then(|_| (n < 5).then_some(n)),
+        // 0.113.0 BrilliantScarf.cs:34 CardsVar(6) (was 5): ShowCounter while below it.
+        RelicId::BrilliantScarf => combat.and_then(|_| (n < 6).then_some(n)),
+        // Byrdpip.cs:39 Math.Min(SwoopsPlayed, 6); Wuppy.cs:37 CurrentHp (relic counter).
+        RelicId::Byrdpip => Some(n.min(6)),
+        RelicId::Wuppy => Some(n),
         RelicId::Metronome => combat.and_then(|_| (n < 7).then_some(n)),
         RelicId::PaelsLegion => combat.and_then(|_| (n > 0).then_some(n)),
         RelicId::Pocketwatch | RelicId::VelvetChoker => combat.map(|_| n),

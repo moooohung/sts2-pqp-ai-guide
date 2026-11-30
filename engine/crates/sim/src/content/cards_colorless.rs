@@ -57,43 +57,46 @@ mod tests {
             assert_eq!(c.cards[strike as usize].damage,Some(6));
         }}}
     }
+
+    #[test]
+    fn fisticuffs_keeps_its_own_results_while_a_nested_autoplay_attacks() {
+        // Fisticuffs.cs:29-32 gains block from its own AttackCommand's Results. The hit's
+        // FlameBarrierPower recoil (FlameBarrierPower.cs:18-23) costs the player HP, so
+        // CentennialPuzzle (CentennialPuzzle.cs:40-50) draws, and HellraiserPower
+        // (HellraiserPower.cs:36-62) auto-plays the drawn Pommel Strike inside that hit's
+        // callbacks. Pommel's AttackCommand is its own: Fisticuffs still gains its hit's
+        // TotalDamage + OverkillDamage as block.
+        let mut run=RunManager::new(1,RunOptions::default()).run_ctx().clone();
+        run.relics.clear();
+        let mut c=Combat::new(run,1);
+        c.setup_encounter("SLUDGE_SPINNER_WEAK",&mut Rng::new(1));
+        c.start_combat();
+        c.run.relics.push(crate::relic::Relic::new(RelicId::CentennialPuzzle));
+        let enemy=c.enemies[0];
+        c.cr_mut(enemy).hp=100;c.cr_mut(enemy).max_hp=100;c.cr_mut(enemy).block=0;
+        c.apply_power_to(enemy,PowerId::FlameBarrier,4,Some(enemy));
+        c.apply_power_to(0,PowerId::Hellraiser,1,Some(0));
+        c.cr_mut(0).block=0;c.players[0].energy=3;
+        c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+        let pommel=c.new_card(0,CardId::PommelStrike,false).unwrap();c.players[0].draw.push(pommel);
+        for _ in 0..3 {
+            let d=c.new_card(0,CardId::DefendIronclad,false).unwrap();c.players[0].draw.push(d);
+        }
+        let fist=c.new_card(0,CardId::Fisticuffs,false).unwrap();c.players[0].hand.push(fist);
+        let fist_damage=c.cards[fist as usize].damage.unwrap();
+        let pommel_damage=c.cards[pommel as usize].damage.unwrap();
+        let hp=c.cr(0).hp;
+        assert!(c.play_card(0,0,Some(0)));
+        assert!(c.fault.is_none(),"{:?}",c.fault);
+        assert!(c.attack_stack.is_empty());
+        assert!(c.players[0].discard.contains(&pommel),"Hellraiser auto-played Pommel Strike");
+        assert_eq!(c.players[0].hand.len(),3,"the Puzzle's and Pommel's draws");
+        assert_eq!(c.cr(enemy).hp,100-fist_damage-pommel_damage);
+        assert_eq!(c.cr(0).hp,hp-8,"Flame Barrier's recoil after each hit");
+        assert_eq!(c.cr(0).block,fist_damage,"Fisticuffs' own result");
+    }
 }
 
-// Lexical CardId.name rank from the frozen r7 CardId table. Card-pile selectors sort by
-// (rarity, card_id.name); this keeps that exact order without string work in a combat step.
-pub(crate) const CARD_NAME_RANK: [u16; CardId::COUNT] = [
-    519, 146, 32, 13, 18, 50, 49, 54, 64, 95, 264, 266, 297, 347, 388, 398, 462, 475, 533, 555,
-    564, 565, 568, 21, 33, 51, 70, 74, 156, 164, 167, 174, 193, 194, 205, 209, 215, 227, 250, 273,
-    281, 290, 291, 293, 303, 392, 419, 422, 446, 455, 500, 509, 512, 513, 540, 576, 578, 583, 590,
-    9, 31, 62, 87, 104, 109, 124, 125, 132, 157, 203, 208, 272, 288, 302, 326, 367, 370, 376, 405,
-    415, 511, 539, 541, 553, 575, 63, 118, 522, 149, 357, 530, 518, 145, 600, 175, 521, 148, 199,
-    582, 520, 147, 53, 574, 596, 135, 483, 73, 584, 20, 101, 143, 169, 294, 360, 378, 382, 434,
-    468, 598, 472, 289, 38, 4, 15, 25, 44, 99, 128, 129, 136, 151, 166, 220, 312, 391, 396, 403,
-    439, 482, 486, 524, 577, 3, 26, 52, 61, 66, 82, 134, 191, 195, 196, 212, 216, 219, 222, 224,
-    261, 265, 276, 292, 315, 333, 344, 363, 372, 389, 394, 400, 401, 402, 432, 479, 497, 516, 537,
-    580, 589, 0, 2, 6, 7, 22, 45, 69, 75, 117, 178, 188, 200, 249, 306, 325, 329, 352, 359, 461,
-    467, 465, 488, 515, 548, 558, 561, 529, 597, 28, 30, 35, 58, 92, 97, 102, 107, 115, 221, 248,
-    257, 279, 280, 313, 318, 348, 531, 566, 579, 59, 68, 85, 90, 94, 106, 131, 168, 182, 206, 210,
-    230, 233, 241, 242, 258, 298, 319, 365, 375, 433, 442, 449, 451, 466, 480, 485, 514, 523, 526,
-    535, 536, 542, 544, 556, 592, 5, 12, 67, 112, 114, 122, 152, 179, 214, 239, 270, 283, 284, 285,
-    322, 336, 346, 351, 420, 428, 470, 478, 498, 527, 563, 587, 41, 416, 8, 48, 150, 153, 171, 202,
-    218, 252, 251, 296, 354, 397, 411, 425, 427, 450, 453, 487, 495, 594, 57, 60, 76, 81, 86, 98,
-    120, 130, 139, 137, 138, 140, 154, 161, 173, 183, 207, 229, 263, 278, 314, 316, 332, 364, 377,
-    384, 412, 414, 423, 440, 464, 474, 476, 481, 505, 581, 29, 83, 155, 160, 180, 181, 190, 244,
-    262, 345, 353, 356, 366, 424, 426, 447, 454, 460, 469, 493, 499, 507, 549, 557, 562, 572, 225,
-    409, 23, 39, 89, 100, 103, 119, 123, 126, 236, 245, 246, 255, 275, 309, 386, 390, 430, 489,
-    503, 599, 11, 43, 71, 91, 93, 110, 113, 159, 232, 234, 243, 268, 304, 305, 308, 311, 321, 327,
-    350, 371, 379, 383, 385, 393, 408, 417, 418, 431, 437, 445, 471, 496, 510, 525, 528, 543, 19,
-    37, 42, 56, 72, 105, 121, 144, 177, 226, 238, 254, 259, 267, 269, 299, 324, 349, 358, 444, 459,
-    463, 534, 551, 569, 585, 335, 550, 24, 40, 88, 116, 133, 162, 172, 189, 201, 211, 213, 217,
-    235, 282, 287, 295, 301, 317, 339, 368, 380, 381, 404, 406, 407, 410, 413, 438, 458, 473, 501,
-    517, 538, 546, 552, 554, 570, 571, 586, 10, 14, 34, 36, 55, 80, 187, 192, 247, 260, 277, 300,
-    307, 328, 331, 338, 361, 421, 436, 443, 448, 452, 456, 457, 547, 441, 16, 17, 65, 330, 355,
-    435, 591, 593, 78, 84, 96, 165, 176, 184, 186, 197, 204, 271, 323, 334, 373, 387, 429, 506,
-    508, 559, 231, 240, 320, 341, 342, 343, 491, 494, 532, 163, 340, 484, 588, 141, 228, 490, 560,
-    27, 127, 142, 185, 223, 253, 256, 399, 504, 77, 310, 502, 158, 237, 595, 47, 337, 362, 374,
-    545, 1, 170, 46, 79, 108, 111, 198, 274, 286, 369, 395, 477, 492, 567, 573,
-];
 
 
 #[inline]
@@ -132,16 +135,97 @@ fn calculated_block(c: &mut Combat, k: KRef, target: CId, base: i32) {
     super::kit::block_target(c, k, target, base);
 }
 
-fn dynamic_damage(c: &mut Combat, k: KRef, target: CId, base: i32, props: Props) -> i32 {
+#[cfg(test)]
+mod omnislice_tests {
+    use super::*;
+    use crate::{rng::Rng, run::{RunManager, RunOptions}};
+
+    #[test]
+    fn omnislice_splashes_its_own_hits_damage_not_a_nested_recoils() {
+        // Omnislice.cs:27-33 splashes TotalDamage + OverkillDamage of its own first
+        // DamageResult. FlameBarrierPower's recoil on the player (FlameBarrierPower.cs:18-23)
+        // runs in that hit's callbacks and is another command's result.
+        let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
+        run.relics.clear();
+        let mut c=Combat::new(run,1);
+        c.setup_encounter("CORPSE_SLUGS_NORMAL",&mut Rng::new(7));
+        c.start_combat();
+        let enemies=c.hittable_enemies();
+        assert!(enemies.len()>1);
+        for &enemy in &enemies {
+            c.cr_mut(enemy).hp=100;c.cr_mut(enemy).max_hp=100;c.cr_mut(enemy).block=0;
+        }
+        let target=enemies[0];
+        c.apply_power_to(target,PowerId::FlameBarrier,4,Some(target));
+        c.players[0].energy=3;c.players[0].hand.clear();
+        let k=c.new_card(0,CardId::Omnislice,false).unwrap();c.players[0].hand.push(k);
+        let damage=c.cards[k as usize].damage.unwrap();
+        let hp=c.cr(0).hp;
+        assert!(c.play_card(0,0,Some(0)));
+        assert!(c.fault.is_none(),"{:?}",c.fault);
+        assert_eq!(c.cr(0).hp,hp-4);
+        for &enemy in &enemies {
+            assert_eq!(c.cr(enemy).hp,100-damage);
+        }
+    }
+
+    #[test]
+    fn omnislice_splashes_only_after_its_parked_first_hit_finishes() {
+        // Omnislice.cs:27-33 awaits the first CreatureCmd.Damage before issuing the splash.
+        // That hit's FlameBarrierPower recoil (FlameBarrierPower.cs:18-23) makes
+        // CentennialPuzzle (CentennialPuzzle.cs:40-50) draw from an empty draw pile, and the
+        // reshuffle awaits StratagemPower's choice (StratagemPower.cs:17-27): no splash while
+        // it is open, the full splash once it resolves.
+        let mut run=RunManager::new(7,RunOptions::default()).run_ctx().clone();
+        run.relics.clear();
+        let mut c=Combat::new(run,1);
+        c.setup_encounter("CORPSE_SLUGS_NORMAL",&mut Rng::new(7));
+        c.start_combat();
+        c.run.relics.push(crate::relic::Relic::new(RelicId::CentennialPuzzle));
+        let enemies=c.hittable_enemies();
+        assert!(enemies.len()>1);
+        for &enemy in &enemies {
+            c.cr_mut(enemy).hp=100;c.cr_mut(enemy).max_hp=100;c.cr_mut(enemy).block=0;
+        }
+        let target=enemies[0];
+        c.apply_power_to(target,PowerId::FlameBarrier,4,Some(target));
+        c.apply_power_to(0,PowerId::Stratagem,1,Some(0));
+        c.players[0].energy=3;
+        c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+        for _ in 0..5 {
+            let q=c.new_card(0,CardId::StrikeIronclad,false).unwrap();c.players[0].discard.push(q);
+        }
+        let k=c.new_card(0,CardId::Omnislice,false).unwrap();c.players[0].hand.push(k);
+        let damage=c.cards[k as usize].damage.unwrap();
+        let hp=c.cr(0).hp;
+        assert!(c.play_card(0,0,Some(0)));
+        assert!(c.fault.is_none(),"{:?}",c.fault);
+        assert!(c.pending_choice.is_some(),"Stratagem's choice parks the first hit");
+        assert_eq!(c.cr(target).hp,100-damage);
+        assert_eq!(c.cr(0).hp,hp-4,"Flame Barrier's recoil");
+        for &enemy in &enemies[1..] {
+            assert_eq!(c.cr(enemy).hp,100,"no splash while the first hit is unfinished");
+        }
+        assert!(c.resolve_pending_choice(Some(0)));
+        assert!(c.fault.is_none(),"{:?}",c.fault);
+        assert!(c.pending_choice.is_none());
+        for &enemy in &enemies[1..] {
+            assert_eq!(c.cr(enemy).hp,100-damage,"the splash after the choice");
+        }
+        assert_eq!(c.players[0].hand.len(),4,"Stratagem's pick, then the Puzzle's three draws");
+        assert!(c.attack_stack.is_empty());
+        assert!(c.hist.finished_plays.iter().any(|&(_,_,q)|q==k));
+    }
+}
+
+/// The hit's own immutable DamageResult; nested damage in its callbacks has its own.
+fn dynamic_damage(c: &mut Combat, k: KRef, target: CId, base: i32, props: Props) -> crate::combat::DamageOut {
     let who = owner(c, k);
     if c.cr(who).is_dead() {
-        return 0;
+        return Default::default();
     }
-    let block_before = c.cr(target).block;
     let damage = c.calculate_damage(base, Some(who), target, props);
-    c.apply_damage_with_card_source(target, damage, props, Some(who), Some(k));
-    let blocked = (block_before - c.cr(target).block).clamp(0, damage.max(0));
-    (damage - blocked).max(0)
+    c.apply_damage_result_with_source(target, damage, props, Some(who), Some(k))
 }
 
 fn move_to_hand(c: &mut Combat, k: KRef) {
@@ -188,46 +272,35 @@ fn increase_damage(c: &mut Combat, k: KRef, amount: i32) {
     }
 }
 
-/// `combat.lose_max_hp(owner, amount)`: the creature (r7 core/creature.py:350-357) then the run
-/// player state (run/run_state.py:440-442).
-fn lose_max_hp(c: &mut Combat, owner: CId, amount: i32) {
-    // `combat_player_state_for(owner)` is None for every non-player creature.
-    if owner != PLAYER || amount <= 0 {
+/// CreatureCmd.LoseMaxHp: excess current HP is lost through CreatureCmd.Damage
+/// carrying the card source, then SetMaxHp.
+fn lose_max_hp(c: &mut Combat, owner: CId, amount: i32, source: Option<KRef>) {
+    if !c.players.is_player(owner) || amount <= 0 {
         return;
     }
+    let new_max = c.cr(owner).max_hp - amount;
+    if new_max < c.cr(owner).hp {
+        let props = if source.is_some() { Props::UNBLOCKABLE.or(Props::UNPOWERED).or(Props::MOVE) }
+            else { Props::UNBLOCKABLE.or(Props::UNPOWERED) };
+        let damage = c.calculate_damage(c.cr(owner).hp - new_max, None, owner, props);
+        c.apply_damage_with_card_source(owner, damage, props, None, source);
+    }
     let before = c.cr(owner).hp;
-    let max_hp = (c.cr(owner).max_hp - amount).max(1);
+    let max_hp = new_max.max(1);
     c.cr_mut(owner).max_hp = max_hp;
     c.cr_mut(owner).hp = before.min(max_hp);
     if c.cr(owner).hp != before && !c.is_over {
         c.fire(Hook::AfterCurrentHpChanged, Ev::HpChanged { creature: owner, delta: c.cr(owner).hp - before }, None);
     }
-    c.run.max_hp = (c.run.max_hp - amount).max(1);
-    c.run.hp = c.run.hp.min(c.run.max_hp);
-}
-
-#[inline]
-fn rarity_rank(r: CardRarity) -> u8 {
-    match r {
-        CardRarity::Basic => 1,
-        CardRarity::Common => 2,
-        CardRarity::Uncommon => 3,
-        CardRarity::Rare => 4,
-        CardRarity::Ancient => 5,
-        CardRarity::Event => 6,
-        CardRarity::Status => 8,
-        CardRarity::Curse => 9,
-        CardRarity::Quest => 10,
+    // RunCtx persists seat zero's max HP; other seats persist through their run layer.
+    if owner == PLAYER {
+        c.run.max_hp = (c.run.max_hp - amount).max(1);
+        c.run.hp = c.run.hp.min(c.run.max_hp);
     }
 }
 
-pub(super) fn sort_draw_selector(arena: &[crate::card::Card], cards: &mut [KRef]) {
-    cards.sort_by(|&a, &b| {
-        let ca = &arena[a as usize];
-        let cb = &arena[b as usize];
-        (rarity_rank(ca.rarity), CARD_NAME_RANK[ca.id.index()])
-            .cmp(&(rarity_rank(cb.rarity), CARD_NAME_RANK[cb.id.index()]))
-    });
+pub(super) fn sort_draw_selector(c: &Combat, cards: &mut [KRef]) {
+    super::kit::sort_draw_selector(c, cards);
 }
 
 #[inline]
@@ -285,17 +358,6 @@ fn effective_power_type(id: PowerId, amount: i32) -> PowerType {
     }
 }
 
-fn hand_of_greed_fatal_allowed(c: &mut Combat, target: CId) -> bool {
-    if c.has_power(target, PowerId::Minion) {
-        return false;
-    }
-    if c.has_power(target, PowerId::Reattach) {
-        c.unported("Hand of Greed Reattach fatal predicate");
-        return false;
-    }
-    true
-}
-
 /// Returns `false` for cards this group does not own.
 pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
     let id = c.cards[k as usize].id;
@@ -322,18 +384,22 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         CardId::NeowsFury => {
             let t = attack_target(target);
             c.deal_card_damage(k, t);
-            let count = (var(c, k, VarKey::Cards, 2).max(0) as usize)
-                .min(MAX_HAND_SIZE.saturating_sub(c.players[who].hand.len()));
-            if count > 0 && !c.players[who].discard.is_empty() {
-                let cards = c.players[who].discard.to_vec();
-                let resolver = Resolver { src: ChoiceSrc::Card(id), k, target, step: 0, arg: 0 };
-                c.request_multi_card_choice_for_player(who, &cards, PileKind::Discard,
-                    resolver, 0, Some(count as u16), true);
-            }
+            c.after_card_attack(k, target, |c, k, target, _| {
+                let who = c.cards[k as usize].owner;
+                let id = c.cards[k as usize].id;
+                let count = (var(c, k, VarKey::Cards, 2).max(0) as usize)
+                    .min(MAX_HAND_SIZE.saturating_sub(c.players[who].hand.len()));
+                if count > 0 && !c.players[who].discard.is_empty() {
+                    let cards = c.players[who].discard.to_vec();
+                    let resolver = Resolver { src: ChoiceSrc::Card(id), k, target, step: 0, arg: 0 };
+                    c.request_multi_card_choice_for_player(who, &cards, PileKind::Discard,
+                        resolver, 0, Some(count as u16), true);
+                }
+            });
         }
         // r7 cards/status.py:475-485.
         CardId::RipAndTear => {
-            for _ in 0..2 {
+            for _ in 0..c.attack_hit_count(k, var(c, k, VarKey::HitCount, 2)) {
                 if c.cr(who).is_dead() {
                     break;
                 }
@@ -348,13 +414,15 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         // r7 cards/status.py:530-537.
         CardId::BrightestFlame => {
             gain_energy(c, who, var(c, k, VarKey::Energy, 2));
-            c.draw_cards(who, var(c, k, VarKey::Cards, 2), false);
-            lose_max_hp(c, who, var(c, k, VarKey::MaxHp, 1));
+            c.draw_then(k, var(c, k, VarKey::Cards, 2), None, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                lose_max_hp(c, who, var(c, k, VarKey::MaxHp, 1), Some(k));
+            });
         }
         // r7 cards/status.py:554-565 (MAUL is in SELF_MUTATING_DAMAGE).
         CardId::Maul => {
             let t = attack_target(target);
-            for _ in 0..2 {
+            for _ in 0..c.attack_hit_count(k, var(c, k, VarKey::HitCount, 2)) {
                 c.deal_card_damage(k, t);
                 if c.cr(t).is_dead() {
                     break;
@@ -385,7 +453,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         }
         // r7 cards/status.py:815-819 (`_deal_damage_all` per repeat, no owner-death check).
         CardId::Exterminate => {
-            for _ in 0..var(c, k, VarKey::Repeat, 4) {
+            for _ in 0..c.attack_hit_count(k, var(c, k, VarKey::HitCount, 4)) {
                 c.deal_card_damage_all(k);
             }
         }
@@ -393,7 +461,11 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         CardId::Squash => {
             let t = attack_target(target);
             c.deal_card_damage(k, t);
-            c.apply_power_to(t, PowerId::Vulnerable, var(c, k, VarKey::Vulnerable, 2), Some(who));
+            c.after_card_attack(k, target, |c, k, target, _| {
+                let who = c.cards[k as usize].owner;
+                let t = attack_target(target);
+                c.apply_power_to(t, PowerId::Vulnerable, var(c, k, VarKey::Vulnerable, 2), Some(who));
+            });
         }
         // r7 cards/status.py:1112-1115.
         CardId::GiantRock => {
@@ -404,7 +476,10 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         CardId::SolarStrike => {
             let t = attack_target(target);
             c.deal_card_damage(k, t);
-            gain_stars(c, who, var(c, k, VarKey::Stars, 1));
+            c.after_card_attack(k, target, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                gain_stars(c, who, var(c, k, VarKey::Stars, 1));
+            });
         }
         CardId::Automation => {
             c.apply_power_to(who, PowerId::Automation, 1, Some(who));
@@ -498,18 +573,23 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         }
         CardId::Fisticuffs => {
             let t = attack_target(target);
-            // r7 colorless.py fisticuffs: block from result.total_damage + overkill_damage.
             let base = c.cards[k as usize].damage.unwrap_or(0);
-            c.last_damage = Default::default();
             dynamic_damage(c, k, t, base, Props::MOVE);
-            if !c.is_over {
-                let r = c.last_damage;
-                calculated_block(c, k, who, r.total() + r.overkill);
-            }
+            // Fisticuffs.cs:31-32 sums its own command's Results (TotalDamage + OverkillDamage)
+            // after Execute; nested damage in the hit's callbacks is not part of them.
+            c.after_card_attack(k, target, |c, k, _, a| {
+                if !c.is_over {
+                    let n = a.results.iter().map(|r| r.total() + r.overkill).sum();
+                    calculated_block(c, k, c.cards[k as usize].owner, n);
+                }
+            });
         }
         CardId::FlashOfSteel => {
             c.deal_card_damage(k, attack_target(target));
-            c.draw_cards(who, var(c, k, VarKey::Cards, 1), false);
+            c.after_card_attack(k, target, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                c.draw_cards_at_end_of_play(who, var(c, k, VarKey::Cards, 1));
+            });
         }
         CardId::GangUp => {
             // C# GangUp.CanonicalVars counts this turn's powered hits from other
@@ -575,6 +655,18 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
                 calculated_block(c, k, t, base);
             }
         }
+        CardId::MyShinies => {
+            let t = attack_target(target);
+            let Some(gold) = (if who == PLAYER { Some(c.run.gold) } else { c.players[who].gold }) else {
+                c.unported("My Shinies owner gold not supplied");
+                return true;
+            };
+            let hits = c.cards[k as usize].my_shinies_hit_count(gold);
+            for _ in 0..c.attack_hit_count(k, hits).max(0) {
+                if c.cr(who).is_dead() || c.cr(t).is_dead() { break; }
+                c.deal_card_damage(k, t);
+            }
+        }
         CardId::MindBlast => {
             let t = attack_target(target);
             let base = var(c, k, VarKey::CalcBase, 0)
@@ -586,24 +678,29 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
             let base = c.cards[k as usize]
                 .damage
                 .unwrap_or_else(|| var(c, k, VarKey::Damage, 8));
-            // C# Omnislice.OnPlay: splash = TotalDamage (blocked + unblocked) + OverkillDamage.
-            c.last_damage = Default::default();
-            dynamic_damage(c, k, t, base, Props::MOVE);
-            let r = c.last_damage;
-            let splash = r.total() + r.overkill;
-            if splash > 0 {
-                let teammates: ArrayVec<CId, 8> = c
-                    .enemies
-                    .iter()
-                    .copied()
-                    .filter(|&e| e != t && c.cr(e).is_alive())
-                    .collect();
-                let props = Props::MOVE.or(Props::UNPOWERED);
-                for enemy in teammates {
-                    let damage = c.calculate_damage(splash, Some(who), enemy, props);
-                    c.apply_damage_with_card_source(enemy, damage, props, Some(who), Some(k));
+            // Omnislice.cs:27-33: splash = TotalDamage (blocked + unblocked) + OverkillDamage of
+            // its own first DamageResult, not a nested recoil's in that hit's callbacks. The
+            // splash is issued only after that awaited first CreatureCmd.Damage has finished.
+            c.begin_attack_context(k);
+            let r = dynamic_damage(c, k, t, base, Props::MOVE);
+            let args = crate::damage::PostAttackArgs { n: r.total() + r.overkill, ..Default::default() };
+            c.after_card_damage(k, t, args, |c, k, t, a| {
+                let (who, t, splash) = (owner(c, k), attack_target(t), a.n);
+                if splash > 0 {
+                    let teammates: ArrayVec<CId, 8> = c
+                        .enemies
+                        .iter()
+                        .copied()
+                        .filter(|&e| e != t && c.can_hit(e))
+                        .collect();
+                    // Omnislice.cs:36: Move props, ModifyDamageHookType.Cap only.
+                    let props = Props::MOVE;
+                    for enemy in teammates {
+                        let damage = c.cap_damage(splash, Some(who), enemy, props);
+                        c.apply_damage_with_card_source(enemy, damage, props, Some(who), Some(k));
+                    }
                 }
-            }
+            });
         }
         CardId::PanacheCard => {
             c.apply_power_to(
@@ -667,51 +764,51 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         }
         CardId::Restlessness => {
             if c.players[who].hand.is_empty() {
-                c.draw_cards(who, var(c, k, VarKey::Cards, 2), false);
-                gain_energy(c, who, var(c, k, VarKey::Energy, 2));
+                c.draw_then(k, var(c, k, VarKey::Cards, 2), None, |c, k, _, _| {
+                    let who = c.cards[k as usize].owner;
+                    gain_energy(c, who, var(c, k, VarKey::Energy, 2));
+                });
             }
         }
         CardId::SeekerStrike => {
             let t = attack_target(target);
             c.deal_card_damage(k, t);
-            if !c.players[who].draw.is_empty() {
-                let count = var(c, k, VarKey::Cards, 3).max(0) as usize;
-                c.choice_options.clear();
-                c.choice_options.extend(c.players[who].draw.iter().copied());
-                // fire: core/combat.py:3020-3022
-                // stable_shuffle_cards canonicalizes by (CardId.name, upgraded) before
-                // consuming the combat-card-selection RNG.
-                c.choice_options.sort_by_key(|&q| {
-                    let card = &c.cards[q as usize];
-                    (CARD_NAME_RANK[card.id.index()], card.upgraded)
-                });
-                c.run
-                    .rngs
-                    .combat_card_selection
-                    .shuffle(&mut c.choice_options);
-                c.choice_selected.clear();
-                for i in 0..count.min(c.choice_options.len()) {
-                    c.choice_selected.push(c.choice_options[i]);
-                }
-                c.choice_options.clear();
-                for &q in &c.players[who].draw{
-                    if c.choice_selected.contains(&q) {
-                        c.choice_options.push(q);
+            c.after_card_attack(k, target, |c, k, target, _| {
+                let who = c.cards[k as usize].owner;
+                if !c.players[who].draw.is_empty() {
+                    let count = var(c, k, VarKey::Cards, 3).max(0) as usize;
+                    c.choice_options.clear();
+                    c.choice_options.extend(c.players[who].draw.iter().copied());
+                    // SeekerStrike.cs:36: StableShuffle(CombatCardSelection).
+                    let mut options = std::mem::take(&mut c.choice_options);
+                    super::kit::stable_shuffle(c, &mut options);
+                    c.choice_options = options;
+                    c.choice_selected.clear();
+                    for i in 0..count.min(c.choice_options.len()) {
+                        c.choice_selected.push(c.choice_options[i]);
                     }
+                    c.choice_options.clear();
+                    for &q in &c.players[who].draw{
+                        if c.choice_selected.contains(&q) {
+                            c.choice_options.push(q);
+                        }
+                    }
+                    c.choice_selected.clear();
+                    if c.choice_options.len() > 1 {
+                        let mut options = std::mem::take(&mut c.choice_options);
+                        sort_draw_selector(c, &mut options);
+                        c.choice_options = options;
+                    }
+                    let r = Resolver {
+                        src: ChoiceSrc::Card(CardId::SeekerStrike),
+                        k,
+                        target,
+                        step: 0,
+                        arg: 0,
+                    };
+                    request_scratch_choice(c, PileKind::Draw, r, false);
                 }
-                c.choice_selected.clear();
-                if c.choice_options.len() > 1 {
-                    sort_draw_selector(&c.cards, &mut c.choice_options);
-                }
-                let r = Resolver {
-                    src: ChoiceSrc::Card(CardId::SeekerStrike),
-                    k,
-                    target,
-                    step: 0,
-                    arg: 0,
-                };
-                request_scratch_choice(c, PileKind::Draw, r, false);
-            }
+            });
         }
         CardId::Shockwave => {
             let amount = var(c, k, VarKey::Power, 3);
@@ -729,9 +826,10 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
             };
             let mut ids = Vec::new();
             use crate::character::Character;
-            for character in [Character::Ironclad, Character::Silent, Character::Regent, Character::Necrobinder, Character::Defect] {
+            // ModelDb.AllCharacters (0.113.0) ends with the Fool.
+            for character in [Character::Ironclad, Character::Silent, Character::Regent, Character::Necrobinder, Character::Defect, Character::Fool] {
                 if character == owner_character { continue; }
-                let Some(pool) = crate::cardgen::character_pool(character.into(), false, Some(CardType::Attack), None) else {
+                let Some(pool) = crate::cardgen::character_pool(character.into(), c.players.len() > 1, Some(CardType::Attack), None) else {
                     c.unported("Splash character card pool");
                     return true;
                 };
@@ -760,7 +858,11 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         CardId::TagTeam => {
             let t = attack_target(target);
             c.deal_card_damage(k, t);
-            c.apply_power_to(t, PowerId::TagTeam, 1, Some(who));
+            c.after_card_attack(k, target, |c, k, target, _| {
+                let who = c.cards[k as usize].owner;
+                let t = attack_target(target);
+                c.apply_power_to(t, PowerId::TagTeam, 1, Some(who));
+            });
         }
         CardId::Midnight => {
             // C# Midnight.OnPlay.
@@ -782,18 +884,20 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
             }
         }
         CardId::ThinkingAhead => {
-            c.draw_cards(who, var(c, k, VarKey::Cards, 2), false);
-            if !c.players[who].hand.is_empty() {
-                let candidates: ArrayVec<KRef, MAX_HAND_SIZE> = c.players[who].hand.iter().copied().collect();
-                let r = Resolver {
-                    src: ChoiceSrc::Card(CardId::ThinkingAhead),
-                    k,
-                    target,
-                    step: 0,
-                    arg: 0,
-                };
-                c.request_card_choice(&candidates, PileKind::Hand, r, false);
-            }
+            c.draw_then(k, var(c, k, VarKey::Cards, 2), target, |c, k, target, _| {
+                let who = c.cards[k as usize].owner;
+                if !c.players[who].hand.is_empty() {
+                    let candidates: ArrayVec<KRef, MAX_HAND_SIZE> = c.players[who].hand.iter().copied().collect();
+                    let r = Resolver {
+                        src: ChoiceSrc::Card(CardId::ThinkingAhead),
+                        k,
+                        target,
+                        step: 0,
+                        arg: 0,
+                    };
+                    c.request_card_choice(&candidates, PileKind::Hand, r, false);
+                }
+            });
         }
         CardId::ThrummingHatchet => {
             c.deal_card_damage(k, attack_target(target));
@@ -802,7 +906,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         CardId::UltimateDefend => c.gain_card_block(k),
         CardId::UltimateStrike => c.deal_card_damage(k, attack_target(target)),
         CardId::Volley => {
-            let hits = c.cards[k as usize].energy_spent.max(0);
+            let hits = c.attack_hit_count(k, c.cards[k as usize].energy_spent.max(0));
             for _ in 0..hits {
                 if c.cr(who).is_dead() {
                     break;
@@ -817,15 +921,13 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         }
         CardId::Alchemize => super::potions::alchemize(c, who),
         CardId::Anointed => {
-            let mut i = 0;
-            while i < c.players[who].draw.len() {
-                let q = c.players[who].draw[i];
-                if c.cards[q as usize].rarity == CardRarity::Rare {
-                    move_to_hand(c, q);
-                } else {
-                    i += 1;
-                }
-            }
+            // Anointed.cs: Draw-pile rares .TakeRandom(hand space, CombatCardSelection); the
+            // UnstableShuffle draws from the stream even when no rare is left to take.
+            let count = MAX_HAND_SIZE.saturating_sub(c.players[who].hand.len());
+            let mut rares: Vec<KRef> = c.players[who].draw.iter().copied()
+                .filter(|&q| c.cards[q as usize].rarity == CardRarity::Rare).collect();
+            c.run.rngs.combat_card_selection.shuffle(&mut rares);
+            for q in rares.into_iter().take(count) { move_to_hand(c, q); }
         }
         CardId::BeaconOfHope => {
             c.apply_power_to(who, PowerId::BeaconOfHope, 1, Some(who));
@@ -842,12 +944,8 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
                     card.card_type == CardType::Attack && !card.is_unplayable()
                 })
                 .collect();
-            // combat.stable_shuffle_cards: stable sort by (card_id.name, upgraded), then shuffle.
-            candidates.sort_by_key(|&q| {
-                let card = &c.cards[q as usize];
-                (CARD_NAME_RANK[card.id.index()], card.upgraded)
-            });
-            c.run.rngs.shuffle.shuffle(&mut candidates);
+            // BeatDown.cs:26: StableShuffle(CombatCardSelection).
+            super::kit::stable_shuffle(c, &mut candidates);
             c.autoplay_card_snapshot(candidates.into_iter().take(count).collect(), true);
         }
         CardId::Bolas => {
@@ -878,11 +976,15 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         }
         CardId::HandOfGreed => {
             let t = attack_target(target);
-            let fatal = hand_of_greed_fatal_allowed(c, t);
+            let fatal = c.should_owner_death_trigger_fatal(t);
             c.deal_card_damage(k, t);
-            if fatal && c.cr(t).is_dead() {
-                c.change_player_gold(who, var(c, k, VarKey::Gold, 20));
-            }
+            let args = crate::damage::PostAttackArgs { n: fatal as i32, ..Default::default() };
+            // HandOfGreed.cs:58: the command's own WasTargetKilled.
+            c.after_card_attack_with(k, target, args, |c, k, _, a| {
+                if a.n != 0 && a.any_target_killed() {
+                    c.change_player_gold(c.cards[k as usize].owner, var(c, k, VarKey::Gold, 20));
+                }
+            });
         }
         CardId::HiddenGem => {
             let preferred_count = c.players[who]
@@ -929,7 +1031,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
                 CardType::Attack => {
                     let t = attack_target(target);
                     let hits = if rider == 2 { var(c, k, VarKey::ViolenceHits, 1) } else { 1 };
-                    for _ in 0..hits {
+                    for _ in 0..c.attack_hit_count(k, hits) {
                         c.deal_card_damage(k, t);
                     }
                     if rider == 1 {
@@ -952,7 +1054,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
                         }
                     } else if rider == 5 {
                         let n = var(c, k, VarKey::WisdomCards, 3);
-                        c.draw_cards(who, n, false);
+                        c.draw_cards_at_end_of_play(who, n);
                     } else if rider == 6 {
                         for q in c.generate_unlocked_owner_cards(who, None, 1) {
                             c.set_temporary_free_this_turn(q);
@@ -981,26 +1083,33 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         CardId::Jackpot => {
             let t = attack_target(target);
             c.deal_card_damage(k, t);
-            let count = var(c, k, VarKey::Cards, 3).max(0) as usize;
-            // Jackpot.OnPlay uses the owner's unlocked canonical-zero-cost pool,
-            // sampling with replacement and allocating every card before upgrades.
-            let generated=c.generate_unlocked_zero_cost_owner_cards(who,count);
-            for g in generated {
-                if c.cards[k as usize].upgraded {
-                    c.upgrade_card(g);
+            c.after_card_attack(k, target, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                let count = var(c, k, VarKey::Cards, 3).max(0) as usize;
+                // Jackpot.OnPlay uses the owner's unlocked canonical-zero-cost pool,
+                // sampling with replacement and allocating every card before upgrades.
+                let generated=c.generate_unlocked_zero_cost_owner_cards(who,count);
+                for g in generated {
+                    if c.cards[k as usize].upgraded {
+                        c.upgrade_card(g);
+                    }
+                    c.add_generated_card(g, PileKind::Hand, PilePos::Bottom, true);
                 }
-                c.add_generated_card(g, PileKind::Hand, PilePos::Bottom, true);
-            }
+            });
         }
         CardId::Knockdown => {
             let t = attack_target(target);
             c.deal_card_damage(k, t);
-            c.apply_power_to(
-                t,
-                PowerId::Knockdown,
-                var(c, k, VarKey::Knockdown, 2),
-                Some(who),
-            );
+            c.after_card_attack(k, target, |c, k, target, _| {
+                let who = c.cards[k as usize].owner;
+                let t = attack_target(target);
+                c.apply_power_to(
+                    t,
+                    PowerId::Knockdown,
+                    var(c, k, VarKey::Knockdown, 2),
+                    Some(who),
+                );
+            });
         }
         CardId::MasterOfStrategy => {
             c.draw_cards_at_end_of_play(who, var(c, k, VarKey::Cards, 3));
@@ -1058,7 +1167,10 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         }
         CardId::Salvo => {
             c.deal_card_damage(k, attack_target(target));
-            c.apply_power_to(who, PowerId::RetainHand, 1, Some(who));
+            c.after_card_attack(k, target, |c, k, _, _| {
+                let who = c.cards[k as usize].owner;
+                c.apply_power_to(who, PowerId::RetainHand, 1, Some(who));
+            });
         }
         CardId::Scrawl => {
             let to_draw = MAX_HAND_SIZE.saturating_sub(c.players[who].hand.len()) as i32;
@@ -1080,7 +1192,9 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
                 }
             }
             if !c.choice_options.is_empty() {
-                sort_draw_selector(&c.cards, &mut c.choice_options);
+                let mut options = std::mem::take(&mut c.choice_options);
+                sort_draw_selector(c, &mut options);
+                c.choice_options = options;
                 let r = Resolver {
                     src: ChoiceSrc::Card(id),
                     k,
@@ -1095,7 +1209,10 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         CardId::Whistle => {
             let t = attack_target(target);
             c.deal_card_damage(k, t);
-            c.stun_enemy(t);
+            c.after_card_attack(k, target, |c, _, target, _| {
+                let t = attack_target(target);
+                c.stun_enemy(t);
+            });
         }
         // C#: ByrdSwoop.OnPlay; the pet only supplies the attack animation.
         CardId::ByrdSwoop => {
@@ -1234,7 +1351,8 @@ fn entropy_transform(c: &mut Combat, old: KRef) {
         c.unported("Entropy selected card is not in owner's hand");
         return;
     }
-    let id = ids[c.run.rngs.combat_card_selection.choice_index(ids.len())];
+    // EntropyPower.cs:28: transformations sample CombatCardGeneration.
+    let id = ids[c.run.rngs.combat_card_generation.choice_index(ids.len())];
     // CardCmd.Transform's lifecycle is shared with the other transformations:
     // preserve Entropy's per-selected-card RNG/order, then run the complete
     // changed-piles, transformed and generated callbacks for that one card.

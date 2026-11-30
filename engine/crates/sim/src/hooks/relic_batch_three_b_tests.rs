@@ -31,19 +31,23 @@ fn b3_pollinous_counts_only_owners_hand_draw_and_resets_after_bonus() {
 }
 
 #[test]
-fn b3_choker_limits_only_owner_and_resets_on_combat_entry_and_turn() {
+fn b3_choker_counts_owner_card_play_starts_this_turn() {
+    // VelvetChoker.cs (0.113.0): owner's CardPlayStarted history this turn, zero outside combat.
     for seats in 2..=4 { for owner in 0..seats as CId {
         let mut c = setup(seats, owner, RelicId::VelvetChoker);
         let other = (owner + 1) % seats as CId;
         let own = c.new_card(owner, CardId::DefendIronclad, false).unwrap();
         let foreign = c.new_card(other, CardId::DefendIronclad, false).unwrap();
-        for _ in 0..7 { c.fire_relics(Hook::AfterCardPlayed, Ev::Card(foreign)); }
+        c.combat_started = true;
+        for _ in 0..7 { c.hist.play_start_cards.push(foreign); c.fire_relics(Hook::AfterCardPlayed, Ev::Card(foreign)); }
         assert_eq!(c.run.relics[0].counter, 0);
         c.players[owner].hand.push(own); c.players[other].hand.push(foreign);
         c.players[owner].energy = 3; c.players[other].energy = 3;
-        for _ in 0..6 { c.fire_relics(Hook::AfterCardPlayed, Ev::Card(own)); }
+        for _ in 0..6 { c.hist.play_start_cards.push(own); c.fire_relics(Hook::AfterCardPlayed, Ev::Card(own)); }
+        assert_eq!(c.run.relics[0].counter, 6);
         assert!(!c.can_play_card(own)); assert!(c.can_play_card(foreign));
         assert_eq!(c.max_energy(owner), 4); assert_eq!(c.max_energy(other), 3);
+        c.hist.play_start_cards.clear();
         c.fire_relics(Hook::BeforeSideTurnStart, Ev::Side(Side::Player));
         assert!(c.can_play_card(own));
         c.run.relics[0].counter = 6;

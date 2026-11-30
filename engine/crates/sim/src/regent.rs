@@ -57,6 +57,10 @@ impl Combat {
     /// `combat.forge(owner, amount, source)` (C# ForgeCmd.Forge): a new blade in hand when no
     /// live blade exists, +amount damage on every blade (exhausted ones too), then AfterForge.
     pub fn forge(&mut self, owner: CId, amount: i32, source: Option<KRef>) {
+        self.forge_from(owner, amount, source, false);
+    }
+
+    fn forge_from(&mut self, owner: CId, amount: i32, source: Option<KRef>, from_hammer_time: bool) {
         if self.is_over_or_ending() || amount <= 0 || !self.players.is_player(owner) || !self.cr(owner).is_alive() {
             return;
         }
@@ -69,7 +73,7 @@ impl Combat {
             let card = &mut self.cards[k as usize];
             card.damage = Some(card.damage.unwrap_or(10) + amount);
         }
-        self.fire(Hook::AfterForge, Ev::Forge { forger: owner, amount, source }, None);
+        self.fire(Hook::AfterForge, Ev::Forge { forger: owner, amount, source, from_hammer_time }, None);
     }
 
     /// r7 `active_card_play_is_last_in_series`.
@@ -93,8 +97,15 @@ impl Combat {
                     self.power_gain_unpowered_block(owner, amount * stars);
                 }
             }
-            // HammerTimePower.AfterForge forges for the other living players: none in solo play.
-            (PowerId::HammerTime, Hook::AfterForge, _) => {}
+            (PowerId::HammerTime, Hook::AfterForge, Ev::Forge { forger, amount, from_hammer_time, .. }) => {
+                if forger == owner && !from_hammer_time {
+                    for ally in self.living_players() {
+                        if ally != owner {
+                            self.forge_from(ally, amount, None, true);
+                        }
+                    }
+                }
+            }
             // OrbitPower.AfterEnergySpent: Amount energy per 4 energy the owner spent
             // (vars[0] = energy spent, vars[1] = triggers so far).
             (PowerId::Orbit, Hook::AfterEnergySpent, Ev::EnergySpent { card, amount: spent }) => {
@@ -128,12 +139,6 @@ impl Combat {
                     self.black_hole_damage(owner, amount);
                 }
             }
-            // ParryPower: Amount unpowered block per Sovereign Blade the owner plays.
-            PowerId::Parry => {
-                if self.cards[k as usize].id == CardId::SovereignBlade && self.cards[k as usize].owner == owner {
-                    self.power_gain_unpowered_block(owner, amount);
-                }
-            }
             // SeekingEdgePower has no hooks (Sovereign Blade reads it).
             PowerId::SeekingEdge => {}
             // C# PaleBlueDotPower.AfterCardPlayed: once per turn, when the owner has finished
@@ -148,16 +153,14 @@ impl Combat {
                     self.apply_power_to(owner, PowerId::DrawCardsNextTurn, amount, Some(owner));
                 }
             }
-            // MonologuePower.AfterCardPlayed: +1 Strength for a remembered card; amount shows
-            // the Strength applied so far (vars[0]).
+            // MonologuePower.AfterCardPlayed: +1 Strength for a remembered card. StrengthApplied
+            // (vars[0]) is only the DisplayAmount; Amount stays at the applied 1.
             PowerId::Monologue => {
                 let slot = self.monologue_plays.iter().position(|&entry| entry == (p, k));
                 if let Some(i) = slot {
                     self.monologue_plays.swap_remove(i);
                     self.creature_apply_power(owner, PowerId::Strength, 1, None, None, false, false);
-                    let pw = &mut self.powers[p as usize];
-                    pw.vars[0] += 1;
-                    pw.amount = pw.vars[0];
+                    self.powers[p as usize].vars[0] += 1;
                 }
             }
             // C# VoidFormPower.AfterCardPlayed: own, non-auto, last play of a series.
@@ -174,9 +177,10 @@ impl Combat {
         true
     }
 
-    /// `eligible_registered_cards(COLORLESS, "combat")` + `create_cards_from_ids(distinct=True)`.
+    /// Quasar.OnPlay: `ColorlessCardPool.GetUnlockedCards(.., RunState.CardMultiplayerConstraint)`
+    /// + `GetDistinctForCombat`.
     pub(crate) fn generate_colorless(&mut self, owner: CId, count: usize) -> SmallVec<[KRef; 10]> {
-        let Some(pool) = crate::cardgen::character_pool(crate::character::CardPool::Colorless, false, None, None) else {
+        let Some(pool) = crate::cardgen::character_pool(crate::character::CardPool::Colorless, self.players.len() > 1, None, None) else {
             self.unported("colorless card pool");
             return SmallVec::new();
         };
@@ -273,12 +277,12 @@ impl Combat {
     }
 
     /// Regent powers' `after_card_generated_for_combat`.
-    pub(crate) fn regent_after_card_generated(&mut self, p: PRef, owner: CId, card: KRef, by_player: bool) -> bool {
+    pub(crate) fn regent_after_card_generated(&mut self, p: PRef, owner: CId, creator: Option<CId>) -> bool {
         let amount = self.powers[p as usize].amount;
         match self.powers[p as usize].id {
             // PillarOfCreationPower: Amount unpowered block per card the owner generated.
             PowerId::PillarOfCreation => {
-                if by_player && self.cards[card as usize].owner == owner {
+                if creator == Some(owner) {
                     self.power_gain_unpowered_block(owner, amount);
                 }
             }
@@ -286,66 +290,13 @@ impl Combat {
             // generated (the data table lists this C# hook; r7's colorless-play version is
             // patched in the recorder).
             PowerId::Arsenal => {
-                if by_player && self.cards[card as usize].owner == owner {
+                if creator == Some(owner) {
                     self.creature_apply_power(owner, PowerId::Strength, amount, Some(owner), None, false, false);
                 }
             }
             _ => return false,
         }
         true
-    }
-
-    /// Regent powers' `before_hand_draw` (owner is the drawing player).
-    pub(crate) fn regent_before_hand_draw(&mut self, p: PRef, owner: CId) -> bool {
-        let amount = self.powers[p as usize].amount;
-        match self.powers[p as usize].id {
-            // SpectrumShiftPower: Amount distinct colorless cards into hand.
-            PowerId::SpectrumShift => {
-                if self.cr(owner).is_player && amount > 0 {
-                    for g in self.generate_colorless(owner, amount as usize) {
-                        self.add_generated_card(g, PileKind::Hand, PilePos::Bottom, true);
-                    }
-                }
-            }
-            // ForegoneConclusionPower: shuffle if needed, pick Amount draw-pile cards to hand.
-            PowerId::ForegoneConclusion => {
-                if self.cr(owner).is_player {
-                    self.shuffle_if_needed(owner);
-                    if amount > 0 && !self.players[owner].draw.is_empty() {
-                        let cards = crate::content::draw_selector_order_pub(self, owner);
-                        let n = (amount as usize).min(cards.len()) as u16;
-                        let r = crate::choice::Resolver {
-                            src: crate::choice::ChoiceSrc::Card(CardId::ForegoneConclusion),
-                            k: 0, target: Some(owner), step: 1, arg: 0,
-                        };
-                        self.request_multi_card_choice(&cards, PileKind::Draw, r, n, Some(n), false);
-                    }
-                    // C# ForegoneConclusionPower.BeforeHandDraw ends with PowerCmd.Remove(this).
-                    self.remove_power(owner, p);
-                }
-            }
-            _ => return false,
-        }
-        true
-    }
-
-    /// Regent powers' `modify_damage_multiplicative`.
-    pub(crate) fn regent_damage_multiplicative(&self, p: PRef, owner: CId, target: CId, props: Props,
-        source_card: Option<crate::card::KRef>) -> Option<f64> {
-        match self.powers[p as usize].id {
-            // ConquerorPower: Sovereign Blade hits on the owner deal double.
-            PowerId::Conqueror => Some(
-                if target == owner
-                    && props.is_powered_attack()
-                    && source_card.is_some_and(|k| self.cards[k as usize].id == CardId::SovereignBlade)
-                {
-                    2.0
-                } else {
-                    1.0
-                },
-            ),
-            _ => None,
-        }
     }
 
     /// C# SwordSagePower: every Sovereign Blade of the owner carries BaseReplayCount +Amount

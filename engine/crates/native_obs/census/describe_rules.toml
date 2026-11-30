@@ -1,0 +1,204 @@
+# Lowering table for the descriptor extractor (build_descriptors.rs, OBS_FINAL_DESIGN.md §2.4).
+# Closed: a command method the census finds that is neither in `commands` nor ignored is a
+# build error naming the class and line, so a game update cannot silently add an effect.
+
+# Every effect command the game's models issue (G:Commands/*Cmd.cs), as census/commands.json prints it.
+commands = [
+  "CardCmd.Afflict", "CardCmd.AfflictAndPreview", "CardCmd.ApplyKeyword", "CardCmd.ApplySingleTurnRetain",
+  "CardCmd.ApplySingleTurnSly", "CardCmd.AutoPlay", "CardCmd.ClearAffliction", "CardCmd.Discard",
+  "CardCmd.DiscardAndDraw", "CardCmd.Downgrade", "CardCmd.Enchant", "CardCmd.Exhaust", "CardCmd.Preview",
+  "CardCmd.PreviewCardPileAdd", "CardCmd.RemoveAllUpgrades", "CardCmd.RemoveKeyword", "CardCmd.Transform", "CardCmd.TransformTo",
+  "CardCmd.TransformToRandom", "CardCmd.Upgrade",
+  "CardPileCmd.Add", "CardPileCmd.AddCursesToDeck", "CardPileCmd.AddCurseToDeck", "CardPileCmd.AddGeneratedCardsToCombat",
+  "CardPileCmd.AddGeneratedCardToCombat", "CardPileCmd.AddToCombatAndPreview", "CardPileCmd.AutoPlayFromDrawPile",
+  "CardPileCmd.Draw", "CardPileCmd.DrawWithoutBlockingOnOtherPlayers", "CardPileCmd.RemoveFromCombat",
+  "CardPileCmd.RemoveFromDeck", "CardPileCmd.Shuffle", "CardPileCmd.ShuffleIfNecessary",
+  "CardSelectCmd.FromChooseABundleScreen", "CardSelectCmd.FromChooseACardScreen", "CardSelectCmd.FromCombatPile",
+  "CardSelectCmd.FromDeckForEnchantment", "CardSelectCmd.FromDeckForRemoval", "CardSelectCmd.FromDeckForTransformation",
+  "CardSelectCmd.FromDeckForUpgrade", "CardSelectCmd.FromDeckGeneric", "CardSelectCmd.FromHand",
+  "CardSelectCmd.FromHandForDiscard", "CardSelectCmd.FromHandForUpgrade", "CardSelectCmd.FromSimpleGrid",
+  "CardSelectCmd.FromSimpleGridForRewards", "CardSelectCmd.PushSelector",
+  "CreatureCmd.Add", "CreatureCmd.Damage", "CreatureCmd.Escape", "CreatureCmd.GainBlock", "CreatureCmd.GainMaxHp",
+  "CreatureCmd.Heal", "CreatureCmd.Kill", "CreatureCmd.LoseBlock", "CreatureCmd.LoseMaxHp", "CreatureCmd.SetCurrentHp",
+  "CreatureCmd.SetMaxAndCurrentHp", "CreatureCmd.SetMaxHp", "CreatureCmd.Stun",
+  "DamageCmd.Attack", "ForgeCmd.Forge",
+  "OrbCmd.AddSlots", "OrbCmd.Channel", "OrbCmd.EvokeLast", "OrbCmd.EvokeNext", "OrbCmd.Passive", "OrbCmd.RemoveSlots",
+  "OstyCmd.Summon",
+  "PlayerCmd.AddPet", "PlayerCmd.CompleteQuest", "PlayerCmd.EndTurn", "PlayerCmd.GainEnergy", "PlayerCmd.GainGold",
+  "PlayerCmd.GainMaxPotionCount", "PlayerCmd.GainStars", "PlayerCmd.LoseEnergy", "PlayerCmd.LoseGold",
+  "PlayerCmd.MimicRestSiteHeal",
+  "PotionCmd.Discard", "PotionCmd.TryToProcure",
+  "PowerCmd.Apply", "PowerCmd.Decrement", "PowerCmd.FindExistingInstanceForStacking", "PowerCmd.ModifyAmount",
+  "PowerCmd.Remove", "PowerCmd.TickDownDuration",
+  "RelicCmd.Melt", "RelicCmd.Obtain", "RelicCmd.Remove", "RelicCmd.Replace",
+  "RewardsCmd.GenerateForRoomEnd", "RewardsCmd.OfferCustom",
+  # 0.113.0 Fool arrows (Commands/ArrowCmd.cs) and melody queries (Commands/MelodyCmd.cs).
+  "ArrowCmd.CreatureIsImpaledByArrow", "ArrowCmd.CreatureIsImpaledByPlayersArrow", "ArrowCmd.DislodgeArrow",
+  "ArrowCmd.GainArrowSlot", "ArrowCmd.ImpaleTarget", "ArrowCmd.PlayerHasAnyArrows",
+  "ArrowCmd.ShootArrowAtTarget", "ArrowCmd.TryShootArrow",
+  "MelodyCmd.IsFirstPlayThisTurn", "MelodyCmd.MelodiesThisTurn", "MelodyCmd.PlayedChoThisTurn",
+  "MelodyCmd.PlayedKiThisTurn", "MelodyCmd.PlayedWahThisTurn",
+]
+# Presentation commands: timing, sound, speech, VFX and animation only.
+ignore_classes = ["Cmd", "SfxCmd", "VfxCmd", "TalkCmd", "ThinkCmd"]
+ignore = ["CreatureCmd.TriggerAnim", "ForgeCmd.PlayCombatRoomForgeVfx", "MelodyCmd.PlayMelodyVfx"]
+
+# Game-state members whose reads are meaning (Read atoms). Everything else a model reads is
+# either navigation (Owner, CombatState, ...) or presentation (see obs_slots.toml).
+reads = [
+  "Creature.CurrentHp", "Creature.MaxHp", "Creature.Block", "Creature.IsAlive", "Creature.IsDead",
+  "Creature.GetPower()", "Creature.GetPowerAmount()", "Creature.HasPower()", "Creature.GetPowerInstances()",
+  "Creature.Powers", "Creature.Pets", "Creature.IsPet", "Creature.PetOwner", "Creature.IsHittable",
+  "Player.Gold", "Player.Osty", "Player.IsOstyAlive", "Player.IsOstyMissing", "Player.Potions", "Player.Relics",
+  "Player.Deck", "Player.HasOpenPotionSlots",
+  "PlayerCombatState.Energy", "PlayerCombatState.Stars", "PlayerCombatState.TurnNumber", "PlayerCombatState.Hand",
+  "PlayerCombatState.ExhaustPile", "PlayerCombatState.AllCards", "PlayerCombatState.OrbQueue", "PlayerCombatState.GetPet()",
+  "OrbQueue.Orbs", "OrbQueue.Capacity",
+  "CardPile.Cards", "CardPile.GetCards()", "PileTypeExtensions.GetPile()", "CardPile.IsEmpty",
+  "CardModel.Type", "CardModel.Keywords", "CardModel.Tags", "CardModel.EnergyCost", "CardModel.IsUpgraded",
+  "CardModel.Rarity", "CardModel.Affliction", "CardModel.Enchantment", "CardModel.Pool",
+  "CardEnergyCost.GetWithModifiers()", "CardEnergyCost.CostsX",
+  "PowerModel.Amount", "PowerModel.Target", "PowerModel.Applier",
+  "ICombatState.HittableEnemies", "ICombatState.Enemies", "ICombatState.Allies", "ICombatState.RoundNumber",
+  "ICombatState.GetTeammatesOf()", "ICombatState.GetOpponentsOf()",
+  "CombatHistory.CardPlaysFinished", "CombatHistory.CardPlaysStarted", "CombatHistory.Entries",
+  "CombatHistoryEntry.HappenedThisTurn()", "DamageResult.UnblockedDamage", "DamageResult.WasTargetKilled",
+  "CardPlay.Target", "CardPlay.IsAutoPlay", "ResourceInfo.EnergySpent", "ResourceInfo.EnergyValue",
+  "GoldReward.Amount", "RewardsSet.Rewards", "CardReward.Options", "Reward.RewardType",
+  # obs_slots.toml maps ValueProps|* to descriptor:Read: the powered/unpowered source test of a damage or block.
+  "ValuePropExtensions.IsPoweredAttack()", "ValuePropExtensions.IsPoweredCardOrMonsterMoveBlock()",
+  "ValuePropExtensions.IsCardOrMonsterMove()",
+  "IRunState.GameMode", "AscensionHelper.IsDread()",
+]
+# Closed: any other read of a model must be classified by the read census (obs_slots.toml /
+# hidden.toml) as a slot, presentation or hidden; one the census says a Read or Scope atom
+# carries must be listed here or in [scopes] (census_rules.rs, Lowering::read).
+
+# Enum types whose constants are filters of a read (CardType.Attack in a hand query).
+filter_enums = ["CardType", "PileType", "CardKeyword", "CardTag", "PowerType", "CombatSide", "RewardType"]
+
+# Closed: a constant of an enum in neither filter_enums nor here is a build error. Each entry
+# says where the constant's meaning is observed instead (G: paths are the original game's code).
+[ignored_enums]
+GameMode = "the native run contract is Standard; mode tests are static Read atoms, not a new supported mode or an observation of hidden state"
+TargetType = "the model's declared target (card/potion constructor): Card.target_type; effect targeting is Scope atoms"
+CardRarity = "declared rarity (constructor) and card-generation arguments: Card.rarity; generation is a Command atom"
+ValueProp = "damage/block source flags passed to DamageCmd/CreatureCmd: their Command atoms; ValueProp tests are Read atoms"
+AscensionLevel = "AscensionHelper.GetValueIfAscension arguments: Global.ascension selects the value the model's dynamic vars show"
+RelicRarity = "declared rarity and relic-generation arguments: Relic.rarity; generation is a Command atom"
+PowerStackType = "static stacking declaration of a power: a function of the Power.model token"
+StaticHoverTip = "tooltip presentation"
+RelicStatus = "relic glow/active status the relic sets: Relic.Used"
+RoomType = "room type comparisons: Global.room_type"
+DamageSfxType = "hit sound presentation"
+PotionRarity = "declared rarity and potion-generation arguments: Potion.rarity; generation is a Command atom"
+PotionUsage = "static usage declaration of a potion: a function of the Potion.model token"
+BadgeRarity = "end-of-run badges (Models/Badges), outside decisions"
+MoveRepeatType = "monster move-selection rules (MoveState): the chosen move is the Intent rows, future choices are hidden"
+CardCreationFlags = "options of a card-generation command (CardCreationOptions): the Command atom"
+RiderEffect = "MadScience's chosen rider, card-local state: the card's Modifier rows (obs_slots ^Models.Cards rule)"
+CardMultiplayerConstraint = "static multiplayer-only declaration of a card: Card.model; participation is Global.participating_seats"
+CardPilePosition = "where a CardPileCmd inserts a card (Top/Bottom/Random): an argument of that Command atom"
+CardPreviewStyle = "card preview layout presentation"
+EncounterTag = "static tags of an encounter (Models/Encounters): a function of its monsters' Creature.model tokens"
+VfxColor = "visual effect presentation"
+ArchitectAttackers = "The Architect event's attack animation choice: presentation"
+PowerInstanceType = "static instancing declaration of a power: a function of the Power.model token"
+CardCreationSource = "source tag of a card-generation command: the Command atom"
+GoldLossType = "spent/stolen tag of PlayerCmd.LoseGold: the Command atom"
+ShakeStrength = "screen shake presentation"
+CardRarityOddsType = "rarity odds table of a card-generation command: the Command atom"
+CostModifiers = "which cost modifiers a cost query includes: the Read atom CardEnergyCost.GetWithModifiers()"
+VfxDuration = "visual effect presentation"
+ArmSide = "animation presentation"
+Direction = "animation presentation"
+Achievement = "achievement unlocks, outside decisions"
+ShakeDuration = "screen shake presentation"
+MapPointType = "map point type comparisons: MapNode.point_type"
+CharacterGender = "localization grammar"
+EnchantmentStatus = "enchantment enabled/disabled state: Modifier.amount (obs_slots EnchantmentModel.Status)"
+PitchVariance = "sound presentation"
+OrbEvokeType = "static evoke declaration of a card (Dualcast, MultiCast): Card.model; the evoke is an OrbCmd Command atom"
+FastModeType = "game speed setting, presentation"
+VfxPosition = "visual effect presentation"
+AutoPlayType = "auto-play mode argument of CardCmd.AutoPlay: the Command atom"
+EventLayoutType = "event screen layout presentation"
+AncientDialogueSpeaker = "dialogue presentation"
+SmokePuffColor = "visual effect presentation"
+SerializationCondition = "save-file serialization, outside decisions"
+KeywordSources = "which keyword sources a keyword query includes: the CardKeyword filter of the CardModel.Keywords Read atom"
+CardPreviewMode = "card preview presentation"
+SecondaryEnemyType = "an encounter's monster generation choice: the spawned monsters are Creature rows"
+HpDisplay = "HP bar display mode: presentation; the HP itself is Creature.hp"
+ModifyDamageHookType = "which damage hooks a damage calculation applies: part of the DamageCmd Command atom"
+RumbleStyle = "controller rumble presentation"
+PostAlternateCardRewardAction = "PaelsWing's alternative card-reward action: its Modifies(Reward) link"
+
+# Game PileType members a pile read names, lowered to our PileKind (Reads Pile:<kind> links).
+# The game's master deck is our PileKind::None (deck rows and the deck PileSummary, summary.rs).
+[piles]
+Hand = "Hand"
+Draw = "Draw"
+Discard = "Discard"
+Exhaust = "Exhaust"
+Play = "Play"
+Deck = "None"
+[ignored_piles]
+None = "PileType.None marks a card outside every pile (G:Models/Cards/SovereignBlade.cs compares CardPile.Type to it), not a pile the model reads"
+
+# Scope atoms (§2.1) from reads/builders.
+[scopes]
+"ICombatState.HittableEnemies" = "Hittable"
+"ICombatState.Enemies" = "Opponents"
+"ICombatState.GetOpponentsOf()" = "Opponents"
+"ICombatState.GetTeammatesOf()" = "Teammates"
+"ICombatState.Allies" = "Allies"
+"AttackCommand.TargetingAllOpponents()" = "AllOpponents"
+"AttackCommand.TargetingRandomOpponents()" = "RandomOpponent"
+"AttackCommand.Targeting()" = "Target"
+"CardPlay.Target" = "Target"
+"Player.Osty" = "Pet"
+"Creature.Pets" = "Pet"
+"AttackCommand.FromOsty()" = "Pet"
+
+# Modifies (§2.3): hook overrides whose argument is a reward row kind (RewardKind names).
+[modifies]
+ModifyGoldGained = "Gold"
+TryModifyCardRewardOptions = "Card"
+ModifyCardRewardCreationOptions = "Card"
+TryModifyCardBeingAddedToDeck = "Card"
+ModifyRewards = "*"
+
+# Ids whose simulator name differs from their C# class beyond the "Card"/"Power" suffix.
+[aliases]
+"CardId.SlothStatus" = "Cards.Sloth"
+"MonsterKind.DenseVegetationWriggler" = "Monsters.Wriggler"
+# Engine token rename is owned by D; preserve its ordinal while binding the new DLL model.
+"PowerId.Ambergris" = "Powers.ExtraTurnPower"
+
+# Ids of our tables that have no model class of their own in the capture (file search over
+# Models/** of 0861BFA1 finds none); they get no descriptor atoms or links.
+[unclassed]
+"CardId.Pain" = "no class in this capture"
+"CardId.Parasite" = "no class in this capture"
+"CardId.FollowThrough" = "no class in this capture"
+"CardId.Grapple" = "no class in this capture"
+"CardId.Generic" = "simulator placeholder, not a game card"
+"CardId.RapidShot" = "0.113.1 id kept for 0.113.1 artifacts; 0.114.0 has no class (SharedMigrationHelper maps saves to TwinShot)"
+"PowerId.Generic" = "simulator placeholder, not a game power"
+"PowerId.Grapple" = "no class in this capture"
+"PowerId.GrapplePower" = "no class in this capture"
+"PowerId.DoorRevival" = "no class in this capture"
+"PowerId.Metallicize" = "no class in this capture"
+"PowerId.Electrodynamics" = "no class in this capture"
+"PowerId.DiamondDiadem" = "simulator counter for Relics.DiamondDiadem; the relic row carries its descriptors"
+"PowerId.BladeOfInk" = "simulator counter for Cards.BladeOfInk; the card row carries its descriptors"
+"PowerId.DrumOfBattle" = "simulator counter for Cards.DrumOfBattle; the card row carries its descriptors"
+"PowerId.Outbreak" = "simulator counter for Cards.Outbreak; the card row carries its descriptors"
+"PowerId.Free" = "simulator merge of Powers.Free{Attack,Skill,Power}Power, which are classed separately"
+"PowerId.Entangled" = "simulator power for Afflictions.Entangled; the affliction carries its descriptors"
+"RelicId.PureWater" = "no class in this capture"
+"MonsterKind.Door" = "no class in this capture"
+"MonsterKind.Doormaker" = "no class in this capture"
+"MonsterKind.RoyalGuard" = "no class in this capture"
+"EnchantmentId.Favored" = "no class in this capture"

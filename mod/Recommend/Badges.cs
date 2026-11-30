@@ -106,27 +106,33 @@ static class Badges
 #if DEBUG
     static readonly List<object> onScreen = new();
 #endif
-    static bool frameHooked;
-
+    /// <summary>The badges' lifetime is Recommendations': their frame hook and events start with it, and turning it
+    /// off removes them and every attached badge.</summary>
     internal static void Subscribe()
     {
         AiAdvisor.Changed += MarkAllDirty;
         RecommendationSettings.ShowRecommendationsChanged += MarkAllDirty;
         RecommendationSettings.BadgeVisibilityChanged += MarkAllDirty;
         UiText.LanguageChanged += MarkAllDirty;
+        ModFrame.Add(Frame);
     }
+    internal static void Unsubscribe()
+    {
+        ModFrame.Remove(Frame);
+        AiAdvisor.Changed -= MarkAllDirty;
+        RecommendationSettings.ShowRecommendationsChanged -= MarkAllDirty;
+        RecommendationSettings.BadgeVisibilityChanged -= MarkAllDirty;
+        UiText.LanguageChanged -= MarkAllDirty;
+        foreach (var badge in badges) badge.Disable();
+        badges.Clear();
+        byHost.Clear();
+    }
+    internal static int Attached => badges.Count;
 
     static void MarkAllDirty() => UiGuard.Run("badge refresh", () =>
     {
         foreach (var badge in badges) badge.MarkDirty();
     });
-
-    internal static void HookFrame()
-    {
-        if (frameHooked || Engine.GetMainLoop() is not SceneTree tree) return;
-        frameHooked = true;
-        tree.ProcessFrame += Frame;
-    }
 
     /// <summary>
     /// Main thread. Shows <paramref name="option"/>'s advice beside <paramref name="host"/>;
@@ -147,7 +153,6 @@ static class Badges
                 badges.Add(badge);
             }
             badge.Configure(option, alternate, rect, side, context, compact, category, cell, avoid);
-            HookFrame();
         });
     }
 

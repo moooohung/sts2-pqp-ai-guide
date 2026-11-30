@@ -12,7 +12,8 @@ pub(crate) enum Lifecycle {
     ChangedLate(KRef, PileKind),
     TransformedFrom(KRef),
     TransformedTo(KRef),
-    Generated(KRef, Option<crate::card::CId>),
+    /// Card, creator, upgrade level and whether it is enchanted at the hook.
+    Generated(KRef, Option<crate::card::CId>, i32, bool),
 }
 
 #[cfg(test)]
@@ -35,7 +36,7 @@ mod tests {
         c.add_generated_card(k, PileKind::Draw, PilePos::Bottom, true);
         assert_eq!(c.hist.card_lifecycle, vec![
             Lifecycle::Changed(k, PileKind::None), Lifecycle::ChangedLate(k, PileKind::None),
-            Lifecycle::Generated(k, Some(0))]);
+            Lifecycle::Generated(k, Some(0), 0, false)]);
         c.hist.card_lifecycle.clear();
         c.move_card_to_pile(k, PileKind::Draw, PilePos::Top);
         assert!(c.hist.card_lifecycle.is_empty());
@@ -68,7 +69,7 @@ mod tests {
             Lifecycle::Changed(new, PileKind::Draw),
             Lifecycle::ChangedLate(new, PileKind::Draw),
             Lifecycle::TransformedFrom(old), Lifecycle::TransformedTo(new),
-            Lifecycle::Generated(new, Some(0))]);
+            Lifecycle::Generated(new, Some(0), 0, false)]);
         assert_eq!(c.cr(0).block, 3);
         assert_eq!(c.power_amount(0, PowerId::Strength), 2);
         assert_eq!(c.hist.generated_combat, 2);
@@ -92,7 +93,7 @@ mod tests {
             Lifecycle::TransformedFrom(first), Lifecycle::TransformedTo(new_first),
             Lifecycle::Changed(new_second, PileKind::Hand), Lifecycle::ChangedLate(new_second, PileKind::Hand),
             Lifecycle::TransformedFrom(second), Lifecycle::TransformedTo(new_second),
-            Lifecycle::Generated(new_first, Some(0)), Lifecycle::Generated(new_second, Some(0))]);
+            Lifecycle::Generated(new_first, Some(0), 0, false), Lifecycle::Generated(new_second, Some(0), 0, false)]);
         assert_eq!(c.cr(0).block, 6 + 3 + 3);
         assert_eq!(c.power_amount(0, PowerId::Strength), 4);
         assert_eq!(c.players[0].hand.as_slice(), &[new_second, new_first]);
@@ -179,6 +180,7 @@ impl Combat {
     /// only update VFX/music. Relic overrides and Hoarder act only on Deck adds,
     /// which belong to the run layer, not these combat piles.
     pub fn fire_after_card_changed_piles(&mut self, card: KRef, old_pile: PileKind, cloned_by: Option<CloneSource>) {
+        if self.card_pile(card) != PileKind::None { self.shoot_card_entered_combat_pile(card); }
         self.record_card_move(card,old_pile);
         let ev = Ev::PileChanged { card, old_pile, cloned_by };
         #[cfg(test)]

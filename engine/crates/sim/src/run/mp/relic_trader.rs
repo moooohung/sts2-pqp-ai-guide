@@ -11,7 +11,10 @@ impl MpRun {
         if owned.is_empty() {
             event.options.push(EventOption::new("proceed", "Proceed", ""));
         } else {
-            for _ in 0..3 { event.relics.push(self.pull_event_relic_from_front(seat)?); }
+            for _ in 0..3 {
+                let relic = self.pull_relic_with_event_rng(seat, event);
+                event.relics.push(relic);
+            }
             for (i, (&index, option)) in owned.iter().zip(["trade_0", "trade_1", "trade_2"]).enumerate() {
                 event.ints[i] = index as i32;
                 event.options.push(EventOption::new(option, "Trade Relic", ""));
@@ -36,7 +39,7 @@ impl MpRun {
             self.attach_event_relic(seat, id)?;
             self.record_relic_seen(seat, id);
         }
-        self.finish_event_seat(seat);
+        self.finish_event(seat, event);
         Ok(())
     }
 }
@@ -58,7 +61,14 @@ mod tests {
         let counter = run.roster.player(1).unwrap().rngs.rewards.counter;
         run.begin_generic_event(crate::identity::EventId::RelicTrader).unwrap();
         assert_eq!(run.event_options(42, 1).unwrap(), vec!["trade_0"]);
-        assert_eq!(run.roster.player(1).unwrap().rngs.rewards.counter, counter + 3);
+        // RelicTrader.cs:65 (0.113.0) rolls each rarity on the event's Rng,
+        // leaving the owner's Rewards stream untouched.
+        assert_eq!(run.roster.player(1).unwrap().rngs.rewards.counter, counter);
+        let mut event_rng = crate::rng::Rng::new(run.world.run.rngs.seed.wrapping_add(1)
+            .wrapping_add(crate::rng::deterministic_hash64("RELIC_TRADER")));
+        event_rng.shuffle(&mut [0usize]);
+        for _ in 0..3 { event_rng.next_float(1.0); }
+        assert_eq!(run.events[1].as_ref().unwrap().rng.counter, event_rng.counter);
         let offered = run.events[1].as_ref().unwrap().relics[0];
         run.choose_event_option(42, 1, 0).unwrap();
         let p = run.roster.player(1).unwrap();

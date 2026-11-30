@@ -18,9 +18,11 @@ pub mod digest;
 // relic fire: core/hooks.py:781
 pub mod extra_turn;
 pub mod flow;
+pub mod fool;
 pub mod piles;
 pub mod hooks;
 pub mod identity;
+pub mod game_builds;
 pub mod monster;
 pub mod multiplayer;
 pub mod obs;

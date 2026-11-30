@@ -8,7 +8,7 @@ impl MpRun {
         self.add_event_card(seat, CardId::Decay)?;
         let cards = self.enchantable_event_cards(seat, "SoulsPower", None);
         if cards.is_empty() {
-            self.finish_event_seat(seat);
+            self.finish_event(seat, event);
         } else {
             self.events[seat] = Some(event);
             self.begin_event_card_modal(seat, cards, 1, 1, false,

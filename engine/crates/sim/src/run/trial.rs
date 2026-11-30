@@ -17,7 +17,8 @@ impl RunManager {
             Outcome::MerchantGuilty => {
                 self.add_card_to_deck(CardId::Regret)?;
                 for _ in 0..2 {
-                    let relic = self.pull_player_relic(None, false);
+                    let rarity = crate::run::events::relic_rarity(&mut event.rng);
+                    let relic = self.pull_player_relic(Some(rarity), false);
                     self.obtain_event_relic(relic)?;
                 }
             }

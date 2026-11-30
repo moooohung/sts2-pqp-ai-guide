@@ -43,24 +43,25 @@ fn reviewer_bookmark_normal_end_turn_rng_pick_whole_hand_and_until_played_expiry
 }
 
 #[test]
-fn reviewer_scarf_real_fifth_play_uses_free_energy_and_star_costs() {
+fn reviewer_scarf_real_sixth_play_uses_free_energy_and_star_costs() {
+    // BrilliantScarf.cs (0.113.0): CardsVar(6), free while CardsPlayedThisTurn == 5.
     for owner in 0..4 {
         let mut c = setup(owner, RelicId::BrilliantScarf);
-        c.players[owner].energy = 4;
+        c.players[owner].energy = 5;
         c.gain_stars(owner, 5);
-        for _ in 0..4 {
+        for _ in 0..5 {
             let k = c.new_card(owner, CardId::DefendIronclad, false).unwrap();
             c.players[owner].hand.push(k);
             assert!(c.play_card(owner, 0, None));
         }
-        let fifth = c.new_card(owner, CardId::DefendIronclad, false).unwrap();
-        c.cards[fifth as usize].set_energy_cost(3, crate::card::CostExpiry::Combat, false);
-        c.cards[fifth as usize].star_cost = 2;
-        c.players[owner].hand.push(fifth);
+        let sixth = c.new_card(owner, CardId::DefendIronclad, false).unwrap();
+        c.cards[sixth as usize].set_energy_cost(3, crate::card::CostExpiry::Combat, false);
+        c.cards[sixth as usize].star_cost = 2;
+        c.players[owner].hand.push(sixth);
         assert!(c.play_card(owner, 0, None), "{:?}", c.fault);
         assert_eq!(c.players[owner].energy, 0);
         assert_eq!(c.players[owner].stars, 5);
-        assert_eq!(c.run.relics[0].counter, 5);
+        assert_eq!(c.run.relics[0].counter, 6);
         assert!(c.fault.is_none(), "{:?}", c.fault);
     }
 }

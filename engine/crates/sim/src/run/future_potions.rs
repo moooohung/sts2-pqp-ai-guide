@@ -135,6 +135,7 @@ mod tests {
                 _ => CardRarity::Rare,
             }));
             assert_eq!(cards.iter().map(|c| c.id).collect::<std::collections::HashSet<_>>().len(), 3);
+            run.open_reward(0).unwrap();
             run.skip_card_reward().unwrap();
             assert_eq!(run.phase, RunPhase::MapChoice);
         }

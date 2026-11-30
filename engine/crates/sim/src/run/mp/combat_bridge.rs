@@ -59,6 +59,7 @@ impl MpRoster {
         shared.rngs.rewards = p0.rngs.rewards.clone();
         shared.rngs.shops = p0.rngs.shops.clone();
         shared.rngs.transformations = p0.rngs.transformations.clone();
+        shared.rngs.non_combat_generation = p0.rngs.non_combat_generation.clone();
         shared.room_type = room;
         let encounter_seed = shared.rngs.seed.wrapping_add(shared.total_floor as u64)
             .wrapping_add(crate::rng::deterministic_hash64(encounter.name()));
@@ -72,7 +73,10 @@ impl MpRoster {
             c.players[owner].character = Some(p.character);
             c.set_character_pool(owner, p.character)?;
             c.players[owner].gold = Some(p.gold);
-            if seat>0{c.players[owner].rewards_rng=Some(p.rngs.rewards.clone());}
+            if seat>0{
+                c.players[owner].rewards_rng=Some(p.rngs.rewards.clone());
+                c.players[owner].non_combat_generation_rng=Some(p.rngs.non_combat_generation.clone());
+            }
             c.player_damage_dealt[seat] = p.extra_fields.damage_dealt;
             c.player_debuffs_applied[seat] = p.extra_fields.debuffs_applied;
             if seat > 0 { c.players[owner].potions = Some(p.potions.clone()); }
@@ -121,6 +125,8 @@ impl MpRoster {
             p.paels_tooth_cards=c.run.paels_tooth_cards.iter().filter(|card|card.owner==owner).cloned().collect();
             if seat>0{
                 p.rngs.rewards=c.players[owner].rewards_rng.clone().ok_or("multiplayer owner rewards RNG missing")?;
+                p.rngs.non_combat_generation=c.players[owner].non_combat_generation_rng.clone()
+                    .ok_or("multiplayer owner NonCombatGeneration RNG missing")?;
             }
             p.relics = c.run.relics.iter().filter(|r| r.owner == owner).cloned().collect();
         }
@@ -128,6 +134,7 @@ impl MpRoster {
         p0.rngs.rewards = c.run.rngs.rewards.clone();
         p0.rngs.shops = c.run.rngs.shops.clone();
         p0.rngs.transformations = c.run.rngs.transformations.clone();
+        p0.rngs.non_combat_generation = c.run.rngs.non_combat_generation.clone();
         self.next_card_id = c.run.next_card_id;
         Ok(c.run)
     }
@@ -143,6 +150,31 @@ mod prepared_inventory_tests {
             let net=run.roster.player(seat).unwrap().net_id;
             let index=run.event_options(net,seat).unwrap().iter().position(|&id|id==option).unwrap();
             run.choose_event_option(net,seat,index).unwrap();
+        }
+    }
+
+    #[test]
+    fn every_owner_non_combat_generation_stream_enters_and_leaves_combat() {
+        // PlayerRngSet.NonCombatGeneration (0.113.0) is per player: seat 0 via
+        // the RunCtx projection, other seats via their combat player state.
+        let specs:Vec<_>=(0..3).map(|seat|PlayerSpec{net_id:100+seat as u64,character:Character::Ironclad}).collect();
+        let mut run=MpRun::new("73003",&specs,0).unwrap();
+        run.roster.player_mut(2).unwrap().rngs.non_combat_generation.next_bool();
+        run.enter_monster().unwrap();
+        let mut c=run.combat().unwrap().clone();
+        assert_eq!(c.run.rngs.non_combat_generation,run.roster.player(0).unwrap().rngs.non_combat_generation);
+        for seat in 1..3usize {
+            assert_eq!(c.players[seat as u8].non_combat_generation_rng.as_ref(),
+                Some(&run.roster.player(seat).unwrap().rngs.non_combat_generation));
+        }
+        c.run.rngs.non_combat_generation.next_bool();
+        c.players[2].non_combat_generation_rng.as_mut().unwrap().next_bool();
+        let expected=[c.run.rngs.non_combat_generation.clone(),
+            c.players[1].non_combat_generation_rng.clone().unwrap(),c.players[2].non_combat_generation_rng.clone().unwrap()];
+        c.is_over=true;
+        run.roster.leave_combat(c).unwrap();
+        for seat in 0..3 {
+            assert_eq!(run.roster.player(seat).unwrap().rngs.non_combat_generation,expected[seat]);
         }
     }
 

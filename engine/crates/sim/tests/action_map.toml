@@ -1,0 +1,302 @@
+# OBS_FINAL_DESIGN §3.2: every player-initiated entry point of the original game
+# (tests/data/action_census.json) -> the sim commands that offer it.
+#   sim          RunActionKind::X (solo RunManager), Command::X / SoloCommand::X
+#                (native_obs binding, MP and solo), TeamAction::X (native_obs team encoder)
+#   action_kind  schema.json action kind the policy samples
+#   not_a_choice the entry point is not a policy decision (why)
+#   gap          the game choice is missing everywhere; with follow_up
+#   mp_gap / solo_gap  mapped, but missing in multiplayer / solo; with follow_up
+# Checked by tests/action_census.rs::every_player_entry_point_is_a_sim_command.
+
+# ---- Multiplayer GameAction subclasses (G:GameActions/*.cs) ----
+["GameAction:PlayCardAction"]
+sim = ["RunActionKind::PlayCard", "Command::MpPlayCard"]
+action_kind = "PlayCard"
+
+["GameAction:EndPlayerTurnAction"]
+sim = ["RunActionKind::EndTurn", "Command::MpEndTurn"]
+action_kind = "EndTurn"
+
+["GameAction:UndoEndPlayerTurnAction"]
+sim = ["TeamAction::UnendTurn"]
+action_kind = "UnendTurn"
+
+["GameAction:UsePotionAction"]
+sim = ["RunActionKind::UsePotion", "Command::MpUsePotion"]
+action_kind = "UsePotion"
+
+["GameAction:DiscardPotionGameAction"]
+sim = ["RunActionKind::DiscardPotion", "Command::MpDiscardPotion"]
+action_kind = "DiscardPotion"
+
+["GameAction:PickRelicAction"]
+sim = ["Command::MpVoteTreasure"]
+action_kind = "TreasureVote"
+
+["GameAction:MoveToMapCoordAction"]
+sim = ["RunActionKind::Move", "Command::MpMove"]
+action_kind = "Move"
+
+["GameAction:VoteForMapCoordAction"]
+sim = ["Command::MpMove"]
+action_kind = "Move"
+
+["GameAction:ReadyToBeginEnemyTurnAction"]
+sim = ["Command::MpReadyForEnemyTurn"]
+action_kind = "ReadyForEnemyTurn"
+
+["GameAction:VoteToMoveToNextActAction"]
+not_a_choice = "ActChangeSynchronizer: the only button after the act boss rewards; the sim advances the act once every seat has finished its rewards"
+
+["GameAction:GenericHookGameAction"]
+not_a_choice = "built only by ActionQueueSynchronizer from hook messages (model hooks), never from player input"
+
+# ---- Reward buttons (NRewardButton -> Reward.OnSelect) ----
+["Reward:GoldReward"]
+sim = ["RunActionKind::Collect", "SoloCommand::CollectGold", "Command::MpTakeGold"]
+action_kind = "Collect"
+
+["Reward:CardReward"]
+# The room's CardReward and CombatRoom.ExtraRewards CardRewards: NRewardButton opens the
+# card screen (CardReward.OnSelect, CardReward.cs:155-164), where a card is picked.
+sim = ["RunActionKind::OpenReward", "RunActionKind::PickCard", "Command::MpOpenCardReward",
+    "Command::MpOpenExtraCardReward", "Command::MpTakeCard"]
+action_kind = "PickCard"
+
+["Reward:PotionReward"]
+sim = ["RunActionKind::PickPotion", "Command::MpTakePotion", "Command::MpTakeExtraPotion"]
+action_kind = "PickPotion"
+
+["Reward:RelicReward"]
+sim = ["RunActionKind::PickRelicReward", "Command::MpTakeExtraRelic"]
+action_kind = "PickRelicReward"
+
+["Reward:SpecialCardReward"]
+sim = ["RunActionKind::PickSpecialCard", "Command::MpTakeSpecialCard"]
+action_kind = "PickSpecialCard"
+
+["Reward:CardRemovalReward"]
+# OnSelect -> DoUnsyncedCardRemoval: a cancelable NDeckCardSelectScreen of one card
+# (RewardSynchronizer.cs:318-331): the card click opens the preview (confirm / cancel), Close leaves.
+sim = ["RunActionKind::OpenReward", "RunActionKind::Choose", "Command::MpOpenCardRemoval", "Command::ToggleSelection",
+    "Command::MpTakeCardRemoval", "Command::CancelSelectionPreview", "Command::MpCancelCardRemoval"]
+action_kind = "Choose"
+
+["Reward:LinkedRewardSet"]
+not_a_choice = "never constructed by the game: no `new LinkedRewardSet` in Core"
+
+# ---- Card reward screen alternatives (CardRewardAlternative.Generate + hooks) ----
+["CardRewardAlternative:Skip"]
+sim = ["RunActionKind::Skip", "Command::MpSkipCardScreen"]
+action_kind = "Skip"
+
+["CardRewardAlternative:REROLL"]
+# Driftwood.TryModifyRewardsLate sets CanReroll on the set's CardRewards; MP combat card
+# screens (room + extras) offer Command::MpRerollCardReward, the crystal sphere its own.
+sim = ["RunActionKind::RerollCardReward", "SoloCommand::RerollCardReward", "Command::MpRerollCardReward"]
+action_kind = "RerollCardReward"
+mp_gap = "event CardRewards offered through RewardsCmd.OfferCustom (MpRun event_card_reward_queues: events.rs, philosophers.rs, trial.rs) also get Driftwood's CanReroll in the game; their per-event reroll options are not retained, so they offer no REROLL"
+follow_up = "retain each MP event CardReward's CardCreationOptions and offer Command::MpRerollCardReward on the event card screen"
+
+["CardRewardAlternative:SACRIFICE"]
+# PaelsWing.TryModifyCardRewardAlternatives: on every owner card screen (rewards screen and
+# event card rewards), EndSelectionAndCompleteReward.
+sim = ["RunActionKind::SacrificeCardReward", "SoloCommand::SacrificeCardReward", "Command::MpSacrificeCardReward"]
+action_kind = "SacrificeCardReward"
+
+# ---- Rest site buttons (NRestSiteButton -> RestSiteOption.OnSelect) ----
+["RestSiteOption:HealRestSiteOption"]
+sim = ["RunActionKind::RestOption", "Command::MpRestOption"]
+action_kind = "RestOption"
+
+["RestSiteOption:SmithRestSiteOption"]
+sim = ["RunActionKind::RestOption", "Command::MpRestOption", "Command::MpRestSmith"]
+action_kind = "RestOption"
+
+["RestSiteOption:DigRestSiteOption"]
+sim = ["RunActionKind::RestOption", "Command::MpRestOption"]
+action_kind = "RestOption"
+
+["RestSiteOption:LiftRestSiteOption"]
+sim = ["RunActionKind::RestOption", "Command::MpRestOption"]
+action_kind = "RestOption"
+
+["RestSiteOption:CookRestSiteOption"]
+# OnSelect: FromDeckForRemoval of exactly 2 (Cancelable): MP toggles the cards
+# (Command::ToggleSelection); the second opens the preview, confirmed by Command::MpRestCookCards
+# or cancelled by Command::CancelSelectionPreview; Close is MpRestCookCards with no cards.
+sim = ["RunActionKind::RestOption", "Command::MpRestOption", "Command::ToggleSelection", "Command::MpRestCookCards",
+    "Command::CancelSelectionPreview"]
+action_kind = "RestOption"
+
+["RestSiteOption:CloneRestSiteOption"]
+sim = ["RunActionKind::RestOption", "Command::MpRestOption"]
+action_kind = "RestOption"
+
+["RestSiteOption:KindleRestSiteOption"]
+sim = ["RunActionKind::RestOption", "Command::MpRestOption"]
+action_kind = "RestOption"
+
+["RestSiteOption:HatchRestSiteOption"]
+sim = ["RunActionKind::RestOption", "Command::MpRestOption"]
+action_kind = "RestOption"
+
+["RestSiteOption:MendRestSiteOption"]
+sim = ["Command::MpRestOption", "Command::MpRestMend"]
+action_kind = "RestOption"
+
+# ---- Selection prompts a player answers (CardSelectCmd / RelicSelectCmd) ----
+["Selection:CardSelectCmd.FromChooseABundleScreen"]
+sim = ["RunActionKind::PickCardBundle", "Command::MpScrollBoxBundle"]
+action_kind = "PickCardBundle"
+
+["Selection:CardSelectCmd.FromChooseACardScreen"]
+sim = ["RunActionKind::Choose", "Command::MpResolveCombatChoice", "Command::MpEventCards"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromCombatPile"]
+sim = ["RunActionKind::Choose", "RunActionKind::ConfirmChoice", "Command::MpResolveCombatChoice", "Command::ToggleSelection"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromHand"]
+sim = ["RunActionKind::Choose", "RunActionKind::ConfirmChoice", "Command::MpResolveCombatChoice", "Command::ToggleSelection"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromHandForDiscard"]
+sim = ["RunActionKind::Choose", "RunActionKind::ConfirmChoice", "Command::MpResolveCombatChoice", "Command::ToggleSelection"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromHandForUpgrade"]
+sim = ["RunActionKind::Choose", "Command::MpResolveCombatChoice"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromDeckForUpgrade"]
+sim = ["RunActionKind::Choose", "RunActionKind::ConfirmChoice", "Command::ToggleSelection", "Command::MpEventCards"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromDeckForTransformation"]
+sim = ["RunActionKind::Choose", "RunActionKind::ConfirmChoice", "Command::ToggleSelection", "Command::MpEventCards"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromDeckForEnchantment"]
+sim = ["RunActionKind::Choose", "RunActionKind::ConfirmChoice", "Command::ToggleSelection", "Command::MpEventCards"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromDeckForRemoval"]
+sim = ["RunActionKind::Choose", "RunActionKind::RemoveCard", "Command::ToggleSelection", "Command::MpMerchant"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromDeckGeneric"]
+sim = ["RunActionKind::Choose", "RunActionKind::ConfirmChoice", "Command::ToggleSelection", "Command::MpEventCards"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromSimpleGrid"]
+sim = ["RunActionKind::Choose", "RunActionKind::ConfirmChoice", "Command::ToggleSelection", "Command::MpEventCards"]
+action_kind = "Choose"
+
+["Selection:CardSelectCmd.FromSimpleGridForRewards"]
+sim = ["RunActionKind::Choose", "RunActionKind::ConfirmChoice", "Command::ToggleSelection"]
+action_kind = "Choose"
+
+["Selection:RelicSelectCmd.FromChooseARelicScreen"]
+sim = ["RunActionKind::EventChoice", "Command::MpEventOption"]
+action_kind = "EventChoice"
+
+# ---- Godot UI handlers that reach a synchronized choice ----
+["UiHandler:NCardPlay.TryPlayCard"]
+sim = ["RunActionKind::PlayCard", "Command::MpPlayCard"]
+action_kind = "PlayCard"
+
+["UiHandler:NEndTurnButton.CallReleaseLogic"]
+sim = ["RunActionKind::EndTurn", "Command::MpEndTurn", "TeamAction::UnendTurn"]
+action_kind = "EndTurn"
+
+["UiHandler:NEndTurnButton.SecretEndTurnLogicViaFtue"]
+not_a_choice = "first-time-user tutorial shortcut for the same EndPlayerTurnAction"
+
+["UiHandler:NPotionHolder.UsePotion"]
+sim = ["RunActionKind::UsePotion", "Command::MpUsePotion"]
+action_kind = "UsePotion"
+
+["UiHandler:NPotionHolder.TargetNode"]
+sim = ["RunActionKind::UsePotion", "Command::MpUsePotion"]
+action_kind = "UsePotion"
+
+["UiHandler:NPotionPopup.OnDiscardButtonPressed"]
+sim = ["RunActionKind::DiscardPotion", "Command::MpDiscardPotion"]
+action_kind = "DiscardPotion"
+
+["UiHandler:NMapScreen.OnMapPointSelectedLocally"]
+sim = ["RunActionKind::Move", "Command::MpMove"]
+action_kind = "Move"
+
+["UiHandler:NEventRoom.OptionButtonClicked"]
+sim = ["RunActionKind::EventChoice", "SoloCommand::EventChoiceAt", "Command::MpEventOption", "Command::MpChooseNeow"]
+action_kind = "EventChoice"
+
+["UiHandler:NCrystalSphereScreen.OnCellClicked"]
+sim = ["SoloCommand::EventChoiceAt", "Command::MpEventOption"]
+action_kind = "EventChoice"
+
+["UiHandler:NCrystalSphereScreen.SetBigDivination"]
+sim = ["SoloCommand::EventChoiceAt", "Command::MpEventOption"]
+action_kind = "EventChoice"
+
+["UiHandler:NCrystalSphereScreen.SetSmallDivination"]
+sim = ["SoloCommand::EventChoiceAt", "Command::MpEventOption"]
+action_kind = "EventChoice"
+
+["UiHandler:NCrystalSphereScreen.OnProceedButtonPressed"]
+not_a_choice = "the only button once the minigame has finished (OnMinigameFinished enables it)"
+
+["UiHandler:NCombatUi.ProceedWithoutRewards"]
+not_a_choice = "the only button after a combat that yields no rewards"
+
+["UiHandler:NMerchantCard.OnTryPurchase"]
+sim = ["RunActionKind::BuyCard", "Command::MpMerchant"]
+action_kind = "BuyCard"
+
+["UiHandler:NMerchantRelic.OnTryPurchase"]
+sim = ["RunActionKind::BuyRelic", "Command::MpMerchant"]
+action_kind = "BuyRelic"
+
+["UiHandler:NMerchantPotion.OnTryPurchase"]
+sim = ["RunActionKind::BuyPotion", "Command::MpMerchant"]
+action_kind = "BuyPotion"
+
+["UiHandler:NMerchantCardRemoval.OnTryPurchase"]
+sim = ["RunActionKind::RemoveCard", "Command::MpMerchant", "Command::MpBeginRemoval"]
+action_kind = "RemoveCard"
+
+["UiHandler:NRestSiteButton.SelectOption"]
+sim = ["RunActionKind::RestOption", "Command::MpRestOption"]
+action_kind = "RestOption"
+
+["UiHandler:NRewardButton.GetReward"]
+sim = ["RunActionKind::OpenReward", "RunActionKind::Collect", "Command::MpTakeGold", "Command::MpOpenCardReward"]
+action_kind = "OpenReward"
+
+["UiHandler:NRewardsScreen.OnProceedButtonPressed"]
+sim = ["RunActionKind::SkipRewards", "Command::MpProceedRewards"]
+action_kind = "SkipRewards"
+
+["UiHandler:NTreasureRoomRelicCollection.PickRelic"]
+# Solo: the relic holders appear only after the chest button (NTreasureRoom.OnChestButtonReleased ->
+# OpenChest, NTreasureRoom.cs:203-245), which is RunActionKind::OpenReward / SoloCommand::OpenTreasure.
+sim = ["RunActionKind::Collect", "Command::MpVoteTreasure", "RunActionKind::OpenReward", "SoloCommand::OpenTreasure"]
+action_kind = "TreasureVote"
+
+["UiHandler:NTreasureRoom.OnProceedButtonPressed"]
+# Solo: Skip while the relic is offered; once RelicPickingFinished the same button is Proceed
+# (NTreasureRoom.cs:249-255) -> RunActionKind::SkipRewards / SoloCommand::SkipRewards.
+sim = ["Command::MpVoteTreasure", "RunActionKind::SkipRelic", "SoloCommand::SkipTreasureRelic", "RunActionKind::SkipRewards", "SoloCommand::SkipRewards"]
+action_kind = "TreasureSkip"
+
+["UiHandler:NDevConsole.ProcessCommand"]
+not_a_choice = "developer console"
+
+["UiHandler:NDevConsole.ProcessNetCommand"]
+not_a_choice = "developer console"
+
+["UiHandler:NDevConsole._Input"]
+not_a_choice = "developer console"

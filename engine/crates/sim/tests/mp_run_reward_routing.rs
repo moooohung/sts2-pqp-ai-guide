@@ -14,7 +14,8 @@ fn offered(seats: usize) -> MpRun {
         gold: vec![10], potion: Some(PotionId::Firepotion), cards: Vec::new(),
         extra_cards: Vec::new(), card_removals: Vec::new(),
         extra_relics: Vec::new(), extra_potions: Vec::new(), special_cards: Vec::new(),
-        gold_taken: false, potion_taken: false, card_taken: false, completed: false,
+        gold_taken: 0, potion_taken: false, card_taken: false, completed: false,
+        ..PlayerRewards::default()
     }).collect());
     run
 }

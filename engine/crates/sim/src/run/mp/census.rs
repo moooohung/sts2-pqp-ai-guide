@@ -83,7 +83,7 @@ impl MpRun {
                                 if c.can_hit(enemy) {add(&mut menu,seat,"play",hand,Some(i));}
                             },
                             TargetType::AnyAlly=>for target in 0..c.players.len() {
-                                if c.cr(target as CId).is_alive() {add(&mut menu,seat,"play",hand,Some(target));}
+                                if c.selectable_ally(owner, target as CId) {add(&mut menu,seat,"play",hand,Some(target));}
                             },
                             _=>add(&mut menu,seat,"play",hand,None),
                         }
@@ -136,7 +136,8 @@ impl MpRun {
                     }
                     if !self.neow_finished(seat).unwrap_or(false) {for i in 0..3 {add(&mut menu,seat,"neow",i,None);}}
                 }
-                MpPhase::Map=>{
+                // A seat that proceeded from the rest site votes on its open map.
+                MpPhase::Map|MpPhase::RestSite if self.phase==MpPhase::Map||self.native_rest_proceeded(seat)=>{
                     if self.world.run.coord.is_none() {
                         add(&mut menu,seat,"vote",self.world.map.start as usize,None);continue;
                     }
@@ -173,18 +174,23 @@ impl MpRun {
                     for relic in self.card_reward_sacrifices(net,seat)?{add(&mut menu,seat,"card_sacrifice",relic,None);}
                     let r=&self.rewards.as_ref().ok_or("rewards not populated")?[seat];
                     if r.completed {continue;}
-                    add(&mut menu,seat,"finish_rewards",0,None);
-                    for (i,&taken) in r.card_removals.iter().enumerate() {
-                        if !taken {
-                            let cards=self.card_removal_reward_cards(net,seat,i)?;
-                            for j in 0..cards.len(){add(&mut menu,seat,"reward_remove",i,Some(j));}
-                        }
+                    if let Some(cards)=self.open_card_screen(seat) {
+                        add(&mut menu,seat,"card_screen_skip",0,None);
+                        if self.card_screen_reroll(seat).is_some(){add(&mut menu,seat,"card_reroll",0,None);}
+                        for i in 0..cards.len(){add(&mut menu,seat,"card",i,None);}
+                        continue;
                     }
-                    if !r.card_taken {for i in 0..r.cards.len(){add(&mut menu,seat,"card",i,None);}}
+                    if let Some(cards)=self.card_removal_screen(seat) {
+                        add(&mut menu,seat,"reward_remove",0,None);
+                        for &id in &cards{add(&mut menu,seat,"reward_remove",id as usize,Some(id as usize));}
+                        continue;
+                    }
+                    add(&mut menu,seat,"finish_rewards",0,None);
+                    if !r.card_taken&&!r.cards.is_empty(){add(&mut menu,seat,"open_card",0,None);}
+                    for (i,_) in r.unclaimed_gold(){add(&mut menu,seat,"gold",i,None);}
+                    for (i,&taken) in r.card_removals.iter().enumerate() {if !taken {add(&mut menu,seat,"open_removal",i,None);}}
                     if free && r.potion.is_some()&&!r.potion_taken {add(&mut menu,seat,"reward_potion",0,None);}
-                    for (i,cards) in r.extra_cards.iter().enumerate() {if let Some(cards)=cards {
-                        for j in 0..cards.len(){add(&mut menu,seat,"extra_card",i,Some(j));}
-                    }}
+                    for (i,cards) in r.extra_cards.iter().enumerate() {if cards.is_some() {add(&mut menu,seat,"open_extra_card",i,None);}}
                     for (i,relic) in r.extra_relics.iter().enumerate() {if relic.is_some(){add(&mut menu,seat,"extra_relic",i,None);}}
                     for (i,potion) in r.extra_potions.iter().enumerate(){if potion.is_some()&&free{add(&mut menu,seat,"extra_potion",i,None);}}
                     for i in 0..r.special_cards.len(){if let Some(index)=r.special_card_reward_index(i){add(&mut menu,seat,"special",index,None);}}
@@ -201,17 +207,16 @@ impl MpRun {
                     } else if let Some(cards)=self.rest_smith_choices(net,seat)? {
                         add(&mut menu,seat,"smith",0,None);for &id in cards{add(&mut menu,seat,"smith",id as usize,Some(id as usize));}
                     } else {
-                        let options=self.rest_options(net,seat)?;
-                        if !options.is_empty() {
-                            add(&mut menu,seat,"skip_rest",0,None);
-                            for (i,(_,enabled)) in options.iter().enumerate(){if *enabled{add(&mut menu,seat,"rest",i,None);}}
+                        if self.native_rest_proceed_available(seat){add(&mut menu,seat,"skip_rest",0,None);}
+                        if self.native_rest_menu_available(seat){
+                            for (i,(_,enabled)) in self.rest_options(net,seat)?.iter().enumerate(){if *enabled{add(&mut menu,seat,"rest",i,None);}}
                         }
                     }
                 }
                 MpPhase::Treasure=>{
                     if !self.treasure_opened[seat] {add(&mut menu,seat,"open",0,None);}
-                    if self.treasure_votes[seat].is_none() {
-                        add(&mut menu,seat,"treasure",0,None);
+                    else {
+                        if self.roster.players().len()==1 { add(&mut menu,seat,"treasure",0,None); }
                         for i in 0..self.treasure_relics.len(){add(&mut menu,seat,"treasure",i,Some(i));}
                     }
                 }
@@ -234,7 +239,7 @@ impl MpRun {
                     if let Some(potions)=&self.event_potion_rewards[seat] {
                         let hollow=self.world.current_room==Some("WHISPERING_HOLLOW");
                         if free {for (i,potion) in potions.iter().enumerate(){if potion.is_some(){add(&mut menu,seat,if hollow{"hollow_potion"}else{"event_potion"},i,None);}}}
-                        if potions.iter().all(Option::is_none){add(&mut menu,seat,if hollow{"hollow_finish"}else{"event_potion_finish"},0,None);}
+                        add(&mut menu,seat,if hollow{"hollow_finish"}else{"event_potion_finish"},0,None);
                         continue;
                     }
                     match self.world.current_room {
@@ -275,9 +280,12 @@ impl MpRun {
             "combat_choice"=>self.resolve_combat_choice(net,s,t),"discard"=>self.discard_potion(net,s,i),
             "buy"=>{let action=self.merchant_offers(net,s)?[i].action;self.merchant_purchase(net,s,action).map(|_|())},
             "merchant_pick"=>self.select_merchant_pickup(net,s,selected),"leave_shop"=>self.leave_shop(net,s),
-            "finish_rewards"=>self.take_gold_skip_remaining_rewards(net,s),"card"=>self.take_card_reward(net,s,i),
-            "reward_remove"=>self.take_card_removal_reward(net,s,i,t),
-            "reward_potion"=>self.take_potion_reward(net,s).map(|_|()),"extra_card"=>self.take_extra_card_reward(net,s,i,t.unwrap()),
+            "finish_rewards"=>self.proceed_rewards(net,s),"gold"=>self.take_gold_reward(net,s,i),"card"=>self.take_card_reward(net,s,i),
+            "open_card"=>self.open_card_reward(net,s),"card_screen_skip"=>self.skip_card_screen(net,s),
+            "card_reroll"=>self.reroll_card_reward(net,s),
+            "open_removal"=>self.open_card_removal_reward(net,s,i),
+            "reward_remove"=>self.select_card_removal_reward(net,s,t.map(|id|id as u32)),
+            "reward_potion"=>self.take_potion_reward(net,s).map(|_|()),"open_extra_card"=>self.open_extra_card_reward(net,s,i),
             "extra_relic"=>self.take_extra_relic_reward(net,s,i),"extra_potion"=>self.take_extra_potion_reward(net,s,i).map(|_|()),
             "special"=>self.take_special_card_reward(net,s,i),"rest_card"=>self.select_rest_card_reward(net,s,t),
             "rest_potion"=>self.select_rest_potion_reward(net,s,i!=0),"mend"=>self.select_rest_mend(net,s,t),

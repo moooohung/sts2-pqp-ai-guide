@@ -1,7 +1,7 @@
 use sts2_sim::{combat::Combat, relic::Relic, rng::Rng, run::{RunManager, RunOptions}, tables::{CardId, PotionId, PowerId, RelicId}};
 
 #[test]
-fn distilled_chaos_owner_awaits_autoplays_before_potion_hook_but_teammate_does_not() {
+fn distilled_chaos_awaits_owner_or_teammate_autoplays_before_potion_hook() {
     for seats in [1, 4] {
     for owner in 0..seats {
         for self_target in [true, false] {
@@ -29,7 +29,8 @@ fn distilled_chaos_owner_awaits_autoplays_before_potion_hook_but_teammate_does_n
             assert!(c.hist.played_combat.is_empty());
             assert_eq!(c.pending_choice.as_ref().unwrap().player, target);
             assert_eq!(c.fault, None);
-            assert_eq!(c.power_amount(owner, PowerId::ReptileTrinket), if self_target { 0 } else { 3 });
+            // PotionModel.OnUseWrapper awaits OnUse for either recipient.
+            assert_eq!(c.power_amount(owner, PowerId::ReptileTrinket), 0);
             assert!(c.resolve_pending_choice_for_player(target, Some(0)));
             assert_eq!(c.hist.played_combat.len(), 3);
             // StrikeIronclad deals 6. The owner's +3 Strength must arrive

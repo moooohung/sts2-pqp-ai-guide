@@ -52,6 +52,14 @@ impl MpRun {
         self.events.get(seat).and_then(Option::as_ref).map(|event| event.id).or(self.native_event)
     }
     pub fn native_event_finished(&self, seat: usize) -> bool { self.event_done.get(seat).copied().unwrap_or(true) }
+    /// NEventOptionButton displays the vote at its index among all buttons,
+    /// whereas the driver's vote is an index among this voter's enabled options.
+    pub fn native_event_vote_button(&self, seat: usize) -> Option<usize> {
+        let vote = (*self.shared_event_votes.get(seat)?)?;
+        let page = self.events.get(seat)?.as_ref()?;
+        page.options.iter().enumerate().filter(|(_, option)| option.enabled)
+            .nth(vote).map(|(index, _)| index)
+    }
     pub fn native_sphere_reward(&self, seat: usize, offer: usize) -> Option<crate::run::NativeRewardContent<'_>> {
         use super::crystal_sphere::SphereLoot;
         use crate::run::{EventParameter, NativeRewardContent as R};
@@ -62,7 +70,7 @@ impl MpRun {
             SphereLoot::Potion(p) => R::Potion(*p),
             SphereLoot::Relic(r) => R::Relic(*r),
             SphereLoot::Cards { cards, reroll, .. } => R::Cards {
-                cards, closed: false, reroll: *reroll, cards_picked: 0, rerolls_used: 0 },
+                cards, closed: false, reopenable: true, reroll: *reroll, cards_picked: 0, rerolls_used: 0 },
         })
     }
     pub fn native_event_parameters(&self, seat: usize, option: super::super::EventOptionIdentity,
@@ -113,14 +121,32 @@ impl MpRun {
     pub fn native_map_blocked(&self) -> bool {
         (0..self.roster.players().len()).any(|seat| self.owner_pickup_pending(seat))
     }
+    pub fn native_map_open(&self, seat: usize) -> bool {
+        match self.phase {
+            MpPhase::Map => !self.native_map_blocked(),
+            MpPhase::Shop => self.native_shop_proceeded(seat),
+            MpPhase::RestSite => self.native_rest_proceeded(seat),
+            MpPhase::Rewards => self.world.run.coord.is_some()
+                && self.rewards.as_ref().and_then(|rows| rows.get(seat)).is_some_and(|r| r.completed),
+            MpPhase::Event => self.world.current_room != Some("THE_ARCHITECT")
+                && self.native_event_finished(seat) && !self.owner_pickup_pending(seat),
+            _ => false,
+        }
+    }
     pub fn native_treasure_opened(&self, seat: usize) -> bool {
         self.treasure_opened.get(seat).copied().unwrap_or(false)
     }
     pub fn native_treasure_votes(&self) -> &[Option<Option<usize>>] { &self.treasure_votes }
-    /// Read-only counterpart of leave_shop's authenticated, shared-room barrier.
+    pub fn native_shop_proceeded(&self, seat: usize) -> bool {
+        self.shop_proceeded.get(seat).copied().unwrap_or(false)
+    }
+    /// The owner's open purchase or pickup covers their own Proceed button.
     pub fn native_can_leave_shop(&self, net_id: u64, seat: usize) -> bool {
         self.roster.actor(net_id, seat).is_ok() && self.phase == MpPhase::Shop
-            && self.merchant_pickups.iter().all(Option::is_none)
+            && !self.native_shop_proceeded(seat)
+            && self.merchant_pickups[seat].is_none()
+            && self.shops.get(seat).is_none_or(|shop| !shop.purchase_in_flight
+                && shop.parasol_next_entry.is_none() && !shop.parasol_removal)
     }
     /// The retained selector's accepted index sets, without executing its
     /// acquisition hooks, consuming RNG, or cloning/mutating the run.
@@ -161,8 +187,10 @@ impl MpRun {
                 price, on_sale: false, sold, enabled: available && !sold && player.gold >= price && player.potions.iter().any(Option::is_none)
                     && !player.relics.iter().any(|r| r.enabled && r.id == RelicId::Sozu) }
         });
-        let raw = if self.world.run.ascension >= 6 { 100 + 50 * player.extra_fields.card_shop_removals_used }
-            else { 75 + 25 * player.extra_fields.card_shop_removals_used };
+        // MerchantCardRemovalEntry.CalcCost runs only in its constructor
+        // (MerchantCardRemovalEntry.cs:30-39): a used entry keeps the cost it was bought at.
+        let removals = player.extra_fields.card_shop_removals_used - i32::from(state.removal_used);
+        let raw = if self.world.run.ascension >= 6 { 100 + 50 * removals } else { 75 + 25 * removals };
         let price = self.merchant_price(seat, raw);
         // C# removal menu is curses first, preserving deck order within each group.
         let removals = [true, false].into_iter().flat_map(move |curse| player.deck.iter().enumerate()

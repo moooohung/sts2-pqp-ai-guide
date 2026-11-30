@@ -4,7 +4,7 @@ use super::manager::RunManager;
 
 pub(super) fn apply(
     relics:&mut [Relic],cards:&mut [Card],owner:CId,room:Option<RoomType>,
-    is_reward:bool,next_id:&mut u32,niche:&mut crate::rng::Rng,
+    is_reward:bool,next_id:&mut u32,rewards:&mut crate::rng::Rng,
     mut upgrade:impl FnMut(&mut Card,&mut u32)->Result<(),&'static str>,
 )->Result<(),&'static str> {
     for relic in relics.iter_mut().filter(|r|r.owner==owner&&r.enabled) {
@@ -13,7 +13,7 @@ pub(super) fn apply(
             let candidates:Vec<_>=cards.iter().enumerate().filter_map(|(i,c)|
                 RunManager::event_can_enchant(c,"Swift").then_some(i)).collect();
             if !candidates.is_empty() {
-                let index=candidates[niche.choice_index(candidates.len())];
+                let index=candidates[rewards.choice_index(candidates.len())];
                 *next_id+=1;cards[index].instance_id=*next_id;
                 if !crate::card::enchant::apply_static_enchantment(&mut cards[index],"Swift",1) {
                     return Err("unsupported Swift reward enchantment");

@@ -12,7 +12,7 @@ fn painful_stabs_does_not_allocate_status_cards_for_a_dead_receiver() {
         c.apply_power_to(attacker, PowerId::PainfulStabs, 2, Some(attacker));
         for owner in 0..seats {
             c.players[owner].discard.clear();
-            c.completed_attack_results.push((owner, 5));
+            c.completed_attack_results.push(crate::combat::AttackHit { receiver: owner, unblocked: 5, ..Default::default() });
         }
         // The completed attack contains a lethal DamageResult; death handling
         // has already removed seat zero's cards before AfterAttack runs.

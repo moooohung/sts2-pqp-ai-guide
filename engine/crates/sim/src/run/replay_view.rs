@@ -10,6 +10,8 @@ pub struct ReplayPlayerRngs<'a> {
     pub rewards: &'a Rng,
     pub shops: &'a Rng,
     pub transformations: &'a Rng,
+    /// 0.113.0 `PlayerRngSet.NonCombatGeneration` (Core/Random/PlayerRngSet.cs).
+    pub non_combat_generation: &'a Rng,
 }
 
 #[derive(Debug)]

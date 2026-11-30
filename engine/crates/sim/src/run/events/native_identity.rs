@@ -105,7 +105,7 @@ fixed_options! {
     (EndlessConveyor, "grab", EndlessConveyorAllId),
     (EndlessConveyor, "observe", EndlessConveyorInitialObserveChef),
     (EndlessConveyor, "leave", EndlessConveyorGrabSomethingOffTheBeltLeave),
-    (FakeMerchant, "leave", FakeMerchantNFakeMerchantHideScreen),
+    (FakeMerchant, "leave", FakeMerchantNFakeMerchantOnProceedButtonReleased),
     (FieldOfManSizedHoles, "resist", FieldOfManSizedHolesInitialResist),
     (FieldOfManSizedHoles, "enter", FieldOfManSizedHolesInitialEnterYourHole),
     (GraveOfTheForgotten, "confront", GraveOfTheForgottenInitialConfront),
@@ -214,6 +214,24 @@ fixed_options! {
     (Trial, "double_down", TrialRejectDoubleDown),
     (WarHistorianRepy, "unlock_cage", WarHistorianRepyInitialUnlockCage),
     (WarHistorianRepy, "unlock_chest", WarHistorianRepyInitialUnlockChest),
+    // 0.113.0 events; keys name the original callbacks where a label repeats across pages.
+    (WaterfallOfObviousSecrets, "enter", WaterfallOfObviousSecretsInitialEnter),
+    (WaterfallOfObviousSecrets, "be_nice", WaterfallOfObviousSecretsEnterBeNice),
+    (WaterfallOfObviousSecrets, "beat_up", WaterfallOfObviousSecretsEnterBeatUp),
+    (WaterfallOfObviousSecrets, "negotiate", WaterfallOfObviousSecretsEnterNegotiate),
+    (WuppyInTrouble, "help_immediately", WuppyInTroubleInitialHelpImmediately),
+    (WuppyInTrouble, "be_cautious", WuppyInTroubleInitialBeCautious),
+    (WuppyInTrouble, "ignore", WuppyInTroubleInitialIgnore),
+    (MuseumOfTorture, "enter_museum", MuseumOfTortureInitialContinue),
+    (MuseumOfTorture, "view_display", MuseumOfTortureLockedContinue),
+    (MuseumOfTorture, "take", MuseumOfTortureDisplayTake),
+    (MuseumOfTorture, "break_out", MuseumOfTortureDisplayBreakOut),
+    (ShrineOfTheWarlord, "take_weapon", ShrineOfTheWarlordInitialTakeWeapon),
+    (ShrineOfTheWarlord, "take_shield", ShrineOfTheWarlordInitialTakeShield),
+    (ShrineOfTheWarlord, "take_wings", ShrineOfTheWarlordInitialTakeWings),
+    (ThermaeNonupeipe, "thermal_baths", ThermaeNonupeipeInitialThermalBaths),
+    (ThermaeNonupeipe, "private_oasis", ThermaeNonupeipeInitialPrivateOasis),
+    (ThermaeNonupeipe, "drink_waters", ThermaeNonupeipeInitialDrinkWaters),
 }
 
 impl EventOptionIdentity {
@@ -389,6 +407,8 @@ impl NativeEventOption {
             O::WelcomeToWongosInitialMysteryBox => O::WelcomeToWongosInitialMysteryBoxLocked,
             O::WoodCarvingsInitialSnake => O::WoodCarvingsInitialSnakeLocked,
             O::ZenWeaverInitialEmotionalAwareness | O::ZenWeaverInitialArachnidAcupuncture => O::ZenWeaverInitialLocked,
+            // WaterfallOfObviousSecrets.cs:50 builds NEGOTIATE_LOCKED below the 70-gold cost.
+            O::WaterfallOfObviousSecretsEnterNegotiate => O::WaterfallOfObviousSecretsEnterNegotiateLocked,
             id => id,
         }
     }

@@ -30,3 +30,4 @@ fn legacy_neow_uses_decoded_run_seed_plus_slot_not_player_seed() {
     assert_eq!(roster.neow_offers("old73001"), (0..2).map(|slot|
         super::super::manager::multiplayer_neow_offers(decoded + slot)).collect::<Vec<_>>());
 }
+

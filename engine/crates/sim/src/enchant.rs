@@ -36,6 +36,11 @@ fn has(card: &Card, name: EnchantmentId) -> bool {
     card.enchantments.iter().any(|&(n, _)| n == name)
 }
 
+/// EnchantmentModel.GainsBlock (0.113.1 EnchantmentModel.cs:132): Adroit is the only override (Adroit.cs:17).
+pub(crate) fn gains_block(card: &Card) -> bool {
+    has(card, ADROIT)
+}
+
 fn set_amount(card: &mut Card, name: EnchantmentId, value: i32) {
     if let Some((_, amount)) = card.enchantments.iter_mut().find(|(n, _)| *n == name) {
         *amount = value;
@@ -52,17 +57,17 @@ pub(crate) fn apply_static_enchantment(card: &mut Card, name: impl TryInto<Encha
         return false;
     }
     match name {
-        EnchantmentId::RoyallyApproved => card.keywords |= KW_INNATE | KW_RETAIN,
-        EnchantmentId::Steady => card.keywords |= KW_RETAIN,
+        EnchantmentId::RoyallyApproved => card.add_keyword(KW_INNATE | KW_RETAIN),
+        EnchantmentId::Steady => card.add_keyword(KW_RETAIN),
         EnchantmentId::TezcatarasEmber => {
-            card.keywords |= KW_ETERNAL;
+            card.add_keyword(KW_ETERNAL);
             card.set_base_energy_cost(0);
         }
-        EnchantmentId::SoulsPower => card.keywords &= !KW_EXHAUST,
+        EnchantmentId::SoulsPower => card.remove_keyword(KW_EXHAUST),
         // Models/Enchantments/Instinct.cs:7-21 has no ModifyCard/OnEnchant:
         // only powered attack damage is doubled, never the energy cost.
         // Frozen r7 cards/enchantments.py:53-57 instead lowers base cost by one.
-        GOOPY => card.keywords |= KW_EXHAUST,
+        GOOPY => card.add_keyword(KW_EXHAUST),
         _ => {}
     }
     true
@@ -133,64 +138,11 @@ pub(crate) fn play_count_bonus(card: &Card) -> i32 {
 }
 
 pub(crate) fn on_card_drawn(c: &mut Combat, k: KRef) {
-    if has(&c.cards[k as usize], SLITHER) {
+    // Slither.cs AfterCardDrawn: only a card still in hand (a Hellraiser auto-play, an
+    // AfterCardDrawnEarly hook, has already moved a drawn Strike out) draws a cost.
+    if has(&c.cards[k as usize], SLITHER) && c.card_pile(k) == crate::combat::PileKind::Hand {
         let cost = c.run.rngs.combat_energy_costs.next_int(0, 3) as i32;
         c.cards[k as usize].set_energy_cost(cost, crate::card::CostExpiry::Combat, false);
-    }
-}
-
-fn auto_play_card(c: &mut Combat, k: KRef) {
-    if c.is_over_or_ending() {
-        return;
-    }
-    let owner = c.cards[k as usize].owner;
-    if c.cards[k as usize].is_unplayable() {
-        c.move_card_to_pile(k, crate::combat::PileKind::Discard, crate::combat::PilePos::Bottom);
-        return;
-    }
-    let id = c.cards[k as usize].id;
-    if card_info(id, c.cards[k as usize].upgraded).is_some_and(|info| info.custom_should_play) {
-        c.unported("auto-play should_play hook");
-        return;
-    }
-    let target_type = c.cards[k as usize].target;
-    let target = match target_type {
-        TargetType::Self_ | TargetType::None => Some(owner),
-        TargetType::AnyEnemy => {
-            let enemies = c.hittable_enemies();
-            if enemies.is_empty() {
-                None
-            } else {
-                Some(enemies[c.run.rngs.combat_targets.choice_index(enemies.len())])
-            }
-        }
-        TargetType::AnyAlly => c.random_ally_target(owner),
-        _ => None,
-    };
-    if matches!(target_type, TargetType::AnyEnemy | TargetType::AnyAlly) && target.is_none() {
-        c.move_card_to_pile(k, crate::combat::PileKind::Discard, crate::combat::PilePos::Bottom);
-        return;
-    }
-    c.execute_card_play(k, target, false, false);
-    c.check_combat_end();
-}
-
-/// Imbued cards of `owner`'s draw pile auto-play on the first turn.
-pub(crate) fn after_player_turn_start(c: &mut Combat, owner: CId) {
-    if c.round != 1 {
-        return;
-    }
-    let imbued: Vec<KRef> = c.players[owner]
-        .draw
-        .iter()
-        .copied()
-        .filter(|&k| has(&c.cards[k as usize], IMBUED))
-        .collect();
-    for k in imbued {
-        auto_play_card(c, k);
-        if c.is_over || c.pending_choice.is_some() {
-            break;
-        }
     }
 }
 
@@ -216,9 +168,10 @@ pub(crate) fn modify_shuffle_order(c: &mut Combat, owner: CId) {
     }
 }
 
-/// Every player's Imbued cards go to the back of their opening draw pile.
-pub(crate) fn move_initial_imbued_to_back(c: &mut Combat) {
-    for owner in 0..c.players.len() as CId {
+/// The owner's Imbued cards go to the back of the opening draw pile, in pile order
+/// (CombatManager.cs turn-1 hand draw: ShouldStartAtBottomOfDrawPile, MoveToBottomInternal).
+pub(crate) fn move_initial_imbued_to_back(c: &mut Combat, owner: CId) {
+    {
         let cards = &c.cards;
         let draw = &mut c.players[owner].draw;
         let len = draw.len();
@@ -266,16 +219,18 @@ pub(crate) fn on_card_played(c: &mut Combat, k: KRef) {
         gain_block(c, owner, block, k);
     }
     let swift = amount(&c.cards[k as usize], SWIFT);
-    if swift != 0 && !c.cards[k as usize].cv.enchant_used_swift {
-        c.draw_cards(owner, swift, false);
+    if has(&c.cards[k as usize], SWIFT) && !c.cards[k as usize].cv.enchant_used_swift {
+        // Swift.cs:20 awaits Draw; a Stratagem shuffle choice suspends the PendingPlay frame.
+        if swift != 0 { c.draw_cards_for_branch(owner, swift); }
     }
     let sown = amount(&c.cards[k as usize], SOWN);
-    if sown != 0
-        && !c.cards[k as usize].cv.enchant_used_sown
-        && c.cr(owner).is_alive()
-        && !c.is_over_or_ending() // combat.gain_energy gate
-    {
-        c.players[owner].energy += sown;
+    if has(&c.cards[k as usize], SOWN) && !c.cards[k as usize].cv.enchant_used_sown {
+        if sown != 0
+            && c.cr(owner).is_alive()
+            && !c.is_over_or_ending() // combat.gain_energy gate
+        {
+            c.players[owner].energy += sown;
+        }
     }
     if has(&c.cards[k as usize], CORRUPTED) {
         c.deal_damage(
@@ -311,23 +266,26 @@ pub(crate) fn on_card_played(c: &mut Combat, k: KRef) {
 
 pub(crate) fn after_card_played(c: &mut Combat, k: KRef) {
     let card = &mut c.cards[k as usize];
-    if has(card, SWIFT) {
-        card.cv.enchant_used_swift = true;
-    }
-    if has(card, SOWN) {
-        card.cv.enchant_used_sown = true;
-    }
     if has(card, VIGOROUS) {
         card.cv.enchant_used_vigorous = true;
     }
     if has(card, GLAM) {
         card.cv.enchant_used_glam = true;
     }
+    if has(card, SWIFT) {
+        card.cv.enchant_used_swift = true;
+    }
+    if has(card, SOWN) {
+        card.cv.enchant_used_sown = true;
+    }
     if has(card, GOOPY) {
         let next = amount(card, GOOPY) + 1;
         set_amount(card, GOOPY, next);
+        // Goopy.AfterCardPlayed increments Card.DeckVersion: the playing
+        // owner's permanent card, not seat zero's deck.
+        let owner = card.owner;
         if let Some(deck_index) = card.deck_version {
-            if let Some(deck_card) = c.run.deck.get_mut(deck_index as usize)
+            if let Some(deck_card) = c.player_deck_mut(owner).get_mut(deck_index as usize)
                 && has(deck_card, GOOPY)
             {
                 let deck_next = amount(deck_card, GOOPY) + 1;

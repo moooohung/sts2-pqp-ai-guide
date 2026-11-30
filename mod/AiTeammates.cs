@@ -26,7 +26,7 @@ namespace HumanPlayRecorder;
 
 public static partial class RecorderMod
 {
-    sealed record AiSelectorContext(string Kind, CardSelectorPrefs Prefs);
+    sealed record AiSelectorContext(string Kind, CardSelectorPrefs Prefs, bool LosesCards);
     sealed record AiSelector(CardModel[] Cards, AiSelectorContext Context)
     {
         public List<CardModel> Selected { get; } = new();
@@ -34,9 +34,107 @@ public static partial class RecorderMod
     sealed record AiPublication(AiSeatDecisionLoop Loop, long Generation, bool Live);
     internal sealed record AiReadyDecision(Player Player, AiAdvisor.LiveOption Option,
         RunState Run, AbstractRoom? Room, long Fingerprint, bool Live);
-    static readonly Dictionary<Player, AiSelectorContext> aiSelectorContexts = new();
-    static readonly Dictionary<Player, AiSelector> aiSelectors = new();
-    static readonly Dictionary<Player, uint> aiWaitingChoices = new();
+    /// <summary>What one command invocation sets up for the AI seat's choice it is about to reserve: its own default,
+    /// card selection, bundles and observed selection. Player stays null for a command of any other seat.</summary>
+    sealed class AiStaged
+    {
+        public Player? Player;
+        public object? SelectionBefore;
+        public AiSelectorContext? Context;
+        public Func<PlayerChoiceResult>? Native;
+        public AiSelector? Selector;
+        public IReadOnlyList<IReadOnlyList<CardModel>>? Bundles;
+        public IReadOnlyList<Player>? MendTargets;
+        public object? Selection;
+        public bool Reserved;
+    }
+    // Commands between their prefix and their first await, innermost last: a prefix pushes its record and its
+    // finalizer (AiStageEnd) pops it. The seat's first choice reserved while its record is innermost is that
+    // command's, as every game command reserves before it first awaits. A record nothing reserved is dropped, so no
+    // other wait can take what it set up.
+    static readonly List<AiStaged> aiStaging = new();
+    // Records claimed by the choice id reserved for them, until that choice's wait opens.
+    static readonly Dictionary<(Player Player, uint Choice), AiStaged> aiReserved = new();
+    // The card rewards each AI seat is selecting now.
+    static readonly Dictionary<Player, List<CardReward>> aiCardRewards = new();
+    /// <summary>One wait of an AI seat the game has not answered yet, with everything that answers it, bound to it
+    /// alone: what its command set up for its choice id (default, card selection, bundles, observed selection), the
+    /// typed skip of the game code waiting for it and, for a card reward's own wait, that reward (AiTaggedWait).</summary>
+    sealed class AiChoice(uint id, AiStaged? staged)
+    {
+        public readonly uint Id = id;
+        public readonly Func<PlayerChoiceResult>? Native = staged?.Native;
+        public readonly AiSelector? Selector = staged?.Selector;
+        public readonly IReadOnlyList<IReadOnlyList<CardModel>>? Bundles = staged?.Bundles;
+        public readonly IReadOnlyList<Player>? MendTargets = staged?.MendTargets;
+        public readonly object? Selection = staged?.Selection;
+        public PlayerChoiceResult? Skip;
+        public CardReward? Reward;
+    }
+    // Every unanswered wait of each AI seat, oldest first. The newest is the one the seat answers, defaults and
+    // escalates, from its own context only; once it is answered the next newest is.
+    static readonly Dictionary<Player, List<AiChoice>> aiWaitingChoices = new();
+    static AiChoice? AiPendingChoice(Player player) => aiWaitingChoices.TryGetValue(player, out var open) ? open[^1] : null;
+    /// <summary>The seat's unanswered waits, oldest first, each with its typed skip or none.</summary>
+    internal static (uint Id, PlayerChoiceResult? Skip)[] AiOpenChoices(Player player) =>
+        aiWaitingChoices.TryGetValue(player, out var open) ? open.Select(choice => (choice.Id, choice.Skip)).ToArray() : [];
+    /// <summary>Opens a wait of an AI seat on top of those still open, taking what its command set up for this choice
+    /// id, and shows its selection. Returns what closes this wait alone when the game has its answer.</summary>
+    internal static Action AiOpenChoice(Player player, uint choiceId)
+    {
+        aiReserved.Remove((player, choiceId), out var staged);
+        var choice = new AiChoice(choiceId, staged);
+        if (!aiWaitingChoices.TryGetValue(player, out var open)) aiWaitingChoices[player] = open = new();
+        open.Add(choice);
+        LiveObservation.ShowSelection(player, choice.Selection);
+        return () => {
+            if (!aiWaitingChoices.TryGetValue(player, out var still)) return;
+            bool newest = still[^1] == choice;
+            if (!still.Remove(choice)) return;
+            if (still.Count == 0) aiWaitingChoices.Remove(player);
+            if (newest) {
+                aiFallbackDeadline.Progress(player);
+                if (still.Count > 0) LiveObservation.ShowSelection(player, still[^1].Selection);
+                else LiveObservation.ForgetSelection(player);
+            }
+            MarkAdvisorDirty();
+        };
+    }
+    static AiStaged AiStageBegin()
+    {
+        var staged = new AiStaged();
+        aiStaging.Add(staged);
+        return staged;
+    }
+    /// <summary>The finalizer of every command that stages for an AI seat: drops its record, claimed or not.</summary>
+    internal static void AiStageEnd()
+    {
+        if (aiStaging.Count > 0) aiStaging.RemoveAt(aiStaging.Count - 1);
+    }
+    static void AiStageFor(AiStaged staged, Player player)
+    {
+        staged.Player = player;
+        staged.SelectionBefore = LiveObservation.CurrentSelection(player);
+    }
+    // The innermost command's record when it stages for this seat and has not reserved its choice yet.
+    static AiStaged? AiStaging(Player player) =>
+        aiStaging is [.., var top] && top.Player == player && !top.Reserved ? top : null;
+    static void AiCardRewardBegin(Reward __instance)
+    {
+        if (__instance is not CardReward reward || !AiOwned(reward.Player)) return;
+        if (!aiCardRewards.TryGetValue(reward.Player, out var open)) aiCardRewards[reward.Player] = open = new();
+        open.Add(reward);
+    }
+    static void AiCardRewardEnd(Reward __instance, Task<bool>? __result)
+    {
+        if (__instance is not CardReward reward || !aiCardRewards.TryGetValue(reward.Player, out var open)) return;
+        if (__result is null) open.Remove(reward);
+        else __result.ContinueWith(_ => open.Remove(reward), TaskContinuationOptions.ExecuteSynchronously);
+    }
+    /// <summary>The card reward a card reward's own wait answers: the seat's one open card reward. With several open
+    /// the wait cannot be told which it is, so it gets none.</summary>
+    static CardReward? AiOpenCardReward(Player player) =>
+        aiCardRewards.TryGetValue(player, out var open) && open.Count == 1 ? open[0] : null;
     static readonly Dictionary<Player, List<RewardsSet>> aiRewardSets = new();
     static readonly Dictionary<Player, Task> aiBusy = new();
     static readonly Dictionary<Reward, Task> aiRewardInFlight = new();
@@ -46,21 +144,32 @@ public static partial class RecorderMod
     static readonly HashSet<(ulong Player, int Act)> aiActVotes = new();
     static int? aiPendingAct;
 
-    internal static void InstallAiTeammates(Harmony harmony)
+    internal static void InstallAiTeammates(GamePatcher harmony)
     {
+        AiReadinessGuard(typeof(RunManager), typeof(MegaCrit.Sts2.Core.Rooms.RoomType),
+            typeof(MegaCrit.Sts2.Core.Rooms.AbstractRoom).Assembly.GetTypes());
         InstallAiFallback(harmony);
         InstallAiOwnerRules(harmony);
         InstallAiCrystalSphere(harmony);
-        InstallAiPresence();
+        var combat = MegaCrit.Sts2.Core.Combat.CombatManager.Instance;
+        harmony.Activate(() => combat.CombatWon += AiCelebrate, () => combat.CombatWon -= AiCelebrate);
         foreach (var method in typeof(CardSelectCmd).GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Where(method => method.Name.StartsWith("From", StringComparison.Ordinal)))
-            harmony.Patch(method, prefix: new HarmonyMethod(typeof(RecorderMod), nameof(AiSelectorPrefs)) { priority = Priority.First });
+            harmony.Patch(method, prefix: new HarmonyMethod(typeof(RecorderMod), nameof(AiSelectorPrefs)) { priority = Priority.First },
+                finalizer: new HarmonyMethod(typeof(RecorderMod), nameof(AiStageEnd)));
         harmony.Patch(AccessTools.Method(typeof(PlayerChoiceSynchronizer), nameof(PlayerChoiceSynchronizer.WaitForRemoteChoice)),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AiWaitForChoice)));
+        AiTagWaiters(harmony, AiChoiceWaiters());
+        harmony.Patch(AccessTools.Method(typeof(PlayerChoiceSynchronizer), nameof(PlayerChoiceSynchronizer.ReserveChoiceId)),
+            postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AiChoiceReserved)));
+        harmony.Patch(AccessTools.Method(typeof(PlayerChoiceSynchronizer), nameof(PlayerChoiceSynchronizer.SyncLocalChoice)),
+            postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AiHumanChoiceAnswered)));
         harmony.Patch(AccessTools.Method(typeof(RewardsSetSynchronizer), nameof(RewardsSetSynchronizer.BeginRewardsSet)),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AiRewardsSet)));
         harmony.Patch(AccessTools.Method(typeof(Reward), nameof(Reward.SelectUnsynchronized)),
-            postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AiRewardBusy)));
+            prefix: new HarmonyMethod(typeof(RecorderMod), nameof(AiCardRewardBegin)),
+            postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AiRewardBusy)),
+            finalizer: new HarmonyMethod(typeof(RecorderMod), nameof(AiCardRewardEnd)));
         harmony.Patch(AccessTools.Method(typeof(RestSiteSynchronizer), "ChooseOption"),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AiRestBusy)));
         harmony.Patch(AccessTools.Method(typeof(EventSynchronizer), "ChooseOptionForEvent"),
@@ -126,11 +235,13 @@ public static partial class RecorderMod
     {
         ClearAiPresence();
         aiFallbackDeadline.Clear();
-        aiNativeDefaults.Clear();
+        aiFallbackEscalation.Clear();
+        aiLastResortTaken = false;
+        aiHumanChoices.Clear();
         foreach (var publication in aiPublications.Values) publication.Loop.Invalidate();
         aiPublications.Clear();
-        aiSelectorContexts.Clear();
-        aiSelectors.Clear();
+        aiReserved.Clear();
+        aiCardRewards.Clear();
         aiWaitingChoices.Clear();
         aiRewardSets.Clear();
         aiBusy.Clear();
@@ -141,8 +252,10 @@ public static partial class RecorderMod
         aiPendingAct = null;
     }
 
-    static void AiSelectorPrefs(MethodBase __originalMethod, object[] __args)
+    internal static void AiSelectorPrefs(MethodBase __originalMethod, object[] __args)
     {
+        // First, so AiStageEnd pops this command's record even when what follows throws.
+        var staged = AiStageBegin();
         var parameters = __originalMethod.GetParameters();
         Player? player = __args.OfType<Player>().FirstOrDefault() ??
             __args.OfType<IReadOnlyList<CardModel>>().FirstOrDefault()?.FirstOrDefault()?.Owner;
@@ -157,14 +270,18 @@ public static partial class RecorderMod
         string kind = name == nameof(CardSelectCmd.FromChooseACardScreen) ? "index" :
             name.Contains("SimpleGrid", StringComparison.Ordinal) ? "indexes" :
             name.Contains("Deck", StringComparison.Ordinal) ? "deck" : "combat";
-        aiSelectorContexts[player] = new(kind, prefs.Value);
+        bool loses = AiLeastHarm.SelectionLosesCards(name, prefs.Value);
+        AiStageFor(staged, player);
+        staged.Context = new(kind, prefs.Value, loses);
         if (__args.OfType<IReadOnlyList<CardModel>>().FirstOrDefault() is { } offered) {
             var candidates = offered.ToArray();
             var bounds = prefs.Value;
-            aiNativeDefaults[player] = () => AiDefaultSelector(candidates, kind, bounds);
+            staged.Native = () => AiDefaultSelector(candidates, kind, bounds, loses);
         }
-        if (__args.OfType<IReadOnlyList<IReadOnlyList<CardModel>>>().FirstOrDefault() is { } bundles)
-            aiNativeDefaults[player] = () => PlayerChoiceResult.FromIndex(bundles.Count > 0 ? 0 : -1);
+        if (__args.OfType<IReadOnlyList<IReadOnlyList<CardModel>>>().FirstOrDefault() is { } bundles) {
+            staged.Bundles = bundles;
+            staged.Native = () => PlayerChoiceResult.FromIndex(AiLeastHarm.BundleIndex(bundles));
+        }
         var context = __args.OfType<PlayerChoiceContext>().FirstOrDefault();
         var source = __args.OfType<AbstractModel>().FirstOrDefault() ?? context?.LastInvolvedModel;
         var pile = __args.OfType<CardPile>().FirstOrDefault();
@@ -187,36 +304,31 @@ public static partial class RecorderMod
     }
     static void AiOfferSelection(Player player, CardModel[] candidates)
     {
-        if (!AiOwned(player) || !aiSelectorContexts.TryGetValue(player, out var context)) return;
-        aiSelectors[player] = new(candidates, context);
-        aiNativeDefaults[player] = () => AiDefaultSelector(candidates, context.Kind, context.Prefs);
+        if (AiStaging(player) is not { Context: { } context } staged) return;
+        staged.Selector = new(candidates, context);
+        staged.Native = () => AiDefaultSelector(candidates, context.Kind, context.Prefs, context.LosesCards);
     }
     static void AiWaitForChoice(Player player, uint choiceId, ref Task<PlayerChoiceResult> __result)
     {
-        if (!AiOwned(player)) return;
+        if (!MultiplayerAi.IsAi(player.NetId)) {
+            __result = AiHumanAwaitChoice(__result, player, choiceId);
+            return;
+        }
+        if (!MultiplayerAi.HostsAi) return;
+        // A tagged game waiter records its typed skip once this returns (AiTaggedWait); any other wait has none.
+        __result = AiAwaitChoice(__result, choiceId, AiOpenChoice(player, choiceId));
         Godot.GD.Print($"[HumanPlayRecorder] AI choice wait seat={run?.GetPlayerSlotIndex(player)} choice={choiceId} " +
-            $"default={aiNativeDefaults.ContainsKey(player)}");
-        aiWaitingChoices[player] = choiceId;
-        __result = AiAwaitChoice(__result, player, choiceId);
+            $"default={AiPendingChoice(player)?.Native is not null}");
         MarkAdvisorDirty();
     }
-    static async Task<PlayerChoiceResult> AiAwaitChoice(Task<PlayerChoiceResult> task, Player player, uint choiceId)
+    static async Task<PlayerChoiceResult> AiAwaitChoice(Task<PlayerChoiceResult> task, uint choiceId, Action close)
     {
         try { return await task; }
         catch (Exception error) {
             Godot.GD.Print($"[HumanPlayRecorder] AI choice wait failed choice={choiceId} error={error.GetType().Name}");
             throw;
         }
-        finally {
-            if (aiWaitingChoices.GetValueOrDefault(player, uint.MaxValue) == choiceId) {
-                aiWaitingChoices.Remove(player);
-                aiNativeDefaults.Remove(player);
-                aiFallbackDeadline.Progress(player);
-                aiSelectors.Remove(player);
-                LiveObservation.ForgetSelection(player);
-                MarkAdvisorDirty();
-            }
-        }
+        finally { close(); }
     }
     static void AiRewardsSet(RewardsSet set)
     {
@@ -251,24 +363,42 @@ public static partial class RecorderMod
         finally { MarkAdvisorDirty(); }
     }
 
-    static IReadOnlyList<AiAdvisor.LiveOption> AiOptions(Player player)
+    static IReadOnlyList<AiAdvisor.LiveOption> AiOptions(Player player) => AiScreenOptions(player, out _);
+    /// <summary>The AI seat's legal options and the screen feature whose advice they are (null: none waits).</summary>
+    internal static IReadOnlyList<AiAdvisor.LiveOption> AiScreenOptions(Player player, out GameFeature? screen)
     {
         int seat = run!.GetPlayerSlotIndex(player);
         var manager = RunManager.Instance;
-        if (aiWaitingChoices.ContainsKey(player)) {
-            if (currentCardRewards.TryGetValue(player, out var reward))
+        screen = null;
+        // A remote choice is answered from its own wait's context only.
+        if (AiPendingChoice(player) is { } waiting) {
+            LiveObservation.ShowSelection(player, waiting.Selection);
+            if (waiting.Reward is { } reward) {
+                screen = GameFeature.CardRewardAdvice;
                 return GameOptionAdapters.CardReward(seat, reward, rewardIndices[reward])
-                    .Where(option => AiCurrentRewards(player)?.DisallowSkipping != true ||
+                    .Where(option => AiRewardSetOf(player, reward)?.DisallowSkipping != true ||
                         option.Action != AiAdvisor.DecisionAction.Skip).ToArray();
-            if (aiSelectors.TryGetValue(player, out var selector))
+            }
+            if (waiting.Selector is { } selector) {
+                screen = GameFeature.CardSelectionAdvice;
                 return LiveObservation.SelectionOptions(seat, player, selector.Cards);
-            if (advisorSelectors.TryGetValue(player, out var bundle)) return bundle.Options();
+            }
+            if (waiting.Bundles is { } bundles) {
+                screen = GameFeature.CardRewardAdvice;
+                return GameOptionAdapters.Bundles(seat, bundles);
+            }
+            if (waiting.MendTargets is { } targets) {
+                screen = GameFeature.RestSiteAdvice;
+                return GameOptionAdapters.MendTargets(run, seat, targets);
+            }
             throw new AdviceUnavailableException(AdviceReason.StateNotExposed, "AI_REMOTE_CHOICE_DOMAIN_UNAVAILABLE");
         }
         if (aiRewardSets.TryGetValue(player, out var sets)) {
             sets.RemoveAll(set => manager.RewardsSetSynchronizer.IsRewardsSetCompleted(set));
-            if (sets.LastOrDefault() is { } set)
+            if (sets.LastOrDefault() is { } set) {
+                screen = GameFeature.RewardsAdvice;
                 return AiRewardSelecting(set) ? [] : GameOptionAdapters.Rewards(seat, set);
+            }
         }
         if (aiBusy.TryGetValue(player, out var busy) && !busy.IsCompleted ||
             manager.NetService.IsGameLoading) return [];
@@ -278,23 +408,35 @@ public static partial class RecorderMod
         if (MegaCrit.Sts2.Core.Nodes.Screens.Map.NMapScreen.Instance is
             { IsOpen: true, IsTravelEnabled: true, IsTraveling: false } || AiRoomFinished(player)) {
             if (manager.MapSelectionSynchronizer.GetVote(player).HasValue) return [];
+            screen = GameFeature.MapAdvice;
             return GameOptionAdapters.Map(run, player);
         }
-        if (run.CurrentRoom is CombatRoom combat)
+        if (run.CurrentRoom is CombatRoom combat) {
+            screen = GameFeature.CombatAdvice;
             return GameOptionAdapters.Combat(run, player, combat.CombatState);
-        if (run.CurrentRoom is EventRoom) {
-            var model = manager.EventSynchronizer.GetEventForPlayer(player);
-            if (model.IsFinished || manager.EventSynchronizer.GetPlayerVote(player).HasValue) return [];
+        }
+        // Event, rest site and treasure are read from their synchronizers, so a room type this mod does not know
+        // that hosts them still offers their options.
+        if (AiOpenEvent(player) is { } model) {
+            screen = GameFeature.EventAdvice;
             return GameOptionAdapters.Events(seat, model.CurrentOptions);
         }
-        if (run.CurrentRoom is RestSiteRoom)
+        if (AiRestSiteOpen(player)) {
+            screen = GameFeature.RestSiteAdvice;
             return GameOptionAdapters.Rest(seat, manager.RestSiteSynchronizer.GetOptionsForPlayer(player));
-        if (run.CurrentRoom is TreasureRoom && manager.TreasureRoomRelicSynchronizer.CurrentRelics is { } relics) {
-            if (aiRoomInputs.Contains((player, run.CurrentRoom, "treasure_vote"))) return [];
-            return GameOptionAdapters.Treasure(seat, relics, true);
+        }
+        if (manager.TreasureRoomRelicSynchronizer.CurrentRelics is { } relics) {
+            if (aiRoomInputs.Contains((player, run.CurrentRoom,
+                "treasure_vote:" + TreasureRound(manager.TreasureRoomRelicSynchronizer)))) return [];
+            // An AI seat's chest opens with the host's (AiTreasureOpened); the native seat votes only once its own
+            // chest is open (multiplayer.rs mp_treasure), so it waits until then.
+            if (run.CurrentRoom is not TreasureRoom room || !ChestOpenedBy(room, player)) return [];
+            screen = GameFeature.TreasureAdvice;
+            return GameOptionAdapters.Treasure(seat, relics, true, true);
         }
         if (run.CurrentRoom is MerchantRoom merchant) {
             if (aiRoomInputs.Contains((player, merchant, "shop_done"))) return [];
+            screen = GameFeature.ShopAdvice;
             return GameOptionAdapters.Shop(run, player, merchant);
         }
         return [];
@@ -316,7 +458,8 @@ public static partial class RecorderMod
             RestSiteRoom => manager.RestSiteSynchronizer.GetChosenOptionIndex(player.NetId).HasValue,
             TreasureRoom => manager.TreasureRoomRelicSynchronizer.GetPlayerVote(player).voteReceived,
             MerchantRoom merchant => aiRoomInputs.Contains((player, merchant, "shop_done")),
-            _ => false,
+            // A room this mod does not know is done for the seat once every human voted to leave it.
+            _ => AiRoomExitOwed(player) is not null,
         };
     }
 
@@ -439,22 +582,27 @@ public static partial class RecorderMod
         var input = option.Input;
         var manager = RunManager.Instance;
         var location = manager.RunLocationTargetedBuffer.CurrentLocation;
-        if (aiWaitingChoices.TryGetValue(player, out uint choiceId)) {
+        if (AiPendingChoice(player) is { Id: var choiceId } waiting) {
+            LiveObservation.ShowSelection(player, waiting.Selection);
             PlayerChoiceResult result;
-            if (currentCardRewards.TryGetValue(player, out var cardReward)) {
-                if (input.kind == "Skip" && (!cardReward.CanSkip || AiCurrentRewards(player)?.DisallowSkipping == true))
+            if (waiting.Reward is { } cardReward) {
+                if (input.kind == "Skip" && (!cardReward.CanSkip || AiRewardSetOf(player, cardReward)?.DisallowSkipping == true))
                     throw new InvalidOperationException("AI cannot skip a mandatory card reward");
                 int? index = input.index;
-                if (input.kind == "RerollCardReward") {
+                if (input.kind is "RerollCardReward" or "SacrificeCardReward") {
+                    string id = input.kind == "RerollCardReward" ? "REROLL" : "SACRIFICE";
                     var alternatives = MegaCrit.Sts2.Core.Entities.CardRewardAlternatives.CardRewardAlternative.Generate(cardReward);
-                    int reroll = alternatives.ToList().FindIndex(alternative => alternative.OptionId == "REROLL");
-                    if (reroll < 0) throw new InvalidOperationException("AI reward reroll is no longer available");
-                    index = cardReward.Cards.Count() + reroll;
+                    int alternative = alternatives.ToList().FindIndex(alternative => alternative.OptionId == id);
+                    if (alternative < 0) throw new InvalidOperationException("AI reward " + id + " is no longer available");
+                    index = cardReward.Cards.Count() + alternative;
                 }
                 result = PlayerChoiceResult.FromIndex(input.kind == "Skip" ? null : index);
             }
-            else if (input.kind == "PickCardBundle") result = PlayerChoiceResult.FromIndex(input.index);
-            else if (aiSelectors.TryGetValue(player, out var selector)) {
+            else if (input.kind == "PickCardBundle" && waiting.Bundles is not null) result = PlayerChoiceResult.FromIndex(input.index);
+            // MendRestSiteOption.OnSelect's remote branch heals the player named, none when cancelled.
+            else if (waiting.MendTargets is not null)
+                result = PlayerChoiceResult.FromPlayerId(option.Option is GameOptionAdapters.MendTarget mend ? mend.Player.NetId : null);
+            else if (waiting.Selector is { } selector) {
                 if (ReferenceEquals(option.Option, AiAdvisor.Options.Skip)) selector.Selected.Clear();
                 if (option.Action != AiAdvisor.DecisionAction.Confirm && option.Option is CardModel card) {
                     bool complete = AiToggleSelection(selector.Selected, card, selector.Context.Prefs);
@@ -503,10 +651,11 @@ public static partial class RecorderMod
             case "RestOption":
                 AiSubmit(player, new OptionIndexChosenMessage { type = OptionIndexType.RestSite,
                     optionIndex = (uint)input.index!.Value, location = location }); break;
-            case "OpenReward": case "Collect": case "PickPotion": case "PickRelicReward":
+            case "OpenReward": case "Collect": case "PickPotion": case "PickRelicReward": case "PickSpecialCard":
                 if (run!.CurrentRoom is TreasureRoom && input.kind == "PickRelicReward") {
-                    aiRoomInputs.Add((player, run.CurrentRoom, "treasure_vote"));
-                    AiEnqueue(player, new PickRelicAction(player, input.reward_index));
+                    int round = TreasureRound(manager.TreasureRoomRelicSynchronizer);
+                    aiRoomInputs.Add((player, run.CurrentRoom, "treasure_vote:" + round));
+                    AiEnqueue(player, new PickRelicAction(player, input.reward_index, round));
                 }
                 else {
                     var set = aiRewardSets[player].Last();
@@ -581,7 +730,6 @@ public static partial class RecorderMod
         run!.Players.Select(p => p.NetId).Where(id => id != host.NetId && !MultiplayerAi.IsAi(id));
     static bool RecorderPeer(INetHostGameService host, ulong peer) =>
         host.GetVersionInfoForPeer(peer)?.otherMods?.Contains(NetworkModName, StringComparer.Ordinal) == true;
-    static readonly MethodInfo sendWithSender = AccessTools.Method(typeof(NetHostGameService), "SendMessageToClientInternal");
     // Peers without this mod never get AiShopPurchaseMessage. They learn an AI seat's merchant
     // results the way they learn a human's: the game's own sync messages, sent by that seat.
     static void AiTellVanillaPeers<T>(T message, Player player) where T : INetMessage
@@ -592,7 +740,7 @@ public static partial class RecorderMod
     internal static void TellVanillaPeers<T>(NetHostGameService host, IEnumerable<ulong> peers, T message, ulong sender)
         where T : INetMessage
     {
-        var send = sendWithSender.MakeGenericMethod(typeof(T));
+        var send = HostSendAs.Method.MakeGenericMethod(typeof(T));
         // Allowed send (offline gate boundary): the game's SendMessageToClientInternal, this session's players only.
         foreach (var peer in peers.Where(peer => !RecorderPeer(host, peer)))
             send.Invoke(host, [message, peer, message.Mode.ToChannelId(), (ulong?)sender]);
@@ -620,6 +768,11 @@ public static partial class RecorderMod
             !entries[message.entryIndex].IsStocked || !entries[message.entryIndex].EnoughGold ||
             entries[message.entryIndex].Cost != message.price)
             throw new InvalidDataException("AI_MERCHANT_DOMAIN_MISMATCH");
+        // 0.113 merchant purchases send no result syncs: every peer replays the purchase from the buyer's
+        // MerchantEntryPurchasedMessage (MerchantSynchronizer.PurchaseLocalEntry), so vanilla peers get it from the AI seat.
+        AiTellVanillaPeers(new MerchantEntryPurchasedMessage {
+            Location = manager.RunLocationTargetedBuffer.CurrentLocation, id = entries[message.entryIndex].Id!.Value
+        }, player);
         aiBusy[player] = AiTrack(AiPurchase(player, inventory, entries[message.entryIndex]));
         MarkAdvisorDirty();
     }

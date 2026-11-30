@@ -190,13 +190,11 @@ impl Combat {
                                                     delta: i32, applier: Option<CId>, source: Option<KRef>) -> bool {
         let id = self.powers[p as usize].id;
         if id == PowerId::Feral {
-            // FeralPower.after_power_amount_changed: count this turn's 0-energy Attack starts.
-            if owner == target && changed == PowerId::Feral && delta > 0 {
-                let n = self.hist.play_start_cards.iter().filter(|&&q| {
-                    let c = &self.cards[q as usize];
-                    c.owner == owner && c.card_type == CardType::Attack && c.energy_spent == 0
-                }).count() as i32;
-                self.powers[p as usize].vars[0] = n;
+            // FeralPower.AfterApplied: count this turn's 0-energy Attack starts. Only a new
+            // instance runs it (PowerCmd.cs:157-159); a stack goes through ModifyAmount, whose
+            // delta is below the instance's amount (PowerCmd.cs:116-120).
+            if owner == target && changed == PowerId::Feral && delta > 0 && delta == self.dpw(p) {
+                self.powers[p as usize].vars[0] = self.hist.zero_energy_attack_starts_this_turn[owner as usize];
             }
             return true;
         }
@@ -233,32 +231,12 @@ impl Combat {
         true
     }
 
-    pub(crate) fn defect_before_hand_draw(&mut self, p: PRef, owner: CId) -> bool {
-        match self.powers[p as usize].id {
-            // turn_effects.py CreativeAiPower: a random Power card to hand per stack.
-            PowerId::CreativeAi => {
-                if self.cr(owner).is_player {
-                    for _ in 0..self.dpw(p).max(0) {
-                        // C# CreativeAiPower.BeforeHandDraw uses
-                        // player.Character.CardPool.GetUnlockedCards(...,
-                        // CardMultiplayerConstraint), then GetDistinctForCombat.
-                        for g in self.generate_unlocked_owner_cards(owner, Some(CardType::Power), 1) {
-                            self.add_generated_card(g, crate::combat::PileKind::Hand, crate::combat::PilePos::Bottom, true);
-                        }
-                    }
-                }
-            }
-            _ => return false,
-        }
-        true
-    }
-
-    pub(crate) fn defect_after_card_generated(&mut self, p: PRef, owner: CId, k: KRef, by_player: bool) -> bool {
+    pub(crate) fn defect_after_card_generated(&mut self, p: PRef, owner: CId, k: KRef, creator: Option<CId>) -> bool {
         let status = self.cards[k as usize].is_status();
         match self.powers[p as usize].id {
             // remaining_c.py SmokestackPower
             PowerId::Smokestack => {
-                if by_player && status {
+                if creator == Some(owner) && status {
                     let amount = self.dpw(p);
                     for e in self.hittable_enemies() {
                         self.deal_damage(Some(owner), e, amount, Props::UNPOWERED);
@@ -267,7 +245,7 @@ impl Combat {
             }
             // remaining_c.py TrashToTreasurePower
             PowerId::TrashToTreasure => {
-                if by_player && status {
+                if creator == Some(owner) && status {
                     for _ in 0..self.dpw(p).max(0) {
                         self.channel_random_orb(owner);
                     }
@@ -276,23 +254,6 @@ impl Combat {
             _ => return false,
         }
         true
-    }
-
-    pub(crate) fn defect_damage_additive(&self, p: PRef, owner: CId, dealer: Option<CId>, props: Props,
-        source_card: Option<crate::card::KRef>, preview: bool, fault: &mut Option<&'static str>) -> Option<i32> {
-        match self.powers[p as usize].id {
-            // C# OneForAllPower.ModifyDamageAdditive: qualify by the source card's
-            // owner, not the damage dealer. Osty attacks carry the player's card as
-            // cardSource while the pet itself is the dealer.
-            PowerId::OneForAll => {
-                let hit = props.is_powered_attack() && source_card.is_some_and(|k| {
-                    let c = &self.cards[k as usize];
-                    c.owner == owner && !c.x_cost && if preview { self.query_modified_card_cost(owner, k, fault) == 0 } else { c.energy_spent == 0 }
-                });
-                Some(if hit { self.dpw(p) } else { 0 })
-            }
-            _ => None,
-        }
     }
 
     pub(crate) fn defect_modify_hand_draw(&mut self, p: PRef, draw: i32) -> Option<i32> {

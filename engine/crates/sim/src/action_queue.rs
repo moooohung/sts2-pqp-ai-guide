@@ -91,10 +91,16 @@ impl Combat {
             && self.action_queue.ending_turn!=Some(self.turn_count)
     }
     pub fn can_unend_player_turn(&self, owner: CId) -> bool {
-        self.players.is_player(owner) && self.cr(owner).is_alive()
-            && self.is_player_taking_turn(owner) && self.is_player_ready_to_end_turn(owner)
+        self.players.is_player(owner) && self.may_unend_turn(owner) && self.is_player_ready_to_end_turn(owner)
             && self.side == Side::Player && !self.is_over && self.fault.is_none()
             && !self.player_turn_phase_one_done && self.action_queue.ending_turn != Some(self.turn_count)
+    }
+
+    /// CombatManager.CanUnEndTurn (0.113.0): not irrevocably readied, a participant
+    /// of any extra turn, and alive.
+    fn may_unend_turn(&self, owner: CId) -> bool {
+        self.players_cannot_unend_turn & (1 << owner) == 0
+            && self.is_player_taking_turn(owner) && self.cr(owner).is_alive()
     }
 
     pub(crate) fn register_queue_choices(&mut self) {
@@ -104,9 +110,7 @@ impl Combat {
             // The original CardSelectCmd reopens an owner who had already marked
             // themselves ready whenever a selector is raised during player-side
             // combat. This must happen before the all-ready barrier is claimed.
-            if self.side == Side::Player && self.is_player_ready_to_end_turn(owner)
-                && self.action_queue.ending_turn != Some(self.turn_count)
-            {
+            if self.can_unend_player_turn(owner) {
                 self.players_ready_to_end_turn &= !(1 << owner);
             }
             let mut queued = self.action_queue.entries.iter()
@@ -128,6 +132,10 @@ impl Combat {
         self.register_queue_choices();
         let turn = self.players[owner].turn_number;
         self.action_queue.enqueue(owner, turn, action, State::Waiting);
+        if matches!(action, CombatAction::PlayCard { .. }) && self.pending_choice_for_player(owner)
+            .is_some_and(|choice| choice.source == crate::combat::PileKind::Hand) {
+            self.action_queue.cancel_waiting(|entry| entry.owner == owner && matches!(entry.action, CombatAction::PlayCard { .. }));
+        }
         if self.action_queue.ending_turn == Some(self.turn_count) && action.player_driven() {
             self.action_queue.cancel_waiting(|entry| entry.action.player_driven());
         }
@@ -212,7 +220,9 @@ impl Combat {
             CombatAction::UnendTurn => {
                 if self.side != Side::Player || self.player_turn_phase_one_done
                     || self.action_queue.ending_turn == Some(self.turn_count) { return false; }
-                self.players_ready_to_end_turn &= !(1 << entry.owner); true
+                // UndoEndPlayerTurnAction -> TryUndoReadyToEndTurn: a permission-checked no-op.
+                if self.may_unend_turn(entry.owner) { self.players_ready_to_end_turn &= !(1 << entry.owner); }
+                true
             }
             CombatAction::ReadyForEnemyTurn => {
                 if !self.needs_enemy_turn_acknowledgement(entry.owner) { return false; }
@@ -343,6 +353,23 @@ mod tests {
         assert_eq!(c.side, Side::Player);
         c.enqueue_player_action(1, CombatAction::ReadyForEnemyTurn).unwrap();
         assert_eq!(c.round, 2);
+    }
+    #[test]
+    fn undo_end_turn_is_a_no_op_for_irrevocable_or_dead_owners() {
+        // CombatManager.CanUnEndTurn (0.113.0): PlayersThatCannotUnEndTurn and IsDead.
+        let mut c = combat();
+        c.enqueue_player_action(0, CombatAction::EndTurn).unwrap();
+        c.players_cannot_unend_turn |= 1;
+        assert!(!c.can_unend_player_turn(0));
+        c.enqueue_player_action(0, CombatAction::UnendTurn).unwrap();
+        assert!(c.is_player_ready_to_end_turn(0));
+        let mut c = combat();
+        c.enqueue_player_action(1, CombatAction::EndTurn).unwrap();
+        c.cr_mut(1).hp = 0;
+        assert!(!c.can_unend_player_turn(1));
+        c.enqueue_player_action(1, CombatAction::UnendTurn).unwrap();
+        assert!(c.is_player_ready_to_end_turn(1));
+        assert_eq!(c.fault, None);
     }
     #[test]
     fn a_paused_owner_does_not_block_teammates_and_resume_gets_a_new_order_id() {

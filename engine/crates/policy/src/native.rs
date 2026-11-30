@@ -3,8 +3,9 @@ use burn::{module::Module, nn::{Embedding, EmbeddingConfig, Linear, LinearConfig
     prelude::*, tensor::{TensorData, activation::gelu}};
 use sts2_native_obs::*;
 use crate::packed::PackedOut;
+mod decision;
 
-const NUMBERS: usize = NUMERIC_LANES * 4 + Flag::COUNT * 2;
+use crate::native_batch::NUMBERS;
 pub const POLICY_ACTION_SUPPORT:&str="monotone_multiselect_original_faults_v2";
 /// Plain heads consume a single V1 pass; relational heads consume normal V2.
 /// Neither production path requests the transfer-only projection sidecar.
@@ -29,19 +30,27 @@ pub use cpu::{CpuPolicy, CpuWorkspace};
 mod relations;
 #[path="native_v2.rs"]
 mod v2;
+#[path="native_descriptors.rs"]
+mod descriptors;
+pub use descriptors::AUX_TARGETS;
 #[path="native_transfer.rs"]
 mod transfer;
 #[path="native_manifest.rs"]
 mod manifest;
-pub use manifest::{v1_content_manifest,observation_manifest_metadata,manifest_metadata,joint_manifest_metadata,
-    relational_manifest_metadata,legacy_observation_mode,authenticate_observation_mode,checkpoint_heads,authenticate_checkpoint};
+pub use manifest::{v1_content_manifest,pre_0113_v7_manifest,pre_0113_v7_checkpoint_manifest,
+    vocab_migration_0113,resolve_0113_vocabulary_index,validate_0113_vocabulary_contract,
+    v7_01131_manifest,v7_01131_checkpoint_manifest,vocab_migration_0114,resolve_0114_vocabulary_index,
+    validate_0114_vocabulary_contract,observation_manifest_metadata,manifest_metadata,joint_manifest_metadata,
+    relational_manifest_metadata,relational_schema,pre_descriptor_manifest,pre_descriptor_checkpoint_manifest,
+    legacy_observation_mode,authenticate_observation_mode,checkpoint_heads,authenticate_checkpoint,
+    CheckpointAuthenticationError};
 pub use checkpoint_ids::with_checkpoint_observation_mode;
 #[path="native_profile.rs"]
 mod profile;
 #[path="native_weight.rs"]
 pub(crate) mod weights;
 #[path="native_stream.rs"]
-mod streams;
+pub(crate) mod streams;
 #[path="native_memory.rs"]
 mod memory;
 
@@ -88,19 +97,27 @@ impl Features {
         fixed_ids[..ids.as_ref().len()].copy_from_slice(ids.as_ref());
         Self { ids:fixed_ids, numbers, ip, fp, flags, present }
     }
+    /// Numeric lanes this row kind first carries in policy v7 (their own encoder columns).
+    pub(crate) fn new_lanes(&self) -> u16 {
+        if self.ids[0].namespace!=Namespace::RowKind {return 0;}
+        NEW_LANES.get(self.ids[0].value as usize).copied().unwrap_or(0)
+    }
     #[cfg(test)]
     fn numeric_channels(&self) -> Vec<f32> {
         let mut numeric = Vec::with_capacity(NUMBERS);
-        for lane in 0..NUMERIC_LANES {
-            let i = self.ip & (1 << lane) != 0;
-            let f = self.fp & (1 << lane) != 0;
+        let fresh=self.new_lanes();
+        let lanes=|numeric:&mut Vec<f32>,mask:u16| for lane in 0..NUMERIC_LANES {
+            let i = self.ip & mask & (1 << lane) != 0;
+            let f = self.fp & mask & (1 << lane) != 0;
             numeric.extend([if i {self.numbers[lane]} else {0.},
                 if f {self.numbers[lane]} else {0.},u8::from(i) as f32,u8::from(f) as f32]);
-        }
+        };
+        lanes(&mut numeric,!fresh);
         for flag in Flag::ALL {
             numeric.extend([u8::from(self.flags & self.present & flag.bit() != 0) as f32,
                 u8::from(self.present & flag.bit() != 0) as f32]);
         }
+        lanes(&mut numeric,fresh);
         numeric
     }
 }
@@ -120,6 +137,10 @@ pub struct NativeDecision {
     /// Observation-local endpoints and the schema's relation wire ID, never content identities.
     #[serde(default, skip_serializing_if="Vec::is_empty")]
     pub(crate) relations: Vec<[usize; 3]>,
+    /// Descriptor links (Applies/Reads/Modifies/Selects) and every edge touching a row kind new in
+    /// policy v7 (Concept hubs): the gated link block aggregates them with its own degrees.
+    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    pub(crate) links: Vec<[usize; 3]>,
     #[serde(default)]
     pub(crate) direct: DirectContext,
     #[serde(default, skip_serializing_if="Vec::is_empty")]
@@ -261,164 +282,6 @@ impl NativeDecision {
         model.namespace.registry().and_then(|r|model.value.checked_sub(1)
             .and_then(|i|r.names.get(i as usize))).copied().unwrap_or("Absent")
     }
-    /// Policy choices are monotone within a multi-select screen. Undo clicks
-    /// edit UI state but add no final subset/order unreachable by selecting
-    /// those cards directly. Keep original engine legality separately below.
-    pub fn from_view(v: ObservationView<'_>) -> Result<Self, String> {
-        Self::pack_view(v,true)
-    }
-    /// Full original support for legal-action parity; never apply policy-only
-    /// cycle prevention to the oracle's legal-action comparison.
-    pub fn from_original_view(v: ObservationView<'_>) -> Result<Self, String> {
-        Self::pack_view(v,false)
-    }
-    /// State-only input for a critic target, never a policy decision.
-    pub fn from_value_view(v:ObservationView<'_>)->Result<Self,String> {
-        v.identity.validate().map_err(|e|format!("{e:?}"))?;
-        if !matches!(v.status,DecisionStatus::Actionable|DecisionStatus::Waiting) {
-            return Err("invalid critic observation status".into());
-        }
-        Self::pack_state(&v)
-    }
-    fn pack_view(v:ObservationView<'_>,monotone:bool)->Result<Self,String> {
-        v.identity.validate().map_err(|e| format!("{e:?}"))?;
-        if v.status != DecisionStatus::Actionable { return Err("not an actionable observation".into()); }
-        let mut out=Self::pack_state(&v)?;
-        Self::pack_actions(&v,monotone,&mut out);
-        if out.slots.is_empty() {return Err("empty actionable observation".into());}
-        if out.projection.as_ref().is_some_and(|old|old.slots!=out.slots) {
-            return Err("legacy projection policy support differs from V2".into());
-        }
-        Ok(out)
-    }
-    fn pack_state(v:&ObservationView<'_>)->Result<Self,String> {
-        let mut rows = Vec::with_capacity(v.state_len);
-        for i in 0..v.state_len {
-            let r = v.rows;
-            let mut ids = [ContentId::ABSENT; ID_LANES + 2];
-            ids[0] = ContentId { namespace: Namespace::RowKind, value: r.kind[i] as u16 };
-            ids[1] = r.model[i];
-            ids[2..].copy_from_slice(&r.detail[i]);
-            rows.push(Features::new(ids, &r.integers[i], &r.floats[i],
-                r.integer_present[i], r.float_present[i], r.flags[i], r.flags_present[i]));
-        }
-        if rows.is_empty() {return Err("empty critic state".into());}
-        let mut owners = Vec::new();
-        if v.scope == DecisionScope::TeamCombat {
-            for i in 0..v.state_len {
-                let mut owner = Some(i);
-                let mut seat = 0;
-                while let Some(row) = owner {
-                    if v.rows.kind[row] == RowKind::Seat {
-                        let absolute = v.rows.integers[row][0];
-                        if !(0..MAX_SEATS as i32).contains(&absolute) { return Err("invalid team row owner".into()); }
-                        seat = absolute as u8 + 1; break;
-                    }
-                    owner = v.rows.owner[row].index();
-                }
-                owners.push(seat);
-            }
-        }
-        let mut relations = std::collections::BTreeSet::new();
-        for row in 0..v.state_len {
-            for (handle, kind) in [(v.rows.parent[row], Relation::Parent), (v.rows.owner[row], Relation::Owner)] {
-                if handle != RowHandle::ABSENT {
-                    relations.insert([row + 1, handle.0 as usize, kind.wire_id() as usize]);
-                }
-            }
-        }
-        for edge in v.edges {
-            relations.insert([edge.from.0 as usize, edge.to.0 as usize, edge.relation.wire_id() as usize]);
-        }
-        if relations.iter().any(|&[from,to,kind]| from == 0 || to == 0 ||
-            from > v.state_len || to > v.state_len || kind == 0 || kind > Relation::COUNT) {
-            return Err("invalid policy relation".into());
-        }
-        let seat_for = |actor: u8| (0..v.state_len).find(|&i|
-            v.rows.kind[i] == RowKind::Seat && v.rows.integer_present[i] & 1 != 0 &&
-            v.rows.integers[i][0] == actor as i32).map_or(0, |i|i+1);
-        let mut ratios = vec![[0.;4]; v.state_len+1];
-        for i in 0..v.state_len {
-            if v.rows.kind[i] != RowKind::Seat {continue;}
-            for (out,num,den) in [(0,2,3),(2,5,6)] {
-                let known=v.rows.integer_present[i] & ((1<<num)|(1<<den)) == ((1<<num)|(1<<den));
-                if known && v.rows.integers[i][den] > 0 {
-                    ratios[i+1][out] = v.rows.integers[i][num] as f32 / v.rows.integers[i][den] as f32;
-                    ratios[i+1][out+1] = 1.;
-                }
-            }
-        }
-        let direct=DirectContext {
-            global:(0..v.state_len).find(|&i|v.rows.kind[i]==RowKind::Global).map_or(0,|i|i+1),
-            value_seat:seat_for(v.decision.actor),
-            seats:Vec::new(), ratios,
-        };
-        #[cfg(not(feature="obs-v2"))]
-        let legacy=v2::legacy_members(&rows,v.rows.parent);
-        #[cfg(feature="obs-v2")]
-        let legacy=rows.iter().zip(v.rows.legacy_role).map(|(row,role)|
-            row.legacy_row() && *role==LegacyRowRole::Shared).collect();
-        #[cfg(feature="obs-v2")]
-        let projection=v.legacy.map(|old|Self::pack_state(&Self::projection_view(old,v.identity)))
-            .transpose()?.map(Box::new);
-        #[cfg(not(feature="obs-v2"))]
-        let projection=None;
-        #[cfg(feature="obs-v2")]
-        let multiplicity={
-            if v.rows.multiplicity.contains(&0) {return Err("zero row multiplicity".into());}
-            v.rows.multiplicity.to_vec()
-        };
-        #[cfg(not(feature="obs-v2"))]
-        let multiplicity=Vec::new();
-        let mut out=Self { rows, candidates: vec![], sources: vec![], targets: vec![], slots: vec![], actors: vec![], owners,
-            relations:relations.into_iter().collect(), direct, groups:v2::summary_groups(v), legacy, projection,
-            multiplicity,pool_multiplicity:vec![],message_multiplicity:vec![],degree:vec![],totals:None,streamed:None };
-        #[cfg(feature="obs-v2")]
-        {
-            out.exclude_choice_pile_details(v);
-            streams::pack(&mut out,v)?;
-        }
-        Ok(out)
-    }
-    #[cfg(feature="obs-v2")]
-    fn projection_view(old:LegacyObservationView<'_>,identity:ManifestIdentity)->ObservationView<'_> {
-        ObservationView {decision:old.decision,scope:old.scope,identity,status:old.status,
-            state_len:old.state_len,candidate_len:old.candidate_len,rows:old.rows,
-            candidates:old.candidates,edges:old.edges,legacy:None,streamed_piles:Default::default()}
-    }
-    fn pack_actions(v:&ObservationView<'_>,monotone:bool,out:&mut Self) {
-        for i in 0..v.candidate_len {
-            if !v.candidates.sampleable(i, v.candidate_len) { continue; }
-            if monotone && sts2_native_obs::original_fault_candidate(&v, i) { continue; }
-            let c = v.candidates;
-            if monotone && c.action[i]==ActionKind::Choose {
-                let target=c.target[i].index().unwrap_or(v.state_len);
-                if target<v.state_len && v.rows.kind[target]==RowKind::ChoiceOption {
-                    let parent=v.rows.parent[target].index().unwrap_or(v.state_len);
-                    let selected=KnownFlags{value:c.flags[i],present:c.flags_present[i]}.get(Flag::Selected);
-                    if parent<v.state_len && v.rows.kind[parent]==RowKind::Choice &&
-                        (KnownFlags{value:v.rows.flags[parent],present:v.rows.flags_present[parent]}).get(Flag::SingleSelect)==Some(false)
-                        && selected==Some(true) {continue;}
-                }
-            }
-            let mut ids = [ContentId::ABSENT; ID_LANES + 2];
-            ids[0] = ContentId { namespace: Namespace::ActionKind, value: c.action[i] as u16 };
-            ids[1] = c.model[i];
-            ids[2..].copy_from_slice(&c.detail[i]);
-            out.candidates.push(Features::new(ids, &c.integers[i], &c.floats[i],
-                c.integer_present[i], c.float_present[i], c.flags[i], c.flags_present[i]));
-            out.sources.push(c.source[i].0 as usize);
-            out.targets.push(c.target[i].0 as usize);
-            out.slots.push(i as i32);
-            out.direct.seats.push((0..v.state_len).find(|&row|v.rows.kind[row]==RowKind::Seat &&
-                v.rows.integer_present[row]&1!=0 && v.rows.integers[row][0]==c.actor[i] as i32).map_or(0,|row|row+1));
-            if v.scope == DecisionScope::TeamCombat { out.actors.push(c.actor[i] + 1); }
-        }
-        #[cfg(feature="obs-v2")]
-        if let Some(old)=v.legacy {
-            Self::pack_actions(&Self::projection_view(old,v.identity),monotone,out.projection.as_mut().unwrap());
-        }
-    }
 }
 
 /// The encoder sees every row of the minibatch (~250k), so its weight gradient is
@@ -447,6 +310,8 @@ pub struct NativePolicy {
     actor: Linear,
     critic: Linear,
     v2: Option<v2::RelationalPolicy>,
+    /// Policy v7 (sts2-native-policy-v7): descriptor bag, link block, second round, fan-out, aux heads.
+    descriptors: Option<descriptors::DescriptorPolicy>,
     pub hidden: usize,
 }
 
@@ -465,11 +330,12 @@ impl NativePolicy {
         let width = crate::native_batch::embedding_width();
         Self {
             embedding: EmbeddingConfig::new(if relational {crate::native_batch::table_rows()}else{manifest::v1_table_rows()}, width).init(device),
-            encoder: LinearConfig::new(width + NUMBERS, hidden).init(device),
+            encoder: LinearConfig::new(width + if relational {NUMBERS}else{crate::native_batch::V1_NUMBERS}, hidden).init(device),
             actor_hidden: LinearConfig::new(hidden * 4, hidden).init(device),
             actor: LinearConfig::new(hidden, 1).init(device),
             critic: LinearConfig::new(hidden, 1).init(device),
             v2: None,
+            descriptors: None,
             hidden,
         }
     }
@@ -477,7 +343,7 @@ impl NativePolicy {
     #[cfg(test)]
     fn encode(&self, rows: &[Features], device: &Device) -> Tensor<2> {
         let d = NativeDecision { rows:rows.to_vec(), candidates:vec![rows[0].clone()],
-            sources:vec![0], targets:vec![0], slots:vec![0], actors:vec![], owners:vec![], relations:vec![],
+            sources:vec![0], targets:vec![0], slots:vec![0], actors:vec![], owners:vec![], relations:vec![], links:vec![],
             direct:DirectContext::default(), groups:vec![], legacy:vec![], projection:None,
             multiplicity:vec![],pool_multiplicity:vec![],message_multiplicity:vec![],degree:vec![],totals:None,streamed:None };
         let p = crate::native_batch::NativeHostBatch::pack(&[&d]).upload(device);
@@ -501,23 +367,52 @@ impl NativePolicy {
                 .gather(0,ids.reshape([p.b*n*SLOTS])).reshape([p.b*n*SLOTS,1]);
         }
         let width = crate::native_batch::embedding_width();
-        let present = ids.clone().not_equal_elem(0).float();
-        let embedded = (self.embedding.weight.val().gather(0, ids.repeat_dim(1, width)) * present)
-            .reshape([p.b*n, SLOTS, width]).sum_dim(1).squeeze_dim::<2>(1);
+        let table = p.source_layout.as_ref().map_or_else(||self.table(),|source|source.table.clone());
+        let count = p.b*n*SLOTS;
+        let embedded = None;
+        let embedded = embedded.unwrap_or_else(|| self.embed_gathered(p, table, ids, width, count));
         let raw = p.floats.clone().slice([0..p.b, 0..n*NUMERIC_LANES]).reshape([p.b*n, NUMERIC_LANES]);
         let mask = |column| rows.clone().slice([0..p.b*n, column..column+1])
             .bitwise_and(p.bits.clone()).not_equal_elem(0).float();
-        let ip = mask(SLOTS);
-        let fp = mask(SLOTS+1);
-        let numeric = Tensor::cat(vec![
+        let channels = |ip: Tensor<2>, fp: Tensor<2>| Tensor::cat(vec![
             (raw.clone()*ip.clone()).unsqueeze_dim::<3>(2),
-            (raw*fp.clone()).unsqueeze_dim::<3>(2),
+            (raw.clone()*fp.clone()).unsqueeze_dim::<3>(2),
             ip.unsqueeze_dim::<3>(2), fp.unsqueeze_dim::<3>(2)], 2)
             .reshape([p.b*n, NUMERIC_LANES*4]);
-        let flags = rows.slice([0..p.b*n, SLOTS+2..INT_ROW]);
+        let numeric = channels(mask(SLOTS), mask(SLOTS+1));
+        let mut flags = rows.clone().slice([0..p.b*n, SLOTS+2..SLOTS+2+Flag::COUNT]);
+        let flag_count=if let Some(source)=&p.source_layout {
+            let columns=Tensor::<1,Int>::from_data(TensorData::new(
+                source.flag_columns.iter().map(|&c|c as i32).collect::<Vec<_>>(),
+                [source.flag_columns.len()]),&flags.device());
+            flags=flags.select(1,columns);
+            source.flag_columns.len()
+        }else{Flag::COUNT};
         let flags = Tensor::cat(vec![flags.clone().equal_elem(2).float().unsqueeze_dim::<3>(2),
-            flags.not_equal_elem(0).float().unsqueeze_dim::<3>(2)], 2).reshape([p.b*n, Flag::COUNT*2]);
-        gelu(split_rows_linear(&self.encoder, Tensor::cat(vec![embedded,numeric,flags], 1)))
+            flags.not_equal_elem(0).float().unsqueeze_dim::<3>(2)], 2).reshape([p.b*n, flag_count*2]);
+        let mut input = vec![embedded,numeric,flags];
+        if self.is_v2() {
+            input.push(channels(mask(crate::native_batch::NEW_PRESENCE), mask(crate::native_batch::NEW_PRESENCE+1)));
+        }
+        gelu(split_rows_linear(&self.encoder, Tensor::cat(input, 1)))
+    }
+    /// The id-embedding sum as gathered rows times presence (devices without the slot kernel).
+    fn embed_gathered(&self, p: &crate::native_batch::NativeBatch, table: Tensor<2>, ids: Tensor<2, Int>,
+        width: usize, count: usize) -> Tensor<2> {
+        use crate::native_batch::SLOTS;
+        let n = p.r + p.k;
+        let device = ids.device();
+        let mut present = ids.clone().not_equal_elem(0).float();
+        if let Some(descriptors) = &self.descriptors {
+            // The slot gate scales the last detail lane through the [b·n, SLOTS] presence
+            // weights: one gather serves every lane, and the gate's gradient reduces that small
+            // product rather than gathered rows along their strided leading axis.
+            let lane = Tensor::cat(vec![Tensor::<2>::ones([1, SLOTS-1], &device),
+                descriptors.slot_gate.val().reshape([1, 1])], 1);
+            present = (present.reshape([p.b*n, SLOTS]) * lane).reshape([count, 1]);
+        }
+        (table.gather(0, ids.repeat_dim(1, width)) * present)
+            .reshape([p.b*n, SLOTS, width]).sum_dim(1).squeeze_dim::<2>(1)
     }
 
     fn state_context(&self,p:&crate::native_batch::NativeBatch,state:Tensor<3>)->Tensor<3> {
@@ -547,23 +442,46 @@ impl NativePolicy {
         let mut value=self.critic.forward(context).reshape([p.b]);
         if let Some(v2)=&self.v2 {
             let state=Tensor::cat(vec![Tensor::<3>::zeros([p.b,1,self.hidden],&state.device()),state],1);
-            let mut entities=frozen.v2.as_ref().unwrap().children.forward(p,state.clone())+state.clone();
-            if let Some(extra)=&extra {entities=entities+extra.messages.clone();}
+            let (entities,streamed)=frozen.relational_entities(p,state.clone(),extra.as_ref());
             let mut pools=v2.pools(p,entities);
             if let Some(extra)=&extra {pools=pools+extra.pools.clone();}
+            if let Some(streamed)=streamed {pools=pools+streamed;}
             value=value+v2.value(v2.value_features(p,state,pools).set_require_grad(false)).reshape([p.b]);
         }
         value
     }
 
+    /// Entities after the relational rounds, and the streamed facts' second-round pool share;
+    /// `state` includes the zero absent-handle row.
+    fn relational_entities(&self,p:&crate::native_batch::NativeBatch,state:Tensor<3>,
+        extra:Option<&streams::StreamSummary>)->(Tensor<3>,Option<Tensor<3>>) {
+        let v2=self.v2.as_ref().unwrap();
+        let mut entities=match &self.descriptors {
+            Some(descriptors)=>relations::round(p,state,&v2.children,&descriptors.links,None),
+            None=>v2.children.forward(p,state.clone())+state,
+        };
+        if let Some(extra)=extra {entities=entities+extra.messages.clone();}
+        let Some(descriptors)=&self.descriptors else {return (entities,None);};
+        let streamed=extra.map(|extra|self.stream_round2(p,entities.clone(),extra,&descriptors.children2));
+        descriptors.second_round(p,entities,streamed)
+    }
     /// Raw candidate logits, including masked padding positions for diagnostics.
     pub fn logits_packed(&self, p: &crate::native_batch::NativeBatch) -> (Tensor<2>,Tensor<1>) {
+        let (scores,value,_)=self.heads_packed(p);
+        (scores,value)
+    }
+    /// Log-probabilities and value, plus the v7 auxiliary predictions ([b, AUX_TARGETS]).
+    pub fn forward_packed_aux(&self,p:&crate::native_batch::NativeBatch)->(PackedOut,Option<Tensor<2>>) {
+        let (scores,value,aux)=self.heads_packed(p);
+        (self.masked(p,scores,value),aux)
+    }
+    fn heads_packed(&self, p: &crate::native_batch::NativeBatch) -> (Tensor<2>,Tensor<1>,Option<Tensor<2>>) {
         if self.v2.is_none() {
             let base=p.projection.as_deref().unwrap_or(p);
             let all=self.encode_packed(base).reshape([base.b,base.r+base.k,self.hidden]);
             let extra=self.stream_summaries(base,false);
             let (_,_,scores,value)=self.baseline_packed(base,all,extra.as_ref());
-            return (scores,value);
+            return (scores,value,None);
         }
         let all=self.encode_packed(p).reshape([p.b,p.r+p.k,self.hidden]);
         let extra=self.stream_summaries(p,true);
@@ -574,16 +492,20 @@ impl NativePolicy {
                 all.clone().slice([0..p.b,0..p.r,0..self.hidden])],1);
             (state,all.slice([0..p.b,p.r..p.r+p.k,0..self.hidden]),scores,value)
         }else{self.baseline_packed(p,all,extra.as_ref())};
+        let mut aux=None;
         if let Some(v2)=&self.v2 {
-            let mut entities=v2.children.forward(p,state.clone())+state.clone();
-            if let Some(extra)=&extra {entities=entities+extra.messages.clone();}
+            let (entities,streamed)=self.relational_entities(p,state.clone(),extra.as_ref());
             let mut pools=v2.pools(p,entities.clone());
             if let Some(extra)=&extra {pools=pools+extra.pools.clone();}
-            let features=v2.actor_features(p,candidates,state.clone(),entities,pools.clone());
+            if let Some(streamed)=streamed {pools=pools+streamed;}
+            let picked=self.descriptors.as_ref().map(|d|d.pick(p,entities.clone()));
+            let features=v2.actor_features(p,candidates,state.clone(),entities,pools.clone(),picked);
             scores=scores+v2.actor.forward(gelu(v2.actor_hidden.forward(features))).reshape([p.b,p.k]);
-            value=value+v2.value(v2.value_features(p,state,pools)).reshape([p.b]);
+            let (residual,hidden)=v2.value_hidden(v2.value_features(p,state,pools));
+            value=value+residual.reshape([p.b]);
+            aux=self.descriptors.as_ref().map(|d|d.aux.forward(hidden));
         }
-        (scores,value)
+        (scores,value,aux)
     }
     fn baseline_packed(&self,p:&crate::native_batch::NativeBatch,all:Tensor<3>,extra:Option<&streams::StreamSummary>)
         ->(Tensor<3>,Tensor<3>,Tensor<2>,Tensor<1>) {
@@ -620,6 +542,14 @@ impl NativePolicy {
     }
     pub fn forward_packed(&self,p:&crate::native_batch::NativeBatch)->PackedOut {
         let (scores,value)=self.logits_packed(p);
+        self.masked(p,scores,value)
+    }
+    pub fn logits_and_output_packed(&self,p:&crate::native_batch::NativeBatch)->(Tensor<2>,PackedOut) {
+        let (scores,value)=self.logits_packed(p);
+        let output=self.masked(p,scores.clone(),value);
+        (scores,output)
+    }
+    fn masked(&self,p:&crate::native_batch::NativeBatch,scores:Tensor<2>,value:Tensor<1>)->PackedOut {
         let n=p.r+p.k;
         let invalid=p.ints.clone().slice([0..p.b,n*crate::native_batch::INT_ROW+2*p.k..
             n*crate::native_batch::INT_ROW+3*p.k]).equal_elem(0);
@@ -629,6 +559,7 @@ impl NativePolicy {
 
 #[path="native_warm_start.rs"]
 mod native_warm_start;
+pub use native_warm_start::SourceV7Scorer;
 #[cfg(test)]
 #[path="native_v2_tests.rs"]
 mod v2_tests;
@@ -678,7 +609,8 @@ mod tests {
         }
         let mut parts = vec![Tensor::<2>::from_data(TensorData::new(embedded,[2,width]),&device)];
         parts.push(Tensor::<2>::from_data(TensorData::new(
-            rows.iter().flat_map(|r| r.numeric_channels()).collect::<Vec<_>>(), [2, NUMBERS]), &device));
+            rows.iter().flat_map(|r| r.numeric_channels()[..crate::native_batch::V1_NUMBERS].to_vec())
+                .collect::<Vec<_>>(), [2, crate::native_batch::V1_NUMBERS]), &device));
         let expected = gelu(model.encoder.forward(Tensor::cat(parts, 1))).into_data().try_to_vec::<f32>().unwrap();
         let actual = model.encode(&rows, &device).into_data().try_to_vec::<f32>().unwrap();
         assert!(actual.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-5));

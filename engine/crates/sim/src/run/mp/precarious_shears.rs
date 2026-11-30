@@ -1,5 +1,5 @@
 use super::{MpPhase, MpRun};
-use crate::{relic::Relic, tables::{CardId, CardType, PotionId, RelicId, KW_ETERNAL}};
+use crate::{relic::Relic, tables::{CardId, CardType, RelicId, KW_ETERNAL}};
 
 impl MpRun {
     pub(super) fn owner_pickup_pending(&self, seat: usize) -> bool {
@@ -71,18 +71,10 @@ impl MpRun {
                 return Err("unported Spoils Map removal callback");
             }
         }
-        let damage = (16 - i32::from(player.relics.iter().any(|r|
-            r.id == RelicId::TungstenRod && r.enabled))).max(0);
-        if player.hp > 0 && damage >= player.hp && (player.relics.iter().any(|r|
-            r.id == RelicId::LizardTail && r.enabled && !r.flag1)
-            || player.potions.contains(&Some(PotionId::Fairyinabottle))) {
-            return Err("unported pickup damage death prevention");
-        }
-        // PrecariousShears.AfterObtained removes selected cards before dealing
-        // 16 unpowered damage to this owner. TungstenRod reduces actual HP loss.
         player.retain_deck_cards(|c| !selected.contains(&c.instance_id));
-        player.hp = (player.hp - damage).max(0);
-        if self.roster.players().iter().all(|p| p.hp <= 0) { self.phase = MpPhase::RunOver; }
+        let mut ctx = self.rest_context(seat);
+        super::super::manager::slippery_bridge::damage_event_player(&mut ctx, 16, true)?;
+        self.carry_rest_context(seat, ctx);
         Ok(())
     }
 }

@@ -21,7 +21,8 @@ public static class ReplayLinks
     static readonly string Root = Path.Combine(
         System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "HumanPlayRecorder");
     static readonly string KeyPath = Path.Combine(Root, "replay-key.txt");
-    static readonly string ConsentPath = Path.Combine(Root, "replay-consent.json");
+    // Not readonly: the tests point it at a scratch file (ModRecheckRegressionTests, built DLL).
+    static string ConsentPath = Path.Combine(Root, "replay-consent.json");
     static readonly object sync = new();
     static string? key;
 
@@ -88,6 +89,8 @@ public static class ReplayLinks
     {
         try
         {
+            // Uploads in flight are cancelled before the new choice can be seen (it is read from this file).
+            using var change = UploadQueue.BeginChoicesChange();
             Directory.CreateDirectory(Root);
             string temp = ConsentPath + ".tmp";
             File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(new ReplayConsentState(true, isPublic)));
@@ -101,8 +104,11 @@ public static class ReplayLinks
 
     // Receipt fields for a new upload: the owner (when the key exists), public consent only when given
     // and the replay is saved, and the explicit training / replay-saving flags.
-    // Null while there is no durable install key: an upload nobody can delete is not made.
+    // Null while there is no durable install key: an upload nobody can delete is not made. Null too while an
+    // existing sharing-settings file cannot be read: the player's choices are unknown, so every upload is held
+    // (the published 72-hour expiry of ordinary multiplayer files still applies).
     public static UploadReceipt? Stamp(UploadReceipt receipt) =>
+        !Settings.SharingSettings.Readable ? null :
         UploadPolicy.Stamp(receipt, Owner, Consent().public_replay,
             Settings.SharingSettings.TrainingConsent, Settings.SharingSettings.ReplaySaving);
 
@@ -116,7 +122,9 @@ public static class ReplayLinks
     // Main thread. Asked once; the main-menu button can change it later.
     internal static void OfferConsent()
     {
-        if (Settings.SharingSettings.ReplaySaving && (!Consent().asked || DebugUiCapture.Active)) ShowConsent();
+        // Replay saving read from an unreadable settings file is only the default: no prompt then.
+        if (Settings.SharingSettings.Readable && Settings.SharingSettings.ReplaySaving &&
+            (!Consent().asked || DebugUiCapture.Active)) ShowConsent();
     }
 
 #if DEBUG

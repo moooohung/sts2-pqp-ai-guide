@@ -158,7 +158,8 @@ fn joss_paper_awaits_draw_before_counter_reset_later_listeners_and_cleanup() {
         assert!(c.play_card(owner, 0, None));
         assert_eq!(c.fault, None);
         assert!(c.players[owner].exhaust.contains(&soul));
-        assert_eq!(c.run.relics[0].counter, 5, "modulo follows the awaited draw");
+        // JossPaper.cs:128 (0.113.0): the remainder is taken before the awaited draw.
+        assert_eq!(c.run.relics[0].counter, 0, "modulo precedes the awaited draw");
         assert_eq!(c.cr(enemy).hp, hp, "later Charon listener must not run early");
         assert_eq!(c.pending_play.len(), 1, "result-pile callback still owns the play");
         assert!(c.resolve_pending_choice_for_player(owner, Some(0)));

@@ -89,13 +89,16 @@ impl Root {
     fn net(&self, seat: u8) -> u64 { if self.seats == 1 { 1 } else { self.net_base + u64::from(seat) } }
 }
 
+/// Exact encodings/messages a search workspace carries across its lines' decisions, which
+/// share most rows with the root (bounded storage, about 8 MB).
+const SEARCH_CACHE_ENTRIES: usize = 4096;
 /// Heap-held parts: the encoder and observation are large, and debug builds copy them
 /// through the 2 MiB test-thread stack.
 pub struct Workspace { encoder: Box<NativeEncoder>, obs: Box<NativeObsV1>, cpu: CpuWorkspace }
 impl Workspace {
     pub fn new(relational: bool) -> Self {
         Self { encoder: Box::new(sts2_policy::native::encoder_for_policy(relational)), obs: Box::new(NativeObsV1::new()),
-            cpu: CpuWorkspace::default() }
+            cpu: CpuWorkspace::reusing(SEARCH_CACHE_ENTRIES) }
     }
 }
 
@@ -274,7 +277,7 @@ pub fn search(policy: &CpuPolicy, reward: &Reward, gamma: Option<f32>, root: &Ro
     let mut mass = 0f32;
     for &position in &order {
         if candidates.len() >= config.max_actions as usize || (candidates.len() >= 2 && mass >= config.prior_mass) { break; }
-        let prior = logp[position].exp();
+        let prior = sts2_policy::deterministic_math::expf(logp[position]);
         mass += prior;
         candidates.push(Candidate { position, slot: decision.slots[position], prior, q: None });
     }

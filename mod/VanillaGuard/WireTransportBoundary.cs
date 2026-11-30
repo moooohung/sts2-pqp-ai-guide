@@ -20,7 +20,7 @@ public static class WireTransportBoundary
     static readonly Dictionary<object, State> states = new(ReferenceEqualityComparer.Instance);
     internal static object[] ActiveServices { get { lock (sync) return states.Keys.ToArray(); } }
 
-    internal static void Install(Harmony h)
+    internal static void Install(GamePatcher h)
     {
         foreach (var type in new[] { typeof(NetHostGameService), typeof(NetClientGameService) })
         {

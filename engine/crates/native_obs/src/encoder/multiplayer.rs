@@ -1,9 +1,17 @@
 use super::*;
 use sts2_sim::run::{Coord, EventOptionIdentity, EventPageIdentity, EventParameter,
-    NativeShopKind, RestOptionKind, mp::MpPhase};
+    NativeShopKind, RestOptionKind, mp::{MpPhase, RewardOverlay}};
+
+/// `MpRun::vote_map` destinations: EnterAct's coord-free MapRoom offers only the act's
+/// StartingMapPoint (voted as floor 1); otherwise the current point's children.
+fn mp_map_destinations(run: &MpRun) -> Result<Vec<usize>> {
+    let Some((x, y)) = run.world.run.coord else { return Ok(vec![run.world.map.start as usize]); };
+    let source = run.world.map.point(Coord::new(x, y)).ok_or(EncodeError::InvalidState("map source missing"))?;
+    Ok(source.children.iter().map(|&index| usize::from(index)).collect())
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum SelectionKind { #[default] None, Event, Cheese, Shears, Merchant }
+pub(super) enum SelectionKind { #[default] None, Event, Cheese, Shears, Merchant, Cook, CardRemoval }
 
 #[derive(Clone)]
 pub(super) struct LocalUi {
@@ -66,7 +74,8 @@ impl NativeEncoder {
         let ctx = combat.map_or(&run.world.run, |c| &c.run);
         let global = self.global(obs, ctx, id(Namespace::MpPhase, run.phase as usize), run.roster.players().len(), combat, Some(run.native_public_boss()))?;
         if let Some(c) = combat {
-            let status = self.combat(obs, c, global, true, |seat| run.roster.players()[seat].character,
+            let surface = if run.queues_player_actions() { CombatSurface::Multiplayer } else { CombatSurface::LegacyMultiplayer };
+            let status = self.combat(obs, c, global, surface, |seat| run.roster.players()[seat].character,
                 |slot| run.can_discard_potion(net_id, actor, slot))?;
             if !self.team { self.mp_map(run, obs, global)?; }
             self.finish(obs, status)?; return Ok(());
@@ -74,11 +83,12 @@ impl NativeEncoder {
         let count = run.roster.players().len();
         for (owner, player) in run.roster.players().iter().enumerate() {
             let mut row = Row { kind: RowKind::Seat, detail: [id(Namespace::Character, player.character as usize),
-                ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], parent: global, ..Row::default() };
+                ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], parent: global, ..Row::default() };
             ints(&mut row.numbers, &[(0, as_i32(owner)?), (1, as_i32((owner + count - actor) % count)?),
                 (2, player.hp), (3, player.max_hp), (6, player.max_energy), (8, player.gold), (9, as_i32(player.max_potion_slots)?)])?;
             row.flags.set(Flag::Alive, player.hp > 0); row.flags.set(Flag::Participating, true);
             self.seat_rows[owner] = Self::row(obs, row)?;
+            self.seat_characters[owner] = Some(player.character);
             self.inventory(obs, owner, &player.deck, &player.relics, &player.potions, player.max_potion_slots, None)?;
         }
         self.mp_map(run, obs, global)?;
@@ -86,24 +96,15 @@ impl NativeEncoder {
         if run.phase == MpPhase::Combat { return Err(EncodeError::InvalidState("combat phase without combat")); }
         if run.phase == MpPhase::Rewards && run.rewards.is_none() { self.finish(obs, DecisionStatus::Waiting)?; return Ok(()); }
         let modal = self.mp_pickup(run, obs)?;
-        let active = if modal { true } else { match run.phase {
+        let active = if modal { true } else if run.native_map_open(actor) {
+            self.mp_map_votes(run, obs)?
+        } else { match run.phase {
             MpPhase::Neow => self.mp_neow(run, obs)?,
-            MpPhase::Map => {
-                if run.native_map_blocked() { false } else {
-                    let source = run.world.run.coord.and_then(|(x, y)| run.world.map.point(Coord::new(x, y)))
-                        .ok_or(EncodeError::InvalidState("map source missing"))?;
-                    for &index in &source.children {
-                        let point = &run.world.map.points[usize::from(index)];
-                        let mut candidate = Candidate { source: self.map_rows[usize::from(index)], target: self.map_rows[usize::from(index)],
-                            legal: true, ..Candidate::default() };
-                        ints(&mut candidate.numbers, &[(8, point.coord.col), (9, point.coord.row)])?;
-                        self.action(obs, candidate, Command::MpMove { x: point.coord.col, y: point.coord.row }, None, None, None)?;
-                    }
-                    !source.children.is_empty()
-                }
-            }
+            MpPhase::Map => false,
             MpPhase::Rewards => self.mp_rewards(run, obs)?,
             MpPhase::Event => self.mp_event(run, obs)?,
+            // Proceed opened this seat's map (NMerchantRoom.OnProceedButtonReleased ->
+            // RunManager.Proceed); the room stays for the other seats.
             MpPhase::Shop => {
                 let leave = run.native_can_leave_shop(net_id, actor);
                 // No policy distribution for a seat with no enabled stock
@@ -135,11 +136,22 @@ impl NativeEncoder {
         Ok(())
     }
 
+    fn mp_map_votes(&mut self, run: &MpRun, obs: &mut NativeObsV1) -> Result<bool> {
+        let destinations = mp_map_destinations(run)?;
+        for &index in &destinations {
+            let point = &run.world.map.points[index];
+            let mut candidate = Candidate { source: self.map_rows[index], target: self.map_rows[index],
+                legal: true, ..Candidate::default() };
+            ints(&mut candidate.numbers, &[(8, point.coord.col), (9, point.coord.row)])?;
+            self.action(obs, candidate, Command::MpMove { x: point.coord.col, y: point.coord.row }, None, None, None)?;
+        }
+        Ok(!destinations.is_empty())
+    }
     fn mp_map(&mut self, run: &MpRun, obs: &mut NativeObsV1, global: RowHandle) -> Result<()> {
         let current = run.world.run.coord;
-        let source = current.and_then(|(x, y)| run.world.map.point(Coord::new(x, y)));
+        let destinations = if run.native_map_open(usize::from(self.decision.actor)) { mp_map_destinations(run)? } else { Vec::new() };
         self.map(obs, &run.world.map, run.world.run.act_index, current,
-            |index| run.phase == MpPhase::Map && !run.native_map_blocked() && source.is_some_and(|point| point.children.contains(&(index as u8))),
+            |index| destinations.contains(&index),
             |index| run.world.visited.iter().filter(|(act, _)| *act == run.world.run.act_index)
                 .position(|(_, coord)| *coord == run.world.map.points[index].coord))?;
         if !self.legacy_mode { self.bosses(obs, global, run.world.run.act_index, run.native_public_bosses())?; }
@@ -154,13 +166,18 @@ impl NativeEncoder {
         Ok(())
     }
     fn mp_inventory_actions(&self, run: &MpRun, obs: &mut NativeObsV1) -> Result<bool> {
-        if !matches!(run.phase, MpPhase::Neow | MpPhase::Map | MpPhase::Rewards | MpPhase::Event) || run.combat().is_some() { return Ok(false); }
         let seat = usize::from(self.decision.actor); let player = &run.roster.players()[seat]; let mut any = false;
         for (slot, potion) in player.potions.iter().enumerate() {
-            let Some(potion) = potion else { continue; }; any = true;
+            let Some(potion) = potion else { continue; };
+            let discard = run.can_discard_potion(self.net_id, seat, slot);
+            any |= discard;
             self.action(obs, Candidate { model: id(Namespace::PotionId, potion.index()), source: self.seat_rows[seat],
-                legal: run.can_discard_potion(self.net_id, seat, slot),
+                legal: discard,
                 ..Candidate::default() }, Command::MpDiscardPotion { slot: slot as u32 }, None, None, Some(slot as u64))?;
+            if run.can_use_run_potion(self.net_id, seat, slot) {
+                self.action(obs, Candidate { model: id(Namespace::PotionId, potion.index()), source: self.seat_rows[seat],
+                    legal: true, ..Candidate::default() }, Command::MpUsePotion { slot: slot as u32, target: None }, None, None, Some(slot as u64))?;
+            }
         }
         Ok(any)
     }
@@ -185,10 +202,16 @@ impl NativeEncoder {
         if run.phase == MpPhase::Shop && self.mp_merchant_pickup(run, obs)? { return Ok(true); }
         if let Some(cards) = run.neow_cards[seat].as_deref() {
             self.mp_cards(obs, cards, ChoicePurpose::NativeModalKindNeowCardReward, run.native_neow_card_source(seat).map(|r| id(Namespace::RelicId, r.index())),
-                |index| Command::MpSelectNeowCard { index: Some(index) }, Some(Command::MpSelectNeowCard { index: None }))?; return Ok(true);
+                |index| Command::MpSelectNeowCard { index: Some(index) }, Some(Command::MpSelectNeowCard { index: None }))?;
+            // LostCoffer.cs:17-23 offers its CardReward and PotionReward on one rewards screen:
+            // the potion may be taken before the card (a6cc282c full-run-mp4 seq 3).
+            if let Some(potion) = run.neow_potion_rewards[seat] {
+                self.mp_potion_offer(run, obs, potion, Some(Command::MpSelectNeowPotion { accept: true }), None, 1)?;
+            }
+            return Ok(true);
         }
         if let Some(potion) = run.neow_potion_rewards[seat] {
-            self.mp_potion_offer(run, obs, potion, Command::MpSelectNeowPotion { accept: true }, Some(Command::MpSelectNeowPotion { accept: false }), 0)?; return Ok(true);
+            self.mp_potion_offer(run, obs, potion, Some(Command::MpSelectNeowPotion { accept: true }), Some(Command::MpSelectNeowPotion { accept: false }), 0)?; return Ok(true);
         }
         if let Some(bundles) = run.scroll_box_bundles[seat].as_ref() {
             for (index, cards) in bundles.iter().enumerate() {
@@ -221,7 +244,7 @@ impl NativeEncoder {
         if let Some(relic) = run.relic_rewards[seat] {
             let (take, skip) = if run.phase == MpPhase::Event { (Command::MpEventRelic { accept: true }, Command::MpEventRelic { accept: false }) }
                 else { (Command::MpRelicReward { accept: true }, Command::MpRelicReward { accept: false }) };
-            self.mp_relic_offer(obs, relic, take, run.native_relic_skippable(seat).then_some(skip), 0)?; return Ok(true);
+            self.mp_relic_offer(obs, relic, Some(take), run.native_relic_skippable(seat).then_some(skip), 0)?; return Ok(true);
         }
         Ok(false)
     }
@@ -270,7 +293,7 @@ impl NativeEncoder {
     fn mp_choice(&self, obs: &mut NativeObsV1, purpose: ChoicePurpose, model: Option<ContentId>, min: usize, max: usize,
         selected: usize, optional: bool, single: bool, confirm: bool) -> Result<RowHandle> {
         let mut row = Row { kind: RowKind::Choice, model: model.unwrap_or(ContentId::ABSENT), detail: [purpose.into(), ContentId::ABSENT,
-            ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[usize::from(self.decision.actor)], ..Row::default() };
+            ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[usize::from(self.decision.actor)], ..Row::default() };
         ints(&mut row.numbers, &[(1, as_i32(min)?), (2, as_i32(max)?), (3, as_i32(selected)?), (4, i32::from(self.decision.actor))])?;
         for (flag, value) in [(Flag::Optional, optional), (Flag::SingleSelect, single), (Flag::Ordered, true), (Flag::CanConfirm, confirm)] { row.flags.set(flag, value); }
         Self::row(obs, row)
@@ -341,67 +364,178 @@ impl NativeEncoder {
                 SelectionKind::Shears => Command::MpPrecariousShearsCards { selection: obs.push_selection(selected)? },
                 SelectionKind::Cheese => Command::MpCheeseCards { indices: [selected[0].option_index, selected[1].option_index] },
                 SelectionKind::Merchant => Command::MpMerchantPickupCards { selection: obs.push_selection(selected)? },
-                SelectionKind::None => return Err(EncodeError::InvalidState("missing selection kind")),
+                SelectionKind::None | SelectionKind::Cook | SelectionKind::CardRemoval =>
+                    return Err(EncodeError::InvalidState("missing selection kind")),
             };
             self.simple(obs, command, parent, true)?;
         }
         Ok(())
     }
+    /// NDeckCardSelectScreen (CardSelectCmd.FromDeckGeneric) with MinSelect == MaxSelect ==
+    /// `count`, Cancelable: a card click toggles it (OnCardClicked, NDeckCardSelectScreen.cs:170-186)
+    /// and the `count`-th opens the preview (PreviewSelection :193-225), where only its confirm
+    /// (ConfirmSelection :253-265) and cancel (CancelSelection :233-251, clears the selection)
+    /// are clickable. Without the preview, Close (CloseSelection :227-231, no cards) is enabled
+    /// (:133-140, :247-250); the grid's own confirm needs MinSelect != MaxSelect (:158-168).
+    fn mp_deck_select(&mut self, obs: &mut NativeObsV1, cards: &[&Card], kind: SelectionKind, purpose: ChoicePurpose,
+        count: usize, close: Command) -> Result<()> {
+        if cards.len() > SELECTION_CAPACITY { return Err(capacity(BufferKind::Selection, cards.len(), SELECTION_CAPACITY)); }
+        let seat = usize::from(self.decision.actor);
+        {
+            let ui = &mut self.ui[seat];
+            let same = ui.kind == kind && ui.purpose == purpose.into() && ui.offered_len == cards.len() && ui.max == count
+                && cards.iter().enumerate().all(|(i, card)| ui.offered[i] == card.instance_id);
+            if !same { ui.selected_len = 0; }
+            ui.kind = kind; ui.purpose = purpose.into(); ui.max = count; ui.offered_len = cards.len(); ui.auto_confirm = false;
+            for (i, card) in cards.iter().enumerate() { ui.offered[i] = card.instance_id; }
+        }
+        let selected = self.ui[seat].selected_len;
+        let preview = selected == count;
+        let parent = self.mp_choice(obs, purpose, None, count, count, selected, true, count == 1, preview)?;
+        for (index, card) in cards.iter().enumerate() {
+            let mut source = self.card_handle(deck_key(seat, card.instance_id));
+            if source == RowHandle::ABSENT { source = self.card(obs, card, self.seat_rows[seat], parent, PileKind::None, Some(index), None)?; }
+            let at = self.ui[seat].selected[..selected].iter().position(|item| item.option_index as usize == index);
+            let mut row = Row { kind: RowKind::ChoiceOption, model: id(Namespace::CardId, card.id.index()), owner: self.seat_rows[seat], parent, ..Row::default() };
+            ints(&mut row.numbers, &[(0, as_i32(index)?)])?; row.flags.set(Flag::Selected, at.is_some());
+            if let Some(at) = at { ints(&mut row.numbers, &[(1, as_i32(at)?), (2, as_i32(at)?)])?; }
+            let option = Self::row(obs, row)?; obs.push_edge(Edge { from: option, to: source, relation: Relation::Source })?;
+            if !preview {
+                self.action(obs, Candidate { source, target: option, model: row.model, flags: row.flags, legal: true, ..Candidate::default() },
+                    Command::ToggleSelection { index: index as u32 }, Some(card.instance_id), None, Some(index as u64))?;
+            }
+        }
+        if !preview { return self.simple(obs, close, parent, true); }
+        let items = &self.ui[seat].selected[..selected];
+        let confirm = match kind {
+            SelectionKind::CardRemoval => Command::MpTakeCardRemoval {
+                instance: items[0].instance_id.ok_or(EncodeError::InvalidState("removal selection without instance"))? },
+            SelectionKind::Cook => Command::MpRestCookCards { selection: obs.push_selection(items)? },
+            _ => return Err(EncodeError::InvalidState("not a deck selection screen")),
+        };
+        self.simple(obs, confirm, parent, true)?;
+        self.simple(obs, Command::CancelSelectionPreview, parent, true)
+    }
 
-    fn mp_potion_offer(&self, run: &MpRun, obs: &mut NativeObsV1, potion: PotionId, take: Command, skip: Option<Command>, order: usize) -> Result<()> {
+    /// `take: None` shows the offer without a candidate (a reward screen covers it).
+    fn mp_potion_offer(&self, run: &MpRun, obs: &mut NativeObsV1, potion: PotionId, take: Option<Command>, skip: Option<Command>, order: usize) -> Result<()> {
         let seat = usize::from(self.decision.actor); let player = &run.roster.players()[seat];
         let source = self.potion(obs, Some(potion), self.seat_rows[seat], self.seat_rows[seat], order, player.max_potion_slots)?;
         let legal = player.potions.iter().any(Option::is_none) || player.relics.iter().any(|r| r.enabled && r.id == RelicId::Sozu);
-        self.action(obs, Candidate { source, model: id(Namespace::PotionId, potion.index()), legal, ..Candidate::default() }, take, None, None, Some(order as u64))?;
+        if let Some(take) = take {
+            self.action(obs, Candidate { source, model: id(Namespace::PotionId, potion.index()), legal, ..Candidate::default() }, take, None, None, Some(order as u64))?;
+        }
         if let Some(skip) = skip { self.simple(obs, skip, source, true)?; } Ok(())
     }
-    fn mp_relic_offer(&self, obs: &mut NativeObsV1, relic: RelicId, take: Command, skip: Option<Command>, order: usize) -> Result<()> {
+    fn mp_relic_offer(&self, obs: &mut NativeObsV1, relic: RelicId, take: Option<Command>, skip: Option<Command>, order: usize) -> Result<()> {
         let mut row = Row { kind: RowKind::Reward, model: id(Namespace::RelicId, relic.index()), detail: [RewardKind::Relic.into(),
-            ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[usize::from(self.decision.actor)], ..Row::default() };
+            ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[usize::from(self.decision.actor)], ..Row::default() };
         ints(&mut row.numbers, &[(1, as_i32(order)?)])?; let source = Self::row(obs, row)?;
         self.offered_relic(obs, relic, source, row.owner)?;
-        self.action(obs, Candidate { source, model: row.model, legal: true, ..Candidate::default() }, take, None, None, Some(order as u64))?;
+        if let Some(take) = take {
+            self.action(obs, Candidate { source, model: row.model, legal: true, ..Candidate::default() }, take, None, None, Some(order as u64))?;
+        }
         if let Some(skip) = skip { self.simple(obs, skip, source, true)?; } Ok(())
     }
-    fn mp_rewards(&self, run: &MpRun, obs: &mut NativeObsV1) -> Result<bool> {
+    fn mp_rewards(&mut self, run: &MpRun, obs: &mut NativeObsV1) -> Result<bool> {
         let seat = usize::from(self.decision.actor);
         let reward = run.rewards.as_ref().and_then(|rewards| rewards.get(seat)).ok_or(EncodeError::InvalidState("missing rewards"))?;
         if reward.completed { return Ok(false); }
+        // An open card screen covers NRewardsScreen: only its cards and Skip are clickable.
+        let card_screen = reward.overlay == Some(RewardOverlay::Card);
+        let clickable = reward.overlay.is_none();
         let mut order = 0;
-        for &amount in &reward.gold {
-            let mut row = Row { kind: RowKind::Reward, detail: [RewardKind::Gold.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+        for (index, &amount) in reward.gold.iter().enumerate() {
+            let mut row = Row { kind: RowKind::Reward, detail: [RewardKind::Gold.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
                 owner: self.seat_rows[seat], ..Row::default() }; ints(&mut row.numbers, &[(0, amount), (1, as_i32(order)?)])?;
-            row.flags.set(Flag::Used, reward.gold_taken); Self::row(obs, row)?; order += 1;
+            let claimed = reward.gold_claimed(index);
+            row.flags.set(Flag::Used, claimed); let source = Self::row(obs, row)?;
+            if !claimed && clickable {
+                self.action(obs, Candidate { source, legal: true, ..Candidate::default() },
+                    Command::MpTakeGold { index: index as u32 }, None, None, Some(order as u64))?;
+            }
+            order += 1;
         }
         if let Some(potion) = reward.potion {
-            if !reward.potion_taken { self.mp_potion_offer(run, obs, potion, Command::MpTakePotion, None, order)?; } order += 1;
+            if !reward.potion_taken { self.mp_potion_offer(run, obs, potion, clickable.then_some(Command::MpTakePotion), None, order)?; } order += 1;
         }
         for (index, potion) in reward.extra_potions.iter().enumerate() {
-            if let Some(potion) = potion { self.mp_potion_offer(run, obs, *potion, Command::MpTakeExtraPotion { index: index as u32 }, None, order)?; } order += 1;
+            if let Some(potion) = potion { self.mp_potion_offer(run, obs, *potion, clickable.then_some(Command::MpTakeExtraPotion { index: index as u32 }), None, order)?; } order += 1;
         }
         for (index, relic) in reward.extra_relics.iter().enumerate() {
-            if let Some(relic) = relic { self.mp_relic_offer(obs, *relic, Command::MpTakeExtraRelic { index: index as u32 }, None, order)?; } order += 1;
+            if let Some(relic) = relic { self.mp_relic_offer(obs, *relic, clickable.then_some(Command::MpTakeExtraRelic { index: index as u32 }), None, order)?; } order += 1;
         }
         for (index, card) in reward.special_cards.iter().enumerate() {
             if let Some(card) = card {
                 let reward_index = reward.special_card_reward_index(index).ok_or(EncodeError::InvalidState("special reward index missing"))?;
-                let mut row = Row { kind: RowKind::Reward, detail: [RewardKind::SpecialCard.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+                let mut row = Row { kind: RowKind::Reward, detail: [RewardKind::SpecialCard.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
                     owner: self.seat_rows[seat], ..Row::default() }; ints(&mut row.numbers, &[(1, as_i32(order)?)])?;
                 let parent = Self::row(obs, row)?; let source = self.card(obs, card, self.seat_rows[seat], parent, PileKind::None, None, None)?;
-                self.action(obs, Candidate { source, model: id(Namespace::CardId, card.id.index()), legal: true, ..Candidate::default() },
-                    Command::MpTakeSpecialCard { reward_index: reward_index as u32 }, Some(card.instance_id), None, Some(reward_index as u64))?;
+                if clickable {
+                    self.action(obs, Candidate { source, model: id(Namespace::CardId, card.id.index()), legal: true, ..Candidate::default() },
+                        Command::MpTakeSpecialCard { reward_index: reward_index as u32 }, Some(card.instance_id), None, Some(reward_index as u64))?;
+                }
             } order += 1;
         }
-        if !reward.card_taken {
-            let mut row = Row { kind: RowKind::Reward, detail: [RewardKind::Card.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
-                owner: self.seat_rows[seat], ..Row::default() }; ints(&mut row.numbers, &[(1, as_i32(order)?)])?; let parent = Self::row(obs, row)?;
-            for (index, card) in reward.cards.iter().enumerate() {
-                let source = self.card(obs, card, self.seat_rows[seat], parent, PileKind::None, Some(index), None)?;
-                self.action(obs, Candidate { source, model: id(Namespace::CardId, card.id.index()), legal: true, ..Candidate::default() },
-                    Command::MpTakeCard { index: index as u32 }, Some(card.instance_id), None, Some(index as u64))?;
+        // CardRewards (RewardsSetIndex 5): the room's, then CombatRoom.ExtraRewards ones.
+        let main = (!reward.card_taken && !reward.cards.is_empty()).then_some((&reward.cards, card_screen, Command::MpOpenCardReward, RewardOverlay::Card));
+        let extras = reward.extra_cards.iter().enumerate().map(|(index, cards)| cards.as_ref().map(|cards|
+            (cards, reward.overlay == Some(RewardOverlay::ExtraCard(index)), Command::MpOpenExtraCardReward { index: index as u32 },
+                RewardOverlay::ExtraCard(index))));
+        for offer in std::iter::once(main).chain(extras) {
+            if let Some((cards, open, command, overlay)) = offer {
+                let mut row = Row { kind: RowKind::Reward, detail: [RewardKind::Card.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+                    owner: self.seat_rows[seat], ..Row::default() }; ints(&mut row.numbers, &[(1, as_i32(order)?)])?;
+                row.flags.set(Flag::Selected, open); let parent = Self::row(obs, row)?;
+                if open { self.mp_card_screen(run, obs, seat, parent, cards)?; }
+                else if clickable && run.card_reward_reopenable(reward, overlay) {
+                    self.action(obs, Candidate { source: parent, legal: true, ..Candidate::default() }, command, None, None, Some(order as u64))?;
+                }
             }
+            order += 1;
         }
-        self.simple(obs, Command::MpTakeGoldSkipRemaining, self.seat_rows[seat], true)?; Ok(true)
+        // CardRemovalRewards (RewardsSetIndex 7).
+        for (index, &removed) in reward.card_removals.iter().enumerate() {
+            if !removed {
+                let open = reward.overlay == Some(RewardOverlay::CardRemoval(index));
+                let mut row = Row { kind: RowKind::Reward, detail: [RewardKind::RemoveCard.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+                    owner: self.seat_rows[seat], ..Row::default() }; ints(&mut row.numbers, &[(1, as_i32(order)?)])?;
+                row.flags.set(Flag::Selected, open); let parent = Self::row(obs, row)?;
+                if open {
+                    // DoUnsyncedCardRemoval: FromDeckForRemoval of exactly 1, Cancelable (RewardSynchronizer.cs:318-331).
+                    let deck = &run.roster.players()[seat].deck;
+                    let cards: Vec<&Card> = run.card_removal_screen(seat).ok_or(EncodeError::InvalidState("card removal screen missing"))?
+                        .iter().map(|&id| deck.iter().find(|card| card.instance_id == id)
+                        .ok_or(EncodeError::InvalidState("removal card missing"))).collect::<Result<_>>()?;
+                    self.mp_deck_select(obs, &cards, SelectionKind::CardRemoval, ChoicePurpose::RunChoiceEffectRemoveReward,
+                        1, Command::MpCancelCardRemoval)?;
+                } else if clickable {
+                    self.action(obs, Candidate { source: parent, legal: true, ..Candidate::default() },
+                        Command::MpOpenCardRemoval { index: index as u32 }, None, None, Some(order as u64))?;
+                }
+            }
+            order += 1;
+        }
+        if clickable { self.simple(obs, Command::MpProceedRewards, self.seat_rows[seat], true)?; }
+        Ok(true)
+    }
+    /// NCardRewardSelectionScreen: the open CardReward's cards and CardRewardAlternative.Generate.
+    fn mp_card_screen(&self, run: &MpRun, obs: &mut NativeObsV1, seat: usize, parent: RowHandle, cards: &[Card]) -> Result<()> {
+        for (index, card) in cards.iter().enumerate() {
+            let source = self.card(obs, card, self.seat_rows[seat], parent, PileKind::None, Some(index), None)?;
+            self.action(obs, Candidate { source, model: id(Namespace::CardId, card.id.index()), legal: true, ..Candidate::default() },
+                Command::MpTakeCard { index: index as u32 }, Some(card.instance_id), None, Some(index as u64))?;
+        }
+        self.simple(obs, Command::MpSkipCardScreen, parent, true)?;
+        if run.card_screen_reroll(seat).is_some() { self.simple(obs, Command::MpRerollCardReward, parent, true)?; }
+        self.mp_card_sacrifices(run, obs, seat, parent)
+    }
+    /// Pael's Wing's SACRIFICE alternative on the owner's card screen (PaelsWing.cs:73-81).
+    fn mp_card_sacrifices(&self, run: &MpRun, obs: &mut NativeObsV1, seat: usize, parent: RowHandle) -> Result<()> {
+        for relic in run.card_reward_sacrifices(self.net_id, seat).map_err(EncodeError::InvalidState)? {
+            self.simple(obs, Command::MpSacrificeCardReward { relic: relic as u32 }, parent, true)?;
+        }
+        Ok(())
     }
     fn mp_event(&mut self, run: &MpRun, obs: &mut NativeObsV1) -> Result<bool> {
         let seat = usize::from(self.decision.actor); let net = self.net_id;
@@ -424,6 +558,7 @@ impl NativeEncoder {
             let skip=Command::MpEventCards{selection:obs.push_selection(&[])?};
             self.mp_cards(obs,reward.cards,reward.purpose,None,
                 |index|commands[index as usize],Some(skip))?;
+            self.mp_card_sacrifices(run,obs,seat,parent)?;
             return Ok(true);
         }
         if let Some(choice) = run.native_event_card_choice(seat) {
@@ -439,11 +574,13 @@ impl NativeEncoder {
                 if let Some(potion) = potion {
                     let command = if event == EventId::WhisperingHollow { Command::MpWhisperingReward { index: index as u32 } }
                         else { Command::MpEventPotion { index: index as u32 } };
-                    self.mp_potion_offer(run, obs, *potion, command, None, index)?;
+                    self.mp_potion_offer(run, obs, *potion, Some(command), None, index)?;
                 }
             }
-            if potions.iter().all(Option::is_none) { self.simple(obs, if event == EventId::WhisperingHollow { Command::MpFinishWhisperingOption }
-                else { Command::MpFinishEventPotions }, parent, true)?; }
+            // RewardsCmd.OfferCustom: NRewardsScreen's proceed button is clickable
+            // while potion rewards remain; proceeding forfeits them.
+            self.simple(obs, if event == EventId::WhisperingHollow { Command::MpFinishWhisperingOption }
+                else { Command::MpFinishEventPotions }, parent, true)?;
             return Ok(true);
         }
         if event == EventId::RoomFullOfCheese {
@@ -465,6 +602,11 @@ impl NativeEncoder {
             let parameters = if self.legacy_mode { Vec::new() }
                 else { run.native_event_parameters(seat, display, option.dynamic_description).map_err(EncodeError::Gameplay)? };
             let source = self.event_option(obs, option.option_id, option.native_id(), option.dynamic_description, index, parent, executable, model, &parameters)?;
+            for voter in 0..run.roster.players().len() {
+                if run.native_event_vote_button(voter) == Some(index) {
+                    obs.push_edge(Edge { from: self.seat_rows[voter], to: source, relation: Relation::Target })?;
+                }
+            }
             if let Some(sts2_sim::run::NativeEventOffer::Relic(relic)) = run.native_event_offer(seat, option.option_id) {
                 self.offered_relic(obs, relic, source, self.seat_rows[seat])?;
             }
@@ -487,13 +629,13 @@ impl NativeEncoder {
         }
         Ok(true)
     }
-    fn mp_rest(&self, run: &MpRun, obs: &mut NativeObsV1) -> Result<bool> {
+    fn mp_rest(&mut self, run: &MpRun, obs: &mut NativeObsV1) -> Result<bool> {
         let seat = usize::from(self.decision.actor); let player = &run.roster.players()[seat];
-        if run.native_rest_completed(seat) { return Ok(false); }
+        // Proceed opened this seat's map with travel enabled (NRestSiteRoom.cs:458-469).
         let active = run.native_rest_menu_available(seat);
         for (index, &(kind, enabled)) in run.native_rest_options(seat).ok_or(EncodeError::InvalidState("rest state missing"))?.iter().enumerate() {
             let mut row = Row { kind: RowKind::RestService, detail: [id(Namespace::RestOptionKind, kind as usize), ContentId::ABSENT,
-                ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[seat], ..Row::default() };
+                ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], owner: self.seat_rows[seat], ..Row::default() };
             ints(&mut row.numbers, &[(3, as_i32(index)?)])?; row.flags.set(Flag::Locked, !enabled);
             if kind == RestOptionKind::Heal {
                 let heal = if self.legacy_mode { run.native_rest_base_heal_amount(seat) } else { run.native_rest_heal_amount(seat) };
@@ -517,6 +659,13 @@ impl NativeEncoder {
         if let Some(choices) = run.rest_smith_choices(self.net_id, seat).map_err(EncodeError::InvalidState)? {
             self.mp_instances(obs, &run.world.run, player, choices, ChoicePurpose::NativeModalKindSmith, None,
                 |instance| Command::MpRestSmith { instance: Some(instance) }, Some(Command::MpRestSmith { instance: None }))?;
+        } else if let Some(choices) = run.rest_cook_choices(self.net_id, seat).map_err(EncodeError::InvalidState)? {
+            // CookRestSiteOption.OnSelect: FromDeckForRemoval of exactly 2, Cancelable and
+            // RequireManualConfirmation (CookRestSiteOption.cs:43-59).
+            let cards: Vec<&Card> = choices.iter().map(|&id| player.deck.iter().find(|card| card.instance_id == id)
+                .ok_or(EncodeError::InvalidState("cook card missing"))).collect::<Result<_>>()?;
+            let close = Command::MpRestCookCards { selection: obs.push_selection(&[])? };
+            self.mp_deck_select(obs, &cards, SelectionKind::Cook, ChoicePurpose::RunDeckChoiceKindCook, 2, close)?;
         } else if let Some(targets) = run.rest_mend_targets(self.net_id, seat).map_err(EncodeError::InvalidState)? {
             let parent = self.mp_choice(obs, ChoicePurpose::NativeModalKindMend, None, 1, 1, 0, true, true, false)?;
             for &target in targets {
@@ -530,8 +679,8 @@ impl NativeEncoder {
             self.mp_cards(obs, cards, ChoicePurpose::NativeModalKindRestCardReward, None, |index| Command::MpRestCardReward { index: Some(index) },
                 Some(Command::MpRestCardReward { index: None }))?;
         } else if let Some(potion) = run.rest_potion_reward(self.net_id, seat).map_err(EncodeError::InvalidState)? {
-            self.mp_potion_offer(run, obs, potion, Command::MpRestPotionReward { accept: true }, Some(Command::MpRestPotionReward { accept: false }), 0)?;
-        } else if active { self.simple(obs, Command::MpSkipRest, self.seat_rows[seat], true)?; }
+            self.mp_potion_offer(run, obs, potion, Some(Command::MpRestPotionReward { accept: true }), Some(Command::MpRestPotionReward { accept: false }), 0)?;
+        } else if run.native_rest_proceed_available(seat) { self.simple(obs, Command::MpSkipRest, self.seat_rows[seat], true)?; }
         Ok(true)
     }
     fn mp_treasure(&self, run: &MpRun, obs: &mut NativeObsV1) -> Result<()> {
@@ -542,15 +691,19 @@ impl NativeEncoder {
         let parent = Self::row(obs, row)?;
         if !opened { self.simple(obs, Command::MpOpenTreasure, parent, true)?; }
         if opened {
+            let round = u32::try_from(run.treasure_round()).map_err(|_| EncodeError::InvalidState("treasure round"))?;
             for (index, &relic) in run.treasure_relics.iter().enumerate() {
                 let mut row = Row { kind: RowKind::Offer, model: id(Namespace::RelicId, relic.index()), parent, ..Row::default() };
                 ints(&mut row.numbers, &[(1, as_i32(index)?)])?; let source = Self::row(obs, row)?;
                 for (owner, vote) in run.native_treasure_votes().iter().enumerate() {
                     if *vote == Some(Some(index)) { obs.push_edge(Edge { from: self.seat_rows[owner], to: source, relation: Relation::Target })?; }
                 }
-                self.action(obs, Candidate { source, model: row.model, legal: true, ..Candidate::default() }, Command::MpVoteTreasure { index: Some(index as u32) }, None, None, Some(index as u64))?;
+                self.action(obs, Candidate { source, model: row.model, legal: true, ..Candidate::default() }, Command::MpVoteTreasure { index: Some(index as u32), round }, None, None, Some(index as u64))?;
             }
-            self.simple(obs, Command::MpVoteTreasure { index: None }, parent, true)?;
+            // NTreasureRoom.OpenChest enables its Skip button only for a solo run.
+            if run.roster.players().len() == 1 {
+                self.simple(obs, Command::MpVoteTreasure { index: None, round }, parent, true)?;
+            }
         }
         Ok(())
     }

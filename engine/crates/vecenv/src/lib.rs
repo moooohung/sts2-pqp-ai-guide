@@ -310,13 +310,16 @@ impl<S: LaneSim> VecEnv<S> {
                 if result.1.is_none() { unsafe { write_wire(&lane.sim, &slots, i) }; }
                 result
             }).collect());
-        let mut error = None;
+        self.record_resets(resets)
+    }
+
+    fn record_resets(&mut self, resets: Vec<(usize, Option<String>)>) -> Result<(), String> {
+        let mut first_error = None;
         for (count, reason) in resets {
             self.refused_resets += count;
-            if error.is_none() { error = reason; }
+            if first_error.is_none() { first_error = reason; }
         }
-        if let Some(e) = error { return Err(e); }
-        Ok(())
+        first_error.map_or(Ok(()), Err)
     }
 
     /// Step every lane with its model-mask candidate slot. Ended or refused
@@ -325,6 +328,9 @@ impl<S: LaneSim> VecEnv<S> {
     pub fn step(&mut self, actions: &[i32], obs: &mut WireBatch, out: &mut StepResults) -> Result<usize, String> {
         let n = self.num_envs;
         assert_eq!(actions.len(), n);
+        if obs.n != n {
+            return Err(format!("expected {n} observation lanes, got {}", obs.n));
+        }
         let slots = obs.slots();
         type Row = (f32, bool, bool, bool, i32, f32, i32, u64, Option<Vec<i32>>, Option<&'static str>);
         let (pool, lanes) = (&self.pool, &mut self.lanes);
@@ -397,12 +403,7 @@ impl<S: LaneSim> VecEnv<S> {
                 let k = inline.iter().position(|&x| x == i)?;
                 Some(reset_lane(lane, seeds[k]))
             }).collect());
-        let mut error = None;
-        for (count, reason) in resets {
-            self.refused_resets += count;
-            if error.is_none() { error = reason; }
-        }
-        if let Some(e) = error { return Err(e); }
+        self.record_resets(resets)?;
         for &(i, _) in &ended_lanes {
             unsafe { write_wire(&self.lanes[i].sim, &slots, i) };
         }

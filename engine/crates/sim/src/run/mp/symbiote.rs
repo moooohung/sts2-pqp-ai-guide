@@ -1,7 +1,11 @@
 //! Symbiote.Approach / KillWithFire: recipient-owned deck selectors and event RNG.
-use crate::identity::EventId;
+//! The options and selectors run through the generic event flow
+//! (`choose_event_option`, `event_card_modal`, `select_event_cards`); these
+//! entry points keep the Symbiote-specific API on top of it.
+use crate::identity::{EnchantmentId, EventId, EventOptionId};
 use super::{MpPhase, MpRun};
-use crate::{card::Card, run::{events, manager::RunManager}};
+use super::events::EventCardAction;
+use crate::run::events::{self, EventOptionIdentity, EventState};
 
 impl MpRun {
     pub(super) fn begin_symbiote(&mut self) -> Result<(), &'static str> {
@@ -10,92 +14,78 @@ impl MpRun {
             let p = self.roster.player(seat).unwrap();
             self.event_done[seat] = p.hp <= 0;
             self.events[seat] = if p.hp <= 0 { None } else {
-                Some(events::initialize(EventId::Symbiote,
+                let mut event = events::initialize(EventId::Symbiote,
                     self.world.run.rngs.seed.wrapping_add(seat as u64),
-                    p.gold, 0, p.hp, p.max_hp).ok_or("Symbiote initializer missing")?)
+                    p.gold, 0, p.hp, p.max_hp).ok_or("Symbiote initializer missing")?;
+                // Symbiote.GenerateInitialOptions: APPROACH_LOCKED (null action)
+                // when no Deck card can take Corrupted.
+                let approach = !self.enchantable_event_cards(seat, "Corrupted", None).is_empty();
+                for option in &mut event.options {
+                    if option.option_id.is(EventOptionId::SymbioteInitialApproach) { option.enabled = approach; }
+                }
+                Some(event)
             };
         }
         Ok(())
     }
 
-    fn symbiote_candidates(&self, seat: usize, option: i32) -> Vec<u32> {
-        let deck = &self.roster.player(seat).unwrap().deck;
-        if option == 0 {
-            deck.iter().filter(|c| RunManager::event_can_enchant(c, "Corrupted"))
-                .map(|c| c.instance_id).collect()
+    /// Approach: FromDeckForEnchantment(Corrupted, 1); KillWithFire:
+    /// FromDeckForTransformation(1) then TransformToRandom on the event Rng.
+    /// One candidate is taken without a selector (CardSelectCmd, count <= MinSelect).
+    pub(super) fn choose_symbiote(&mut self, seat: usize, event: EventState,
+        option: EventOptionIdentity) -> Result<(), &'static str> {
+        // The one-card modal below is Kill With Fire's Symbiote CardsVar.
+        const _: () = assert!(crate::run::event_vars::symbiote::CARDS == 1);
+        let (cards, action) = if option.is(EventOptionId::SymbioteInitialApproach) {
+            (self.enchantable_event_cards(seat, "Corrupted", None), EventCardAction::Enchant(EnchantmentId::Corrupted, 1))
         } else {
-            // The solo transformation filter has the same eligibility as removal;
-            // removal prioritizes curses, so restore Deck.Cards order for this UI.
-            let mut indices = RunManager::removable_card_indices(deck);
-            indices.sort_unstable();
-            indices.into_iter().map(|i| deck[i].instance_id).collect()
+            (self.transformable_event_cards(seat), EventCardAction::Transform)
+        };
+        self.events[seat] = Some(event);
+        if cards.is_empty() {
+            self.finish_event_seat(seat);
+            return Ok(());
         }
-    }
-
-    pub fn choose_symbiote_option(&mut self, net_id: u64, seat: usize, option: usize)
-        -> Result<(), &'static str> {
-        self.roster.actor(net_id, seat)?;
-        if self.phase != MpPhase::Event || self.world.current_room != Some("SYMBIOTE") {
-            return Err("not at Symbiote");
-        }
-        let event = self.events[seat].as_ref().ok_or("event already finished")?;
-        if event.flags != 0 { return Err("event selector already open"); }
-        if option >= event.options.len() { return Err("invalid event option"); }
-        let candidates = self.symbiote_candidates(seat, option as i32);
-        if option == 0 && candidates.is_empty() { return Err("Symbiote Approach is locked"); }
-        if candidates.is_empty() {
-            self.finish_symbiote(seat);
-        } else {
-            let event = self.events[seat].as_mut().unwrap();
-            event.ints[0] = option as i32;
-            event.flags = 1;
+        let single = cards.len() == 1;
+        self.begin_event_card_modal(seat, cards, 1, 1, false, action)?;
+        if single {
+            let net = self.roster.player(seat).unwrap().net_id;
+            self.select_event_cards(net, seat, &[0])?;
         }
         Ok(())
     }
 
-    pub fn symbiote_choices(&self, net_id: u64, seat: usize) -> Result<Vec<u32>, &'static str> {
+    fn at_symbiote(&self, net_id: u64, seat: usize) -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Event || self.world.current_room != Some("SYMBIOTE") {
             return Err("not at Symbiote");
         }
+        Ok(())
+    }
+
+    /// `option` indexes the page's options (Approach, Kill with Fire).
+    pub fn choose_symbiote_option(&mut self, net_id: u64, seat: usize, option: usize)
+        -> Result<(), &'static str> {
+        self.at_symbiote(net_id, seat)?;
         let event = self.events[seat].as_ref().ok_or("event already finished")?;
-        if event.flags != 1 { return Err("event selector missing"); }
-        Ok(self.symbiote_candidates(seat, event.ints[0]))
+        if self.event_card_modals[seat].is_some() { return Err("event selector already open"); }
+        let chosen = event.options.get(option).ok_or("invalid event option")?;
+        if !chosen.enabled { return Err("Symbiote Approach is locked"); }
+        let enabled = event.options[..option].iter().filter(|o| o.enabled).count();
+        self.choose_event_option(net_id, seat, enabled)
+    }
+
+    pub fn symbiote_choices(&self, net_id: u64, seat: usize) -> Result<Vec<u32>, &'static str> {
+        self.at_symbiote(net_id, seat)?;
+        let modal = self.event_card_modals[seat].as_ref().ok_or("event selector missing")?;
+        Ok(modal.cards.iter().map(|c| c.instance_id).collect())
     }
 
     pub fn select_symbiote_card(&mut self, net_id: u64, seat: usize, instance: u32)
         -> Result<(), &'static str> {
-        if !self.symbiote_choices(net_id, seat)?.contains(&instance) { return Err("invalid event card"); }
-        let mut next = self.clone();
-        let mut event = next.events[seat].take().unwrap();
-        let index = next.roster.player(seat).unwrap().deck.iter()
-            .position(|c| c.instance_id == instance).unwrap();
-        if event.ints[0] == 0 {
-            let card = &mut next.roster.player_mut(seat).unwrap().deck[index];
-            if !crate::card::enchant::apply_static_enchantment(card, "Corrupted", 1) {
-                return Err("event enchantment capacity exceeded");
-            }
-        } else {
-            let original = next.roster.player(seat).unwrap().deck[index].clone();
-            let pool = super::super::card_pools::transformations(&original, true)?;
-            if pool.is_empty() { return Err("empty transform pool"); }
-            let id = pool[event.rng.choice_index(pool.len())];
-            next.world.run.next_card_id = next.world.run.next_card_id.max(next.roster.next_card_id);
-            let iid = next.world.run.new_card_id();
-            let mut card = Card::from_factory(id, false, iid).ok_or("transform card factory")?;
-            card.owner = seat as u8;
-            next.roster.player_mut(seat).unwrap().remove_deck_card(index);
-            super::cards::add(&mut next.roster, &mut next.world.run, seat, card)?;
-        }
-        next.finish_symbiote(seat);
-        *self = next;
-        Ok(())
-    }
-
-    fn finish_symbiote(&mut self, seat: usize) {
-        self.events[seat] = None;
-        self.event_done[seat] = true;
-        if self.event_done.iter().all(|done| *done) { self.finish_noncombat(); }
+        let index = self.symbiote_choices(net_id, seat)?.iter().position(|&id| id == instance)
+            .ok_or("invalid event card")?;
+        self.select_event_cards(net_id, seat, &[index])
     }
 }
 
@@ -152,6 +142,7 @@ mod tests {
     fn locked_approach_cannot_open_a_selector_and_empty_transform_finishes() {
         let mut run = event();
         run.roster.player_mut(1).unwrap().deck.clear();
+        run.begin_symbiote().unwrap();
         assert_eq!(run.choose_symbiote_option(42, 1, 0), Err("Symbiote Approach is locked"));
         assert!(run.symbiote_choices(42, 1).is_err());
         run.choose_symbiote_option(42, 1, 1).unwrap();

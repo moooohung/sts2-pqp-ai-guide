@@ -46,7 +46,8 @@ impl MpRun {
                     |c|c.potion_slots_for_player(owner).expect("attached multiplayer potion slots")),
                 potion_slots:p.max_potion_slots,
                 rng:ReplayPlayerRngs{rewards:&p.rngs.rewards,shops:&p.rngs.shops,
-                    transformations:&p.rngs.transformations},
+                    transformations:&p.rngs.transformations,
+                    non_combat_generation:&p.rngs.non_combat_generation},
                 card_rarity_odds:p.card_rarity_offset,potion_reward_odds:p.potion_reward_odds,
                 relic_bag:&self.world.player_bags[seat],
             }
@@ -63,14 +64,17 @@ impl MpRun {
                         enabled:true,offer:Some(crate::run::NativeEventOffer::Relic(relic)),
                     }).collect()
                 }})
-        }else if run.room_type==RoomType::Event {self.events[local_seat].as_ref().map(|event|ReplayEventView {
+        }else if run.room_type==RoomType::Event {self.events[local_seat].as_ref()
+            .or(self.finished_event(local_seat)).map(|event|ReplayEventView {
             id:event.id,rng:event.rng.clone(),
             options:event.options.iter().map(|o|ReplayEventOption {
                 identity:o.option_id,enabled:o.enabled,
                 offer:event.native_offer(o.option_id,&self.roster.players()[local_seat].potions),
             }).collect(),
         })}else{None};
-        let shops=if self.phase==MpPhase::Shop {
+        // A seat's proceed only opens its map (RunManager.Proceed); the MerchantRoom and its
+        // inventory stay until the party travels (MerchantRoom.Exit).
+        let shops=if run.room_type==RoomType::Shop&&self.shops.len()==self.roster.players().len() {
             (0..self.roster.players().len()).map(|seat|
                 self.native_shop_offers(seat).map(|offers|offers.collect())).collect::<Result<_,_>>()?
         }else{Vec::new()};

@@ -118,11 +118,21 @@ public sealed class LocalStorageBudget
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await using var stream = new FileStream(path, append ? FileMode.Append : FileMode.CreateNew,
                 FileAccess.Write, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.WriteThrough);
-            await stream.WriteAsync(bytes, ct);
+            if (MidWriteForTest is { } half && bytes.Length > 1)
+            {
+                await stream.WriteAsync(bytes.AsMemory(0, bytes.Length / 2), ct);
+                await stream.FlushAsync(ct);
+                half(path);
+                await stream.WriteAsync(bytes.AsMemory(bytes.Length / 2), ct);
+            }
+            else await stream.WriteAsync(bytes, ct);
             await stream.FlushAsync(ct);
         }
         finally { gate.Release(); }
     }
+    // Tests only: called with the file's path when half of a write is on disk. The kill test stops the process
+    // inside it, which leaves a half-written file.
+    internal Action<string>? MidWriteForTest { get; set; }
     // Brings an install back within budget without writing (first launch of a new version).
     public async Task CompactAsync(CancellationToken ct = default)
     {
@@ -311,17 +321,34 @@ public sealed class LocalStorageBudget
     // The server terminally refused this run's upload (400/413/422). Kept beside the retained journal so the refusal
     // outlives the 7-day quarantine of the rejected copies; not ".rejected", which that quarantine expires.
     internal const string ServerRejectedSuffix = ".server_rejected";
-    internal void MarkServerRejected(string runId)
+    internal bool IsServerRejected(string runId) =>
+        File.Exists(Path.Combine(Root, "incomplete", runId + ".jsonl" + ServerRejectedSuffix));
+    // When the server last refused the run: the marker's last-write time. Null when it never did.
+    internal DateTime? ServerRejectedAtUtc(string runId)
     {
-        string journal = Path.Combine(Root, "incomplete", runId + ".jsonl");
-        if (File.Exists(journal) || File.Exists(journal + ".retained"))
+        var marker = new FileInfo(Path.Combine(Root, "incomplete", runId + ".jsonl" + ServerRejectedSuffix));
+        return marker.Exists ? marker.LastWriteTimeUtc : null;
+    }
+    // The marker is an empty file, as the published build writes it. `atUtc` stamps the refusal on it (the queue's
+    // clock); a later refusal renews the stamp.
+    internal void MarkServerRejected(string runId, DateTime? atUtc = null)
+    {
+        string incomplete = Path.Combine(Root, "incomplete");
+        string journal = Path.Combine(incomplete, runId + ".jsonl");
+        if (File.Exists(journal) || File.Exists(journal + ".retained") ||
+            RunFiles().Any(f => f.Id == runId && f.Path.EndsWith(".json.oversize", StringComparison.Ordinal)))
+        {
+            Directory.CreateDirectory(incomplete);
             File.WriteAllBytes(journal + ServerRejectedSuffix, []);
+            if (atUtc is { } at) File.SetLastWriteTimeUtc(journal + ServerRejectedSuffix, at);
+        }
     }
     public void DeleteAcknowledgedJournal(string runId)
     {
         string path = Path.Combine(Root, "incomplete", runId + ".jsonl");
         if (File.Exists(path)) File.Delete(path);
         if (File.Exists(path + ".retained")) File.Delete(path + ".retained");
+        if (File.Exists(path + ServerRejectedSuffix)) File.Delete(path + ServerRejectedSuffix);
         if (File.Exists(path + ".payload")) File.Delete(path + ".payload");
         if (Directory.Exists(Path.GetDirectoryName(path)))
             foreach (var payload in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".*.payload*"))
@@ -341,7 +368,14 @@ public sealed class LocalStorageBudget
             receipt.CopyTo(padded,0);
             using var file=new FileStream(path,FileMode.Open,FileAccess.Write,FileShare.None,16384,FileOptions.WriteThrough);
             if(file.Length!=16384)throw new IOException("receipt reservation missing");
-            await file.WriteAsync(padded,ct);file.Flush(true);
+            if(MidWriteForTest is {} half)
+            {
+                await file.WriteAsync(padded.AsMemory(0,8192),ct);file.Flush(true);
+                half(path);
+                await file.WriteAsync(padded.AsMemory(8192),ct);
+            }
+            else await file.WriteAsync(padded,ct);
+            file.Flush(true);
         } finally {gate.Release();}
     }
 }

@@ -207,9 +207,9 @@ impl Combat {
         let activation = self.record_orb_activation(owner, orb, "evoke", dequeued);
         match orb.kind {
             OrbKind::Lightning => {
-                if value > 0 && let Some(t) = self.orb_random_target() {
+                if let Some(t) = self.orb_random_target() {
                     activation.target(t);
-                    self.apply_damage(t, value, Props::UNPOWERED, Some(owner));
+                    self.orb_damage(owner, t, value);
                     targets.push(t);
                 }
             }
@@ -240,7 +240,7 @@ impl Combat {
                 // `MinBy(CurrentHp)`: the first enemy with the lowest HP.
                 if value > 0 && let Some(&t) = hittable.iter().min_by_key(|&&e| self.cr(e).hp) {
                     activation.target(t);
-                    self.apply_damage(t, value, Props::UNPOWERED, Some(owner));
+                    self.orb_damage(owner, t, value);
                     targets.push(t);
                 }
             }
@@ -254,7 +254,7 @@ impl Combat {
                     let selected = self.hittable_enemies();
                     activation.targets(&selected);
                     for t in selected {
-                        self.apply_damage(t, value, Props::UNPOWERED, Some(owner));
+                        self.orb_damage(owner, t, value);
                         targets.push(t);
                     }
                 }
@@ -262,6 +262,13 @@ impl Combat {
         }
         self.after_orb_evoked(owner, orb.kind, &targets);
         targets
+    }
+
+    /// LightningOrb.cs:62, DarkOrb.cs:54, GlassOrb.cs:39,51: CreatureCmd.Damage(Unpowered,
+    /// Owner.Creature) with every ModifyDamage hook, so caps such as Hard to Kill apply.
+    fn orb_damage(&mut self, owner: CId, target: CId, value: i32) {
+        let damage = self.modify_sourceless_damage(value, Some(owner), target, Props::UNPOWERED);
+        self.apply_damage(target, damage, Props::UNPOWERED, Some(owner));
     }
 
     fn orb_random_target(&mut self) -> Option<CId> {
@@ -286,15 +293,15 @@ impl Combat {
         }
     }
 
-    fn orb_passive_once(&mut self, owner: CId, i: usize) {
+    pub(crate) fn orb_passive_once(&mut self, owner: CId, i: usize) {
         let orb = self.players[owner].orbs.orbs[i];
         let value = self.orb_passive_value(owner, orb);
         let activation = self.record_orb_activation(owner, orb, "passive", false);
         match orb.kind {
             OrbKind::Lightning => {
-                if value > 0 && let Some(t) = self.orb_random_target() {
+                if let Some(t) = self.orb_random_target() {
                     activation.target(t);
-                    self.apply_damage(t, value, Props::UNPOWERED, Some(owner));
+                    self.orb_damage(owner, t, value);
                 }
             }
             OrbKind::Frost => {
@@ -330,7 +337,7 @@ impl Combat {
                     let selected = self.hittable_enemies();
                     activation.targets(&selected);
                     for t in selected {
-                        self.apply_damage(t, value, Props::UNPOWERED, Some(owner));
+                        self.orb_damage(owner, t, value);
                     }
                 }
             }
@@ -358,7 +365,7 @@ impl Combat {
         if self.is_over_or_ending() || self.players[owner].orbs.orbs.is_empty() {
             return;
         }
-        self.orb_passive(owner, 0);
+        self.orb_passive_once(owner, 0);
     }
 
     pub fn count_orbs(&self, owner: CId, kind: OrbKind) -> i32 {
@@ -414,6 +421,24 @@ mod tests {
         assert!(recorder.orb_activations().is_empty());
         assert!(recorder.orb_traces().is_empty());
         assert!(recorder.orb_entities().is_empty());
+    }
+
+    #[test]
+    fn dark_orb_evoke_is_capped_by_hard_to_kill() {
+        // HardToKillPower applies its cap after block (0.114.0).
+        let run = RunManager::new(7, RunOptions::default()).run_ctx().clone();
+        let mut c = Combat::new(run, 7);
+        c.setup_encounter("TUNNELER_WEAK", &mut crate::rng::Rng::new(7));
+        let enemy = c.enemies[0];
+        c.apply_power_to(enemy, PowerId::HardToKill, 9, Some(enemy));
+        c.channel_orb(0, OrbKind::Dark);
+        c.players[0].orbs.orbs[0].val = 12;
+        c.cr_mut(enemy).block = 5;
+        let hp = c.cr(enemy).hp;
+        c.evoke_front_orb(0);
+        assert!(c.fault.is_none(), "{:?}", c.fault);
+        assert_eq!(hp - c.cr(enemy).hp, 7);
+        assert_eq!(c.cr(enemy).block, 0);
     }
 
     #[test]

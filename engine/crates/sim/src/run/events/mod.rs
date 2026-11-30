@@ -23,6 +23,8 @@ use crate::identity::{EventId, EventPageId};
 include!(concat!(env!("OUT_DIR"), "/gen_event_identity.rs"));
 pub(crate) mod tinker_time;
 pub(crate) mod trial;
+pub(crate) mod ancients_0113;
+pub(crate) mod content_0113;
 
 pub(crate) const MAX_EVENT_OPTIONS: usize = 16;
 pub(crate) fn sphere_reward_option_id(index:usize,action:usize)->&'static str {
@@ -34,6 +36,12 @@ pub(crate) fn sphere_reward_option_id(index:usize,action:usize)->&'static str {
 pub(crate) const MAX_EVENT_CARDS: usize = 24;
 pub(crate) const MAX_EVENT_RELICS: usize = 8;
 pub(crate) const MAX_EVENT_EFFECTS: usize = 8;
+
+/// RelicFactory.RollRarity: event callers supply their own instance stream.
+pub(crate) fn relic_rarity(rng: &mut Rng) -> usize {
+    let roll = rng.next_float(1.0) as f32;
+    if roll < 0.5 { 0 } else if roll < 0.83 { 1 } else { 2 }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventDescription {
@@ -561,6 +569,10 @@ pub(crate) fn initialize(
         Rng::new(run_seed.wrapping_add(crate::rng::deterministic_hash64(id.name()))),
     );
     match id {
+        id if content_0113::owns(id) => {
+            content_0113::initialize(&mut event).ok()?;
+            Some(event)
+        }
         EventId::TinkerTime => { tinker_time::initialize(&mut event); Some(event) }
         EventId::Trial => { trial::initialize(&mut event); Some(event) }
         EventId::BattlewornDummy => {
@@ -580,8 +592,8 @@ pub(crate) fn initialize(
         }
         EventId::WelcomeToWongos | EventId::FakeMerchant | EventId::RanwidTheElder | EventId::RelicTrader | EventId::Nonupeipe => Some(event), // Owner inventory and bag initialization in RunManager.
         EventId::Vakuu => {
-            // Vakuu.GenerateInitialOptions: shuffle ALL three pools in order;
-            // choosing one item directly would consume only three draws, not seven.
+            // Standard has no run-model bans and these relics have no IsAllowed
+            // override. Each nonempty pool consumes one draw, never a shuffle.
             let pools = [
                 vec![(RelicId::BloodSoakedRose, "Blood-Soaked Rose"),
                     (RelicId::WhisperingEarring, "Whispering Earring"), (RelicId::Fiddle, "Fiddle")],
@@ -590,12 +602,13 @@ pub(crate) fn initialize(
                 vec![(RelicId::ChoicesParadox, "Choices Paradox"), (RelicId::MusicBox, "Music Box"),
                     (RelicId::LordsParasol, "Lord's Parasol"), (RelicId::JeweledMask, "Jeweled Mask")],
             ];
-            for (option, mut pool) in ["relic_1", "relic_2", "relic_3"].into_iter().zip(pools) {
-                event.rng.shuffle(&mut pool);
-                event.relics.push(pool[0].0);
+            let selected = ancients_0113::three_pools(&mut event.rng,
+                [&pools[0], &pools[1], &pools[2]], |_| true);
+            for (option, (id, label)) in ["relic_1", "relic_2", "relic_3"].into_iter().zip(selected) {
+                event.relics.push(id);
                 // Frozen policy UI text; the Sere Talon pickup still applies
                 // its C# max-HP loss in the gameplay continuation.
-                event.options.push(EventOption::new(option, pool[0].1, "Gain a relic"));
+                event.options.push(EventOption::new(option, label, "Gain a relic"));
             }
             Some(event)
         }
@@ -693,6 +706,11 @@ pub(crate) fn initialize(
                 "Keep the Key",
                 "Fight for Lantern Key card",
             ));
+            Some(event)
+        }
+        EventId::WarHistorianRepy => {
+            event.options.push(EventOption::new("unlock_cage", "Unlock Cage", "Gain History Course"));
+            event.options.push(EventOption::new("unlock_chest", "Unlock Chest", "Gain 2 relics and 2 potions"));
             Some(event)
         }
         // RunManager fills this table from the live character pool.
@@ -823,18 +841,18 @@ pub(crate) fn initialize(
                 },
                 description: "Enchant 1 card with Steady",
                 dynamic_description: None,
-                enabled: gold >= 55,
+                enabled: gold >= crate::run::event_vars::waterlogged_scriptorium::GOLD,
             });
             event.options.push(EventOption {
                 option_id: "prickly_sponge",
-                label: if gold >= 99 {
-                    "Prickly Sponge (99g)"
+                label: if gold >= 120 {
+                    "Prickly Sponge (120g)"
                 } else {
                     "Prickly Sponge"
                 },
                 description: "Enchant 2 cards with Steady",
                 dynamic_description: None,
-                enabled: gold >= 99,
+                enabled: gold >= crate::run::event_vars::waterlogged_scriptorium::PRICKLY_SPONGE_GOLD,
             });
             Some(event)
         }
@@ -857,7 +875,7 @@ pub(crate) fn initialize(
             event.options.push(EventOption::new(
                 "light",
                 "Door of Light",
-                "Upgrade 2 random cards",
+                "Upgrade 1 card",
             ));
             event.options.push(EventOption::new(
                 "dark",
@@ -1059,14 +1077,14 @@ pub(crate) fn initialize(
                 label: if gold >= 50 { "Bone Tea (50g)" } else { "Bone Tea" },
                 description: "Gain Bone Tea relic",
                 dynamic_description: None,
-                enabled: gold >= 50,
+                enabled: gold >= crate::run::event_vars::tea_master::BONE_TEA_COST,
             });
             event.options.push(EventOption {
                 option_id: "ember_tea",
                 label: if gold >= 150 { "Ember Tea (150g)" } else { "Ember Tea" },
                 description: "Gain Ember Tea relic",
                 dynamic_description: None,
-                enabled: gold >= 150,
+                enabled: gold >= crate::run::event_vars::tea_master::EMBER_TEA_COST,
             });
             event.options.push(EventOption::new(
                 "discourtesy",
@@ -1140,7 +1158,7 @@ pub(crate) fn initialize(
             event.options.push(EventOption {
                 option_id: "breathing",
                 label: "Breathing Techniques",
-                description: "Pay 50g, gain 2 Enlightenment cards",
+                description: "Pay 25g, gain 1 Enlightenment card",
                 dynamic_description: None,
                 enabled: true,
             });
@@ -1149,14 +1167,14 @@ pub(crate) fn initialize(
                 label: "Emotional Awareness",
                 description: "Pay 125g, remove 1 card",
                 dynamic_description: None,
-                enabled: gold >= 125,
+                enabled: gold >= crate::run::event_vars::zen_weaver::EMOTIONAL_AWARENESS_COST,
             });
             event.options.push(EventOption {
                 option_id: "acupuncture",
                 label: "Arachnid Acupuncture",
                 description: "Pay 250g, remove 2 cards",
                 dynamic_description: None,
-                enabled: gold >= 250,
+                enabled: gold >= crate::run::event_vars::zen_weaver::ARACHNID_ACUPUNCTURE_COST,
             });
             Some(event)
         }
@@ -1178,11 +1196,12 @@ pub(crate) fn roll_trash_relic(event: &mut EventState) -> RelicId {
 pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventState, option_id: S) -> Option<EventResolution> {
     let option_id = option_id.resolve(event);
     use crate::identity::EventOptionId as O;
+    use crate::run::event_vars as v;
     match event.id {
         // C# ThisOrThat.Plain damages before granting gold.
         EventId::ThisOrThat if option_id.is(O::ThisOrThatInitialPlain) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::LoseHp(6));
+            out.effects.push(EventEffect::LoseHp(v::this_or_that::HP_LOSS));
             out.effects.push(EventEffect::GainGold(event.ints[0]));
             Some(out)
         }
@@ -1190,7 +1209,7 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
             if option_id.is(O::AbyssalBathsInitialAbstain) || option_id.is(O::AbyssalBathsAllExitBaths) {
                 let mut out = EventResolution::finished();
                 if option_id.is(O::AbyssalBathsInitialAbstain) {
-                    out.effects.push(EventEffect::Heal(10));
+                    out.effects.push(EventEffect::Heal(v::abyssal_baths::HEAL));
                 }
                 return Some(out);
             }
@@ -1207,7 +1226,7 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
             let damage = event.ints[0];
             event.ints[0] = damage + 1;
             let mut out = EventResolution::continuing();
-            out.effects.push(EventEffect::GainMaxHp(2));
+            out.effects.push(EventEffect::GainMaxHp(v::abyssal_baths::MAX_HP));
             out.effects.push(EventEffect::LoseHp(damage));
             out.next_options.push(EventOption::new(
                 "linger",
@@ -1223,12 +1242,12 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
         }
         EventId::WaterloggedScriptorium if option_id.is(O::WaterloggedScriptoriumInitialBloodyInk) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::GainMaxHp(6));
+            out.effects.push(EventEffect::GainMaxHp(v::waterlogged_scriptorium::MAX_HP));
             Some(out)
         }
         EventId::DrowningBeacon if option_id.is(O::DrowningBeaconInitialClimb) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::LoseMaxHp(13));
+            out.effects.push(EventEffect::LoseMaxHp(v::drowning_beacon::HP_LOSS));
             out.effects.push(EventEffect::AddRelic(RelicId::FresnelLens));
             Some(out)
         }
@@ -1239,7 +1258,7 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
         }
         EventId::DenseVegetation if option_id.is(O::DenseVegetationInitialTrudgeOn) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::LoseHp(8));
+            out.effects.push(EventEffect::LoseHp(v::dense_vegetation::HP_LOSS));
             out.effects.push(EventEffect::GainGold(event.ints[0]));
             Some(out)
         }
@@ -1330,12 +1349,12 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
         EventId::SunkenStatue if option_id.is(O::SunkenStatueInitialDiveIntoWater) => {
             let mut out = EventResolution::finished();
             out.effects.push(EventEffect::GainGold(event.ints[0]));
-            out.effects.push(EventEffect::LoseHp(7));
+            out.effects.push(EventEffect::LoseHp(v::sunken_statue::HP_LOSS));
             Some(out)
         }
         EventId::TrashHeap if option_id.is(O::TrashHeapInitialDiveIn) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::LoseHp(8));
+            out.effects.push(EventEffect::LoseHp(v::trash_heap::HP_LOSS));
             out.effects.push(EventEffect::RollTrashRelic);
             Some(out)
         }
@@ -1355,7 +1374,7 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
             let name = CARDS[event.rng.choice_index(CARDS.len())];
             let card = CardId::from_name(name)?;
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::GainGold(100));
+            out.effects.push(EventEffect::GainGold(v::trash_heap::GOLD));
             out.effects.push(EventEffect::AddCard(card));
             Some(out)
         }
@@ -1373,7 +1392,7 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
         }
         EventId::ByrdonisNest if option_id.is(O::ByrdonisNestInitialEat) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::GainMaxHp(7));
+            out.effects.push(EventEffect::GainMaxHp(v::byrdonis_nest::MAX_HP));
             Some(out)
         }
         EventId::ByrdonisNest if option_id.is(O::ByrdonisNestInitialTake) => {
@@ -1412,7 +1431,7 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
         }
         EventId::MorphicGrove if option_id.is(O::MorphicGroveInitialLoner) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::GainMaxHp(5));
+            out.effects.push(EventEffect::GainMaxHp(v::morphic_grove::MAX_HP));
             Some(out)
         }
         EventId::SpiralingWhirlpool if option_id.is(O::SpiralingWhirlpoolInitialDrink) => {
@@ -1423,14 +1442,14 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
         EventId::TeaMaster if option_id.is(O::TeaMasterInitialBoneTea) => {
             let relic = RelicId::from_name("BONE_TEA")?;
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::LoseGold(50));
+            out.effects.push(EventEffect::LoseGold(v::tea_master::BONE_TEA_COST));
             out.effects.push(EventEffect::AddRelic(relic));
             Some(out)
         }
         EventId::TeaMaster if option_id.is(O::TeaMasterInitialEmberTea) => {
             let relic = RelicId::from_name("EMBER_TEA")?;
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::LoseGold(150));
+            out.effects.push(EventEffect::LoseGold(v::tea_master::EMBER_TEA_COST));
             out.effects.push(EventEffect::AddRelic(relic));
             Some(out)
         }
@@ -1448,7 +1467,7 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
         }
         EventId::TheLegendsWereTrue if option_id.is(O::TheLegendsWereTrueInitialSlowlyFindAnExit) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::LoseHp(8));
+            out.effects.push(EventEffect::LoseHp(v::the_legends_were_true::DAMAGE));
             Some(out)
         }
         EventId::UnrestSite if option_id.is(O::UnrestSiteInitialRest) => {
@@ -1459,13 +1478,12 @@ pub(crate) fn choose<S: native_identity::EventOptionSelector>(event: &mut EventS
         }
         EventId::UnrestSite if option_id.is(O::UnrestSiteInitialKill) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::LoseMaxHp(8));
+            out.effects.push(EventEffect::LoseMaxHp(v::unrest_site::MAX_HP_LOSS));
             Some(out)
         }
         EventId::ZenWeaver if option_id.is(O::ZenWeaverInitialBreathingTechniques) => {
             let mut out = EventResolution::finished();
-            out.effects.push(EventEffect::LoseGold(50));
-            out.effects.push(EventEffect::AddCard(CardId::Enlightenment));
+            out.effects.push(EventEffect::LoseGold(v::zen_weaver::BREATHING_TECHNIQUES_COST));
             out.effects.push(EventEffect::AddCard(CardId::Enlightenment));
             Some(out)
         }
@@ -1506,13 +1524,16 @@ pub(crate) struct RunChoiceCard {
     pub source_pile: &'static str,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct RunCardChoice {
     /// Stable named request site. Constructors must supply a nonempty ID.
     pub wire_source: Option<&'static str>,
     pub prompt: &'static str,
     pub options: Vec<RunChoiceCard>,
+    /// The deck and grid screens' HashSet<CardModel> in enumeration order.
     pub selected: Vec<usize>,
+    /// Slots that HashSet freed on a deselect, most recent last.
+    pub free_slots: Vec<u16>,
     pub min_choices: usize,
     pub max_choices: usize,
     pub allow_skip: bool,
@@ -1520,6 +1541,29 @@ pub(crate) struct RunCardChoice {
     pub effect: RunChoiceEffect,
     pub resume: ChoiceResume,
     pub reward_cards: Vec<crate::card::Card>,
+}
+
+impl core::fmt::Debug for RunCardChoice {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // screen-v2 selector evidence includes this Debug representation. Keep the
+        // identity of choices without a deselect; free slots stay part of the shape.
+        let mut d = f.debug_struct("RunCardChoice");
+        d.field("wire_source", &self.wire_source)
+            .field("prompt", &self.prompt)
+            .field("options", &self.options)
+            .field("selected", &self.selected);
+        if !self.free_slots.is_empty() {
+            d.field("free_slots", &self.free_slots);
+        }
+        d.field("min_choices", &self.min_choices)
+            .field("max_choices", &self.max_choices)
+            .field("allow_skip", &self.allow_skip)
+            .field("single_select", &self.single_select)
+            .field("effect", &self.effect)
+            .field("resume", &self.resume)
+            .field("reward_cards", &self.reward_cards)
+            .finish()
+    }
 }
 
 impl RunCardChoice {
@@ -1534,23 +1578,27 @@ impl RunCardChoice {
         self.selected.len() >= self.min_choices || (self.allow_skip && self.selected.is_empty())
     }
 
+    /// NDeck{Card,Transform,Upgrade,Enchant}SelectScreen.OnCardClicked open the preview at
+    /// MaxSelect, which covers the grid; its Cancel clears every pick. So a deck screen
+    /// unpicks one card at its maximum only when that maximum is 1. Generated-card grids
+    /// (NSimpleCardSelectScreen) unpick at any count.
     #[inline]
     pub fn can_toggle(&self, index: usize) -> bool {
-        self.selected.contains(&index) || self.selected.len() < self.max_choices
+        if self.selected.len() < self.max_choices {
+            return true;
+        }
+        self.selected.contains(&index) && (!self.reward_cards.is_empty() || self.max_choices == 1)
     }
 
     pub fn toggle(&mut self, index: usize) -> bool {
-        if index >= self.options.len() {
+        if index >= self.options.len() || !self.can_toggle(index) {
             return false;
         }
         if let Some(pos) = self.selected.iter().position(|x| *x == index) {
-            self.selected.remove(pos);
+            crate::choice::hash_set_remove(&mut self.selected, &mut self.free_slots, pos);
             return true;
         }
-        if self.selected.len() >= self.max_choices {
-            return false;
-        }
-        self.selected.push(index);
+        crate::choice::hash_set_add(&mut self.selected, &mut self.free_slots, index);
         true
     }
 }

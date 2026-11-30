@@ -4,6 +4,65 @@ use sts2_sim::{choice::{PendingChoice, Resolver}, rng::Rng, run::{EventDescripti
     EventOptionIdentity, EventParameter, RunOptions, RunPhase, mp::PlayerSpec}};
 
 fn decision(actor: u8) -> DecisionId { DecisionId { episode: 7, generation: 0, actor } }
+/// census/obs_slots.toml [keywords]: every CardModel.Keywords.Contains(CardKeyword.X) read the
+/// census maps carries exactly that keyword (single-turn retain/sly do not set it).
+#[test]
+fn census_keyword_flags_carry_exactly_the_keyword_the_original_code_reads() {
+    let slots: toml::Table = include_str!("../../census/obs_slots.toml").parse().unwrap();
+    let keywords = slots["keywords"].as_table().unwrap();
+    assert!(keywords.contains_key("CardKeyword.Unplayable") && keywords.contains_key("CardKeyword.Retain"));
+    let encoder = NativeEncoder::new();
+    for (keyword, slot) in keywords {
+        let name = keyword.strip_prefix("CardKeyword.").unwrap();
+        let flag_name = slot.as_str().unwrap().strip_prefix("Card.").unwrap();
+        let flag = Flag::ALL.into_iter().find(|f| format!("{f:?}") == flag_name).unwrap();
+        let bit = 1u16 << KEYWORD_NAMES.iter().position(|k| k.eq_ignore_ascii_case(name))
+            .unwrap_or_else(|| panic!("simulator has no keyword {name}"));
+        for with in [false, true] {
+            let mut card = Card::from_factory(CardId::Bash, false, 1).unwrap();
+            card.keywords = if with { bit } else { 0 };
+            card.single_turn_retain = true;
+            card.cv.sly_this_turn = true;
+            let row = encoder.card_row(&card, RowHandle::ABSENT, RowHandle::ABSENT, PileKind::Discard, None, None, &[]).unwrap();
+            assert_eq!(row.flags.get(flag), Some(with), "{keyword} -> {slot}");
+        }
+    }
+}
+/// Snap applies Retain to a hand card at runtime (CardCmd.ApplyKeyword, Snap.cs:40-43). The live
+/// advisor encodes the keywords the mod captured from that card exactly as the native encoder
+/// encodes the simulator's card; a capture without them is refused, not filled from the factory
+/// card (which has no Retain); a plain policy sees neither, as natively.
+#[test]
+fn a_runtime_retained_card_encodes_live_as_natively_and_an_uncaptured_one_is_refused() {
+    let retain = 1u16 << KEYWORD_NAMES.iter().position(|k| k.eq_ignore_ascii_case("Retain")).unwrap();
+    let mut card = Card::from_factory(CardId::StrikeIronclad, false, 1).unwrap();
+    assert!(!card.is_retain(), "the fixture needs a card whose factory keywords lack Retain");
+    card.keywords |= retain;
+    let native = |legacy: bool| {
+        let mut encoder = NativeEncoder::new();
+        encoder.legacy_mode = legacy;
+        encoder.card_row(&card, RowHandle::ABSENT, RowHandle::ABSENT, PileKind::Hand, Some(0), None, &[]).unwrap().flags
+    };
+    let snapshot = |flags: serde_json::Value| -> crate::live::Snapshot { serde_json::from_value(serde_json::json!({
+        "schema":"sts2-live-advice-v1","seat":0,"rows":[
+            {"kind":"Global"},{"kind":"Seat","parent":1,"detail":[{"namespace":"Character","name":"IRONCLAD"}]},
+            {"kind":"Card","model":{"namespace":"CardId","name":"STRIKE_IRONCLAD"},"owner":2,"parent":2,
+                "numbers":{"energy_cost":1,"upgrades":0},"flags":flags}
+        ],"options":[{"binding":"play","action":"PlayCard","source":3,"target":0,"model":null}]
+    })).unwrap() };
+    let live = |flags: serde_json::Value, relational: bool| snapshot(flags).encode(relational)
+        .map(|obs| { let rows = obs.view().unwrap().rows; KnownFlags { value: rows.flags[2], present: rows.flags_present[2] } });
+    let captured = serde_json::json!({"Retained":true,"RetainKeyword":true,"Unplayable":false});
+    for flag in [Flag::RetainKeyword, Flag::Unplayable] {
+        assert_eq!(live(captured.clone(), true).unwrap().get(flag), native(false).get(flag), "{flag:?}");
+        assert_eq!(live(captured.clone(), false).unwrap().get(flag), native(true).get(flag), "{flag:?}");
+    }
+    assert_eq!(live(captured, true).unwrap().get(Flag::RetainKeyword), Some(true));
+    // A mod build that predates keyword capture sends only Retained.
+    let error = live(serde_json::json!({"Retained":true}), true).unwrap_err();
+    assert!(error.contains("keyword flag"), "{error}");
+    assert!(live(serde_json::json!({"Retained":true}), false).is_ok());
+}
 #[test]
 fn non_event_popup_and_reward_modals_have_their_own_rows_and_typed_buttons() {
     use sts2_sim::{identity::EventPageId,run::EventPageIdentity};
@@ -94,7 +153,8 @@ fn project(c: &Combat, actor: u8) -> NativeObsV1 {
     encoder.begin(&mut obs, decision(actor), 1 + u64::from(actor)).unwrap();
     let global = encoder.global(&mut obs, &c.run, id(Namespace::RunPhase, RunPhase::Combat as usize),
         c.players.len(), Some(c), None).unwrap();
-    let status = encoder.combat(&mut obs, c, global, c.players.len() > 1, |_| Character::Ironclad,
+    let surface = if c.players.len() > 1 { CombatSurface::Multiplayer } else { CombatSurface::Solo };
+    let status = encoder.combat(&mut obs, c, global, surface, |_| Character::Ironclad,
         |slot| c.can_discard_potion_for_player(actor, slot)).unwrap();
     encoder.finish(&mut obs, status).unwrap(); obs
 }
@@ -209,7 +269,7 @@ fn candidate_only_validation_matches_full_projection_for_live_combat_changes() {
             validator.begin(&mut published, decision(0), 1).unwrap();
             let global = validator.global(&mut published, &current.run,
                 id(Namespace::RunPhase, RunPhase::Combat as usize), 2, Some(&current), None).unwrap();
-            let status = validator.combat(&mut published, &current, global, true, |_| Character::Ironclad,
+            let status = validator.combat(&mut published, &current, global, CombatSurface::Multiplayer, |_| Character::Ironclad,
                 |slot| current.can_discard_potion_for_player(0, slot)).unwrap();
             published.finish(status).unwrap();
             assert_eq!(published.end_binding_check().is_ok(), expected, "mutation={mutation} candidate={index}");
@@ -787,6 +847,40 @@ fn v2_regal_pillow_rest_heal_is_capped_and_candidate_targets_its_seat() {
     assert_eq!(v.candidates.target[candidate], v.rows.owner[service]);
 }
 
+/// The Cook service's public parameters are the amounts the simulator's Cook takes and grants
+/// (CookRestSiteOption.cs:29, :59: 2 cards, 5 max HP; the MP flow is matched to the original DLL by
+/// sts2_sim rest_flow_dll_tests). Solo rest rows use the same rest_parameters; the solo Cook effect is
+/// sts2_sim h4_dispatch_review_tests solo_cook_removes_two_cards_and_gains_five_max_hp.
+#[test]
+fn v2_cook_parameters_are_what_cook_removes_and_grants() {
+    use sts2_sim::run::{Coord, RestOptionKind, mp::MpPhase};
+    fn cook_parameters(obs: &NativeObsV2) -> (i32, i32) {
+        let v = obs.view().unwrap();
+        let service = (0..v.state_len).find(|&i| v.rows.kind[i] == RowKind::RestService
+            && v.rows.detail[i][0] == id(Namespace::RestOptionKind, RestOptionKind::Cook as usize)).unwrap();
+        let amount = |name| (0..v.state_len).find(|&i| v.rows.kind[i] == RowKind::EffectParameter
+            && v.rows.parent[i] == RowHandle((service + 1) as u16) && v.rows.model[i] == v2::public_variable(name).unwrap())
+            .map(|i| v.rows.integers[i][0]).unwrap();
+        (amount("CardsRemove"), amount("MaxHpGain"))
+    }
+    let specs = [PlayerSpec { net_id: 10, character: Character::Ironclad }, PlayerSpec { net_id: 11, character: Character::Silent }];
+    let mut run = MpRun::new("V2-REST-COOK", &specs, 10).unwrap();
+    run.roster.player_mut(0).unwrap().relics.push(Relic::new(RelicId::MeatCleaver));
+    run.phase = MpPhase::Map; let (x, y) = run.world.run.coord.unwrap();
+    let child = run.world.map.point(Coord::new(x, y)).unwrap().children[0] as usize;
+    run.world.map.points[child].point_type = MapPointType::RestSite; let coord = run.world.map.points[child].coord;
+    for seat in 0..2 { run.vote(10 + seat as u64, seat, coord).unwrap(); }
+    let mut encoder = NativeEncoder::new(); let mut obs = NativeObsV2::new();
+    encoder.encode_multiplayer(&run, decision(0), 10, &mut obs).unwrap();
+    let (cards, max_hp_gain) = cook_parameters(&obs);
+    let (max_hp, deck) = (run.roster.player(0).unwrap().max_hp, run.roster.player(0).unwrap().deck.len());
+    let cook = run.rest_options(10, 0).unwrap().iter().position(|o| o.0 == "COOK").unwrap();
+    run.choose_rest_option(10, 0, cook).unwrap();
+    run.select_rest_cook(10, 0, &[0, 1]).unwrap();
+    let player = run.roster.player(0).unwrap();
+    assert_eq!((player.max_hp - max_hp, deck - player.deck.len()), (max_hp_gain, cards as usize));
+}
+
 #[test]
 fn v2_summary_groups_keep_map_out_of_combat_and_keep_direct_context_out_of_pools() {
     let run = RunManager::new_debug_late_boss(7, RunOptions::default(), Character::Ironclad, 2).unwrap();
@@ -882,10 +976,18 @@ fn ordered_choice_preserves_selected_instance_order_without_leaking_to_other_sea
     assert_eq!(v.rows.integers[options[0]][1], 1);
     assert_eq!(v.rows.integers[options[1]][1], 0);
     assert!(v.candidates.action.contains(&ActionKind::ConfirmChoice));
+    // The teammate keeps acting: ActionQueueSet keeps one queue per player and GetReadyAction
+    // skips only the queue whose front action is GatheringPlayerChoice (ActionQueueSet.cs:14-18,
+    // 184-230); CardSelectCmd opens the screen only for LocalContext.IsMe(player) and other
+    // clients await PlayerChoiceSynchronizer.WaitForRemoteChoice (CardSelectCmd.cs:34,700);
+    // their hand is disabled only by PlayerActionsDisabled (NPlayerHand.cs:898-918), which only
+    // ending one's own turn sets (CombatManager.cs:1049-1052).
     let other = project(&c, 1); let v = other.view().unwrap();
-    assert_eq!(v.status, DecisionStatus::Waiting);
+    assert_eq!(v.status, DecisionStatus::Actionable);
     assert!(!v.rows.kind.contains(&RowKind::Choice));
-    assert_eq!(v.candidate_len, 0);
+    assert!(!v.candidates.action.contains(&ActionKind::ConfirmChoice));
+    let legal = |kind| (0..v.candidate_len).any(|i| v.candidates.action[i] == kind && v.candidates.sampleable(i, v.candidate_len));
+    assert!(legal(ActionKind::PlayCard) && legal(ActionKind::EndTurn));
 }
 
 #[test]

@@ -9,6 +9,7 @@
     <Compile Include="..\Recording.cs" Link="Recording.cs" />
     <Compile Include="..\LocalJournal.cs" Link="LocalJournal.cs" />
     <Compile Include="..\RunHeader.cs" Link="RunHeader.cs" />
+    <Compile Include="..\S2hrCodec.cs" Link="S2hrCodec.cs" />
     <Compile Include="..\GameBuild.cs" Link="GameBuild.cs" />
     <EmbeddedResource Include="..\game-build.json" LogicalName="HumanPlayRecorder.game-build.json" />
     <EmbeddedResource Include="..\vanilla-content.json" LogicalName="HumanPlayRecorder.vanilla-content.json" />

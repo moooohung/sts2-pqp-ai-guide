@@ -33,7 +33,7 @@ public static class ContentPools
     public static bool IsOriginalId(string id) =>
         (originalIds ??= VanillaContent.Load().models.Keys.ToHashSet(StringComparer.Ordinal)).Contains(id);
 
-    public static void Install(Harmony harmony)
+    public static void Install(GamePatcher harmony)
     {
         if (installed) return;
         PatchSuspension.Install(harmony);
@@ -119,7 +119,7 @@ public static class ContentPools
             postfix: new HarmonyMethod(typeof(ContentPools), nameof(AfterJournalFinished)));
         harmony.Patch(AccessTools.Method(typeof(MegaCrit.Sts2.Core.Nodes.NGame), "Quit"),
             prefix: new HarmonyMethod(typeof(ContentPools), nameof(Stop)));
-        installed = true;
+        harmony.Activate(() => installed = true, () => installed = false);
     }
 
     static void BeforeBeginRunLocally(StartRunLobby __instance, List<ModifierModel> modifiers)
