@@ -31,6 +31,8 @@ The current Steam Workshop release (for Slay the Spire 2 v0.114.0) was built fro
 - `mod`: `5fc1d95aa962299893021b2bd8654b211a5593c3` (`sts2_mods/HumanPlayRecorder`)
 - `engine`: `dc2ffa268b15da517172c860d58942205a691851` (`sts2_native`)
 
+Its public source is the tag [`workshop-v0.114.0-5fc1d95`](https://github.com/moooohung/sts2-pqp-ai-guide/tree/workshop-v0.114.0-5fc1d95). Two engine dependencies there are one patch newer than in the shipped build (`syn` 3.0.10 for 3.0.9, `smallvec` 1.16.5 for 1.16.4). `main` may carry newer dependency updates than the Workshop build.
+
 ### Policy Weights
 
 Trained policy weights (`*.safetensors`) are not stored in this repository. At run time, the mod fetches the current policy from [sts.pqp.me](https://sts.pqp.me) (or uses the copy bundled with the Workshop release) and verifies its SHA-256 hash and metadata before loading it.
@@ -117,6 +119,8 @@ This project is an unofficial community work and is not affiliated with, endorse
 
 - `mod`: `5fc1d95aa962299893021b2bd8654b211a5593c3` (`sts2_mods/HumanPlayRecorder`)
 - `engine`: `dc2ffa268b15da517172c860d58942205a691851` (`sts2_native`)
+
+이 배포판의 공개 소스는 태그 [`workshop-v0.114.0-5fc1d95`](https://github.com/moooohung/sts2-pqp-ai-guide/tree/workshop-v0.114.0-5fc1d95)입니다. 이 태그의 엔진 의존성 두 개는 배포판보다 패치 버전이 하나 높습니다(`syn` 3.0.9 대신 3.0.10, `smallvec` 1.16.4 대신 1.16.5). `main`에는 창작마당 배포판보다 새로운 의존성 업데이트가 들어 있을 수 있습니다.
 
 ### 정책 가중치 (모델 파일)
 
