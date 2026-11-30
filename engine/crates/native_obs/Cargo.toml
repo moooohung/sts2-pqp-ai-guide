@@ -15,7 +15,7 @@ syn = { version = "=3.0.10", features = ["full"] }
 # Reads census/describe_rules.toml; matches the crates/stack pin.
 toml = "=1.2.1"
 # census_rules.rs (read census rules); same pin as the dev-dependency, latest on 2026-11-11.
-regex = "=1.13.1"
+regex = "=1.13.2"
 
 [dependencies]
 sts2_sim = { path = "../sim" }
@@ -27,4 +27,4 @@ sha2 = "=0.11.1"
 serde_json = "=1.0.154"
 # Census tables; matches the build dependency.
 toml = "=1.2.1"
-regex = "=1.13.1"
+regex = "=1.13.2"
