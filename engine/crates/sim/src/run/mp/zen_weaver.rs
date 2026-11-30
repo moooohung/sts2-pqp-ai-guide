@@ -5,12 +5,14 @@ use crate::{identity::EventOptionId, run::events::EventOptionIdentity};
 impl MpRun {
     pub(super) fn choose_zen_weaver(&mut self, seat: usize, mut event: EventState,
         option: EventOptionIdentity) -> Result<(), &'static str> {
-        let (wanted, cost) = if option.is(EventOptionId::ZenWeaverInitialEmotionalAwareness) { (1, 125) } else { (2, 250) };
+        use crate::run::event_vars::zen_weaver as z;
+        let (wanted, cost) = if option.is(EventOptionId::ZenWeaverInitialEmotionalAwareness) { (1, z::EMOTIONAL_AWARENESS_COST) }
+            else { (2, z::ARACHNID_ACUPUNCTURE_COST) };
         let cards = self.removable_event_cards(seat);
         let count = wanted.min(cards.len());
         if count == 0 {
             self.apply_event_effect(seat, EventEffect::LoseGold(cost), &mut event)?;
-            self.finish_event_seat(seat);
+            self.finish_event(seat, event);
         } else {
             let all = count == cards.len();
             self.events[seat] = Some(event);

@@ -62,6 +62,7 @@ pub fn run_rngs(rngs: &mut RunRngs, seed: u64) {
         rewards: stream(seed, "rewards"),
         shops: stream(seed, "shops"),
         transformations: stream(seed, "transformations"),
+        non_combat_generation: stream(seed, "non_combat_generation"),
     };
 }
 
@@ -92,6 +93,9 @@ impl Combat {
             let seat_seed = seed.wrapping_add(seat as u64);
             if player.rewards_rng.is_some() {
                 player.rewards_rng = Some(stream(seat_seed, "rewards"));
+            }
+            if player.non_combat_generation_rng.is_some() {
+                player.non_combat_generation_rng = Some(stream(seat_seed, "non_combat_generation"));
             }
             let (top, bottom) = player.draw_known.current(&player.draw);
             let seen = |flags: &[bool]| if seat == viewer { flags.len() } else { flags.iter().take_while(|&&p| p).count() };

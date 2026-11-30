@@ -139,7 +139,7 @@ static class StorageSafetyTests
             if (await queue.DeleteLocalAsync([queued]) != 0 ||
                 Directory.GetFiles(root, queued + "*", SearchOption.AllDirectories).Length != 0 ||
                 budget.ListRuns().Count != 3)
-                throw new Exception("per-run delete left the run's body, sidecar or journal, or touched other runs");
+                throw new Exception("per-run delete left the run's body, receipt or journal, or touched other runs");
             budget.OpenJournal(orphanJournal); // its handoff is running
             if (await queue.DeleteLocalAsync([orphan]) != 1 || !File.Exists(orphanJournal + ".retained"))
                 throw new Exception("per-run delete tore a journal owned by a running handoff");

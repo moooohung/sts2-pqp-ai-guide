@@ -25,12 +25,12 @@ fn lose_energy(c: &mut Combat, who: CId, amount: i32) {
     }
 }
 
-#[allow(dead_code)] // Called by on_turn_end_in_hand once card-listener dispatch is wired.
+/// Burn.cs/Toxic.cs OnTurnEndInHand: CreatureCmd.Damage with the owner as dealer and the
+/// card as source.
 fn self_damage(c: &mut Combat, k: KRef, amount: i32) {
     let who = owner(c, k);
     let props = Props::MOVE.or(Props::UNPOWERED);
-    let damage = c.calculate_damage(amount, Some(who), who, props);
-    c.apply_damage(who, damage, props, Some(who));
+    c.plain_damage(Some(who), who, amount, props, Some(k));
 }
 
 fn self_hp_loss(c: &mut Combat, k: KRef, amount: i32) {
@@ -106,7 +106,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
                 .copied()
                 .filter(|&h| {
                     let card = &c.cards[h as usize];
-                    !card.upgraded && card_info(card.id, card.upgraded).is_some_and(|info| info.upgradable)
+                    card.is_upgradable()
                 })
                 .collect();
             if candidates.is_empty() {
@@ -119,15 +119,21 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
                 c.request_card_choice(&candidates, PileKind::Hand, r, false);
             }
         }
+        // BloodWall.cs / Bloodletting.cs: the rest of OnPlay awaits the self-damage, whose
+        // callbacks (e.g. CentennialPuzzle's draw) may open a choice.
         CardId::BloodWall => {
             self_hp_loss(c, k, var(c, k, VarKey::HpLoss, 2));
-            if !c.is_over {
-                c.gain_card_block(k);
-            }
+            c.after_card_damage(k, target, Default::default(), |c, k, _, _| {
+                if !c.is_over {
+                    c.gain_card_block(k);
+                }
+            });
         }
         CardId::Bloodletting => {
             self_hp_loss(c, k, var(c, k, VarKey::HpLoss, 3));
-            gain_energy(c, who, var(c, k, VarKey::Energy, 2));
+            c.after_card_damage(k, target, Default::default(), |c, k, _, _| {
+                gain_energy(c, owner(c, k), var(c, k, VarKey::Energy, 2));
+            });
         }
         CardId::Havoc => c.auto_play_from_draw(owner(c, k), 1, true),
         CardId::ShrugItOff => {
@@ -171,7 +177,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         }
         CardId::BurningPact => {
             if c.players[who].hand.is_empty() {
-                c.draw_cards(owner(c, k), var(c, k, VarKey::Cards, 2), false);
+                c.draw_cards_at_end_of_play(owner(c, k), var(c, k, VarKey::Cards, 2));
             } else {
                 let candidates: arrayvec::ArrayVec<KRef, 10> = c.players[who].hand.iter().copied().collect();
                 let r = Resolver {
@@ -194,14 +200,18 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
                 Some(who),
             );
         }
+        // DemonicShield.cs: GainBlock awaits the self-damage and its callbacks.
         CardId::DemonicShield => {
             let t = target.expect("ALLY card without target");
             self_hp_loss(c, k, var(c, k, VarKey::HpLoss, 1));
-            if !c.is_over {
-                let raw = c.cr(owner(c, k)).block;
-                let block = c.calculate_block(raw, t, Props::MOVE, Some(k));
-                gain_resolved_block(c, t, block);
-            }
+            c.after_card_damage(k, t, Default::default(), |c, k, t, _| {
+                if !c.is_over {
+                    let t = t.expect("ALLY card without target");
+                    let raw = c.cr(owner(c, k)).block;
+                    let block = c.calculate_block(raw, t, Props::MOVE, Some(k));
+                    gain_resolved_block(c, t, block);
+                }
+            });
         }
         CardId::Dominate => {
             let t = target.expect("ANY_ENEMY card without target");
@@ -216,7 +226,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
             c.apply_power_to(who, PowerId::Strength, vuln, Some(who));
         }
         CardId::DrumOfBattleCard => {
-            c.draw_cards(owner(c, k), var(c, k, VarKey::Cards, 2), false);
+            c.draw_cards_at_end_of_play(owner(c, k), var(c, k, VarKey::Cards, 2));
         }
         CardId::EvilEye => {
             c.gain_card_block(k);
@@ -226,10 +236,14 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         }
         CardId::ExpectAFight => {
             let who = owner(c, k);
-            let strength = c.power_amount(who, PowerId::Strength).max(0);
-            let raw = var(c, k, VarKey::CalcBase, 15) + var(c, k, VarKey::CalcExtra, 5) * strength;
-            let block = c.calculate_block(raw, who, Props::MOVE, Some(k));
-            gain_resolved_block(c, who, block);
+            c.gain_card_block(k);
+            let reduction = var(c, k, VarKey::Energy, 1);
+            for q in c.players[who].hand.clone() {
+                let card = &mut c.cards[q as usize];
+                if card.card_type == CardType::Attack && !card.x_cost {
+                    card.add_energy_cost(-reduction, crate::card::CostExpiry::Played);
+                }
+            }
         }
         CardId::FeelNoPainCard => {
             apply_self_power(c, k, PowerId::FeelNoPain, var(c, k, VarKey::Power, 3))
@@ -243,7 +257,11 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
                 var(c, k, VarKey::DamageBack, 4),
             );
         }
-        CardId::ForgottenRitual => gain_energy(c, who, var(c, k, VarKey::Energy, 3)),
+        CardId::ForgottenRitual => {
+            if c.hist.exhausted_by_owner_this_turn[who as usize] > 0 {
+                gain_energy(c, who, var(c, k, VarKey::Energy, 3));
+            }
+        }
         // r7 cards/status.py:1127-1130.
         CardId::Luminesce => gain_energy(c, who, var(c, k, VarKey::Energy, 2)),
         // r7 cards/ironclad.py:2246-2248.
@@ -255,7 +273,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
             let t = target.expect("ANY_ENEMY card without target");
             let who = owner(c, k);
             let base = c.cards[k as usize].damage.unwrap_or(2);
-            let hits = var(c, k, VarKey::Repeat, 3).max(0);
+            let hits = c.attack_hit_count(k, var(c, k, VarKey::HitCount, 3)).max(0);
             for _ in 0..hits {
                 if c.cr(t).is_dead() {
                     break;
@@ -325,23 +343,27 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
         }
         CardId::AggressionCard => apply_self_power(c, k, PowerId::Aggression, 1),
         CardId::BarricadeCard => apply_self_power(c, k, PowerId::Barricade, 1),
+        // Brand.cs: the hand selection awaits the self-damage and its callbacks.
         CardId::Brand => {
             self_hp_loss(c, k, var(c, k, VarKey::HpLoss, 1));
-            if !c.is_over {
-                if c.players[who].hand.is_empty() {
-                    apply_self_power(c, k, PowerId::Strength, var(c, k, VarKey::Strength, 1));
-                } else {
-                    let candidates: arrayvec::ArrayVec<KRef, 10> = c.players[who].hand.iter().copied().collect();
-                    let r = Resolver {
-                        src: ChoiceSrc::Card(CardId::Brand),
-                        k,
-                        target,
-                        step: 0,
-                        arg: 0,
-                    };
-                    c.request_card_choice(&candidates, PileKind::Hand, r, false);
+            c.after_card_damage(k, target, Default::default(), |c, k, target, _| {
+                let who = owner(c, k);
+                if !c.is_over {
+                    if c.players[who].hand.is_empty() {
+                        apply_self_power(c, k, PowerId::Strength, var(c, k, VarKey::Strength, 1));
+                    } else {
+                        let candidates: arrayvec::ArrayVec<KRef, 10> = c.players[who].hand.iter().copied().collect();
+                        let r = Resolver {
+                            src: ChoiceSrc::Card(CardId::Brand),
+                            k,
+                            target,
+                            step: 0,
+                            arg: 0,
+                        };
+                        c.request_card_choice(&candidates, PileKind::Hand, r, false);
+                    }
                 }
-            }
+            });
         }
         CardId::Cascade => {
             let count = c.cards[k as usize].energy_spent + i32::from(c.cards[k as usize].upgraded);
@@ -392,10 +414,13 @@ pub(crate) fn play(c: &mut Combat, k: KRef, target: Option<CId>) -> bool {
             PowerId::Juggernaut,
             var(c, k, VarKey::JuggernautPower, 5),
         ),
+        // Offering.cs: GainEnergy and Draw await the self-damage and its callbacks.
         CardId::Offering => {
             self_hp_loss(c, k, var(c, k, VarKey::HpLoss, 6));
-            gain_energy(c, who, var(c, k, VarKey::Energy, 2));
-            c.draw_cards_at_end_of_play(owner(c, k), var(c, k, VarKey::Cards, 3));
+            c.after_card_damage(k, target, Default::default(), |c, k, _, _| {
+                gain_energy(c, owner(c, k), var(c, k, VarKey::Energy, 2));
+                c.draw_cards_at_end_of_play(owner(c, k), var(c, k, VarKey::Cards, 3));
+            });
         }
         CardId::OneTwoPunchCard => {
             apply_self_power(c, k, PowerId::OneTwoPunch, var(c, k, VarKey::Attacks, 1))
@@ -510,11 +535,8 @@ pub(crate) fn on_after_card_exhausted(c: &mut Combat, listener: KRef, exhausted:
     if listener != exhausted || c.cards[listener as usize].id != CardId::DrumOfBattleCard {
         return;
     }
-    if !c.cards[listener as usize].enchantments.is_empty() {
-        c.unported("Drum of Battle enchantment replay");
-        return;
-    }
-    let base = 1 + c.cards[listener as usize].replay + c.sword_sage_replays(listener);
+    let card = &c.cards[listener as usize];
+    let base = 1 + card.replay + c.sword_sage_replays(listener) + crate::card::enchant::play_count_bonus(card);
     let (count, modifiers) = c.modify_card_play_count(base, listener);
     let (count, relic_mods) = c.relic_modify_card_play_count_all(count, listener);
     c.fire_after_modifying_card_play_count(listener, modifiers);
@@ -525,6 +547,16 @@ pub(crate) fn on_after_card_exhausted(c: &mut Combat, listener: KRef, exhausted:
     let who = owner(c, listener);
     for _ in 0..count {
         gain_energy(c, who, energy);
+    }
+}
+
+/// Doubt.cs/Shame.cs OnTurnEndInHand: a debuff this creates skips its next
+/// duration tick, so the enemy-turn-end tick does not remove it at once.
+fn apply_turn_end_debuff(c: &mut Combat, k: KRef, id: PowerId, amount: i32) {
+    let who = owner(c, k);
+    let already = c.find_power(who, id).is_some();
+    if let Some(p) = c.apply_power_to(who, id, amount, Some(who)) && !already {
+        c.powers[p as usize].skip_next_tick = true;
     }
 }
 
@@ -542,9 +574,9 @@ pub(crate) fn on_turn_end_in_hand(c: &mut Combat, k: KRef, cards_in_hand_at_turn
             c.change_player_gold(c.cards[k as usize].owner, -loss);
         }
         CardId::Decay => self_damage(c, k, var(c, k, VarKey::Damage, 2)),
-        CardId::Doubt => apply_self_power(c, k, PowerId::Weak, var(c, k, VarKey::Weak, 1)),
+        CardId::Doubt => apply_turn_end_debuff(c, k, PowerId::Weak, var(c, k, VarKey::Weak, 1)),
         CardId::Regret => status_hp_loss(c, k, cards_in_hand_at_turn_end),
-        CardId::Shame => apply_self_power(c, k, PowerId::Frail, var(c, k, VarKey::Frail, 1)),
+        CardId::Shame => apply_turn_end_debuff(c, k, PowerId::Frail, var(c, k, VarKey::Frail, 1)),
         _ => {}
     }
 }
@@ -629,7 +661,7 @@ pub(crate) fn resolve(c: &mut Combat, r: Resolver, selected: &[KRef]) -> bool {
                 exhaust_from_hand(c, h);
             }
             if !c.is_over_or_ending() {
-                c.draw_cards(owner(c, r.k), var(c, r.k, VarKey::Cards, 2), false);
+                c.draw_cards_at_end_of_play(owner(c, r.k), var(c, r.k, VarKey::Cards, 2));
             }
         }
         ChoiceSrc::Card(CardId::Brand) => {

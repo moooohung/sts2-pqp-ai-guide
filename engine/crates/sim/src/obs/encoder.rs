@@ -1,15 +1,19 @@
 use arrayvec::ArrayVec;
-use core::cmp::Ordering;
 
 use super::*;
-use crate::card::{Card, KRef, MAX_CARD_VARS};
+use crate::card::{Card, KRef};
 use crate::choice::PendingChoice;
 use crate::combat::{Combat, PLAYER, Props};
 use crate::creature::PRef;
 use crate::tables::{
-    CardId, CardType, IntentType, KEYWORD_NAMES, POTION_INFO, PotionTargetType, PowerId,
+    CardId, CardType, IntentType, POTION_INFO, PotionTargetType, PowerId,
     PowerStackType, RelicId, TargetType, VarKey, card_info, power_meta,
 };
+
+mod cards;
+mod menu_candidates;
+pub use cards::compare_card_semantics;
+use cards::write_card_row;
 
 const MAX_OBS_CARDS: usize = STATE_CAPACITY;
 
@@ -31,88 +35,10 @@ fn optional_token(namespace: &'static str, value: &str) -> u16 {
     tokens::token_id(namespace, value).unwrap_or(0)
 }
 
-fn mutation_var_name(key: VarKey) -> Option<&'static str> {
-    match key {
-        VarKey::ExtraDamage | VarKey::CalcBase | VarKey::Increase | VarKey::Repeat | VarKey::Gold => {
-            Some(key.name())
-        }
-        _ => None,
-    }
-}
-
-fn compare_keyword_sets(a: u16, b: u16) -> Ordering {
-    let mut ai = KEYWORD_NAMES
-        .iter()
-        .enumerate()
-        .filter_map(|(i, name)| ((a & (1u16 << i)) != 0).then_some(*name));
-    let mut bi = KEYWORD_NAMES
-        .iter()
-        .enumerate()
-        .filter_map(|(i, name)| ((b & (1u16 << i)) != 0).then_some(*name));
-    loop {
-        match (ai.next(), bi.next()) {
-            (Some(x), Some(y)) => match x.cmp(y) {
-                Ordering::Equal => {}
-                other => return other,
-            },
-            (Some(_), None) => return Ordering::Greater,
-            (None, Some(_)) => return Ordering::Less,
-            (None, None) => return Ordering::Equal,
-        }
-    }
-}
-
-fn decimal_text(value: i32) -> ([u8; 12], usize) {
-    let mut out = [0u8; 12];
-    let negative = value < 0;
-    let mut n = value.unsigned_abs();
-    let mut pos = out.len();
-    if n == 0 {
-        pos -= 1;
-        out[pos] = b'0';
-    } else {
-        while n > 0 {
-            pos -= 1;
-            out[pos] = b'0' + (n % 10) as u8;
-            n /= 10;
-        }
-    }
-    if negative {
-        pos -= 1;
-        out[pos] = b'-';
-    }
-    (out, pos)
-}
-
-fn compare_decimal_text(a: i32, b: i32) -> Ordering {
-    let (ab, ai) = decimal_text(a);
-    let (bb, bi) = decimal_text(b);
-    ab[ai..].cmp(&bb[bi..])
-}
-
-fn public_mutation_vars(card: &Card) -> ArrayVec<(&'static str,i32), {MAX_CARD_VARS+2}> {
-    let mut vars: ArrayVec<(&str,i32), {MAX_CARD_VARS+2}> = card
-        .vars
-        .iter()
-        .filter_map(|&(key,value)|mutation_var_name(key).map(|name|(name,value)))
-        .collect();
-    // Frozen status.make_shiv supplies calc_base=0/calc_extra=1 for both
-    // upgrades. Only calc_base is in the wire mutation-variable vocabulary.
-    // 41347e8 correctly removed these from C# gameplay; restore the frozen
-    // observation representation here, without changing cards or the oracle.
-    if card.id==CardId::Shiv && !vars.iter().any(|(name,_)|*name=="calc_base") {
-        vars.push(("calc_base",0));
-    }
-    if card.cv.frantic_escape_cost_increase != 0 {
-        vars.push(("cost_increase",card.cv.frantic_escape_cost_increase));
-    }
-    vars.sort_unstable_by_key(|(name,_)|*name);
-    vars
-}
-
 #[cfg(test)]
 mod shiv_wire_projection_tests {
     use super::*;
+    use super::cards::public_mutation_vars;
 
     #[test]
     fn frozen_shiv_projection_is_upgrade_and_modifier_independent() {
@@ -135,49 +61,6 @@ mod shiv_wire_projection_tests {
         let other=Card::from_factory(CardId::StrikeIronclad,false,2).unwrap();
         assert!(!public_mutation_vars(&other).iter().any(|(name,_)|*name=="calc_base"));
     }
-}
-
-fn compare_dynamic_vars(a: &Card, b: &Card) -> Ordering {
-    let av=public_mutation_vars(a);
-    let bv=public_mutation_vars(b);
-    for (x, y) in av.iter().zip(&bv) {
-        match x.0.cmp(y.0) {
-            Ordering::Equal => {}
-            other => return other,
-        }
-        match compare_decimal_text(x.1, y.1) {
-            Ordering::Equal => {}
-            other => return other,
-        }
-        match compare_decimal_text(x.1, y.1) {
-            Ordering::Equal => {}
-            other => return other,
-        }
-    }
-    av.len().cmp(&bv.len())
-}
-
-fn single_enchantment(card: &Card) -> (&'static str, i32) {
-    if card.enchantments.len() == 1 {
-        (card.enchantments[0].0.name(), card.enchantments[0].1)
-    } else {
-        ("", 0)
-    }
-}
-
-pub fn compare_card_semantics(a: &Card, b: &Card) -> Ordering {
-    let ae = single_enchantment(a);
-    let be = single_enchantment(b);
-    a.id.name()
-        .cmp(b.id.name())
-        .then_with(|| a.card_type.name().cmp(b.card_type.name()))
-        .then_with(|| (a.upgraded as u8).cmp(&(b.upgraded as u8)))
-        .then_with(|| ae.0.cmp(be.0))
-        .then_with(|| ae.1.cmp(&be.1))
-        .then_with(|| (if a.bound { "bound" } else { "" }).cmp(if b.bound { "bound" } else { "" }))
-        .then_with(|| i32::from(a.bound).cmp(&i32::from(b.bound)))
-        .then_with(|| compare_keyword_sets(a.keywords, b.keywords))
-        .then_with(|| compare_dynamic_vars(a, b))
 }
 
 /// Source: structured_encoder.py:711-850 for semantic state rows,
@@ -295,21 +178,20 @@ fn write_run_menu_obs(
     context: &CombatObservationContext<'_>, buffers: &mut ObsBuffers<'_>,
     slots: &mut ActionSlots, state_only: bool, proof: bool,
 ) -> Result<Vec<String>, ObsError> {
-    let is_map = run.phase() == crate::run::RunPhase::MapChoice;
-    let is_reward = run.phase() == crate::run::RunPhase::CardReward;
-    if is_reward && !proof {
+    use crate::run::RunPhase;
+    let phase = run.phase();
+    if phase == RunPhase::CardReward && !proof {
         validate_reward_screen(run,run.observation_has_unencoded_extra_reward(),actions)?;
     }
-    let is_rest = run.phase() == crate::run::RunPhase::RestSite;
-    let is_shop = run.phase() == crate::run::RunPhase::Shop;
-    let is_treasure = run.phase() == crate::run::RunPhase::Treasure;
-    let is_selector = run.observation_run_choice().is_some();
-    if !state_only && !is_selector && !is_map && !is_reward && !is_rest && !is_shop && !is_treasure && (run.current_event_id().is_some() || run.current_act_index() != 0
+    let phase_menu = matches!(phase, RunPhase::MapChoice | RunPhase::CardReward | RunPhase::RestSite | RunPhase::Shop | RunPhase::Treasure);
+    let selector = run.observation_run_choice();
+    let event_candidates = !state_only && selector.is_none() && !phase_menu;
+    if event_candidates && (run.current_event_id().is_some() || run.current_act_index() != 0
         || run.run_ctx().total_floor != 1
     ) {
         return Err(ObsError::UnsupportedState("event public semantics are unported"));
     }
-    if !state_only && !is_selector && !is_map && !is_reward && !is_rest && !is_shop && !is_treasure && actions.iter().any(|a| a.kind != crate::run::RunActionKind::EventChoice
+    if event_candidates && actions.iter().any(|a| a.kind != crate::run::RunActionKind::EventChoice
         || !matches!(a.description, Some("Gain a positive relic" | "Gain a cursed relic")))
     {
         return Err(ObsError::UnsupportedState("Neow choice payload is unported"));
@@ -358,7 +240,7 @@ fn write_run_menu_obs(
     }
     // relational_observation.py:509-534: generated choice cards are appended
     // after the ordinary state, sorted semantically, with no fake pile token.
-    if let Some(choice)=run.observation_run_choice().filter(|c| !c.single_select) {
+    if let Some(choice)=selector.as_ref().filter(|c| !c.single_select) {
         let mut cards:Vec<_>=choice.reward_cards.iter()
             .filter(|card| !ctx.deck.iter().any(|owned| owned.instance_id==card.instance_id)).collect();
         cards.sort_by(|a,b| compare_card_semantics(a,b));
@@ -371,21 +253,20 @@ fn write_run_menu_obs(
             deck_spans.push((card.instance_id,span));
         }
     }
-    if !proof && !state_only && run.observation_run_choice().is_some()
-        && actions.iter().any(|a| selector_inventory_unproven(a.kind))
+    if !proof && !state_only && selector.is_some()
+        && actions.iter().any(|a| is_potion_action(a.kind))
         && !selector_rule_admitted(run, actions)
     {
         return Err(ObsError::UnsupportedState("selector inventory requires whole-screen proof"));
     }
     for action in actions {
         let slot = buffers.push_candidate()?;
-        if (is_rest || run.observation_run_choice().is_some())
-            && matches!(action.kind,crate::run::RunActionKind::UsePotion|crate::run::RunActionKind::DiscardPotion)
-        {
+        if (phase_menu || selector.is_some()) && is_potion_action(action.kind) {
+            // structured_env.py:1360-1400, relational_observation.py:905.
             write_run_potion_candidate(run,action,slot,buffers)?;
             continue;
         }
-        if let Some(choice) = run.observation_run_choice().filter(|c| !(c.single_select && !c.reward_cards.is_empty())) {
+        if let Some(choice) = selector.as_ref().filter(|c| !(c.single_select && !c.reward_cards.is_empty())) {
             // Whole-shape or compositional admission is checked atomically
             // after all candidates and exact instance routes are encoded.
             use crate::run::RunActionKind as K;
@@ -430,123 +311,12 @@ fn write_run_menu_obs(
             buffers.set_model_eligible(slot, action.enabled && !selected);
             continue;
         }
-        if is_rest {
-            if action.kind != crate::run::RunActionKind::RestOption {
-                return Err(ObsError::UnsupportedState("rest auxiliary action is unported"));
-            }
-            buffers.candidate_token_named(slot, 0, "action_kind", "rest_option")?;
-            // structured_env.py:1428; run_manager.py:1597 publishes no
-            // heal_amount, so the parent encoder's exact default is zero.
-            match action.option_id.ok_or(ObsError::InvalidActionSlot)? {
-                "HEAL" => {
-                    buffers.candidate_token_named(slot, 3, "target_type", "SELF")?;
-                    buffers.candidate_scalar(slot, 4, 0, 50.0, true);
-                }
-                "SMITH" => {
-                    buffers.candidate_token_named(slot, 1, "action_kind", "choose")?;
-                    buffers.candidate_bool(slot, 2, true);
-                }
-                "HATCH" => buffers.candidate_token_named(slot, 1, "card_id", "BYRDONIS_EGG")?,
-                "LIFT" => buffers.candidate_token_named(slot, 1, "relic_id", "GIRYA")?,
-                "DIG" => buffers.candidate_token_named(slot, 1, "relic_id", "SHOVEL")?,
-                "COOK" | "CLONE" | "KINDLE" => {}
-                _ => return Err(ObsError::UnsupportedState("rest option identity is unported")),
-            }
-            buffers.set_model_eligible(slot, action.enabled);
-            continue;
-        }
-        if is_shop && !matches!(action.kind, crate::run::RunActionKind::UsePotion | crate::run::RunActionKind::DiscardPotion) {
-            use crate::run::RunActionKind as K;
-            let kind = match action.kind {
-                K::LeaveShop => "leave_shop", K::BuyCard => "buy_card",
-                K::BuyRelic => "buy_relic", K::BuyPotion => "buy_potion",
-                K::RemoveCard => "remove_card",
-                _ => return Err(ObsError::UnsupportedState("shop auxiliary action is unported")),
-            };
-            buffers.candidate_token_named(slot, 0, "action_kind", kind)?;
-            if let Some(id) = action.card_id {
-                buffers.candidate_token_named(slot, 1, "card_id", id.name())?;
-            } else if let Some(id) = action.relic_id {
-                buffers.candidate_token_named(slot, 1, "relic_id", id.name())?;
-            } else if let Some(id) = action.potion_id {
-                buffers.candidate_token_named(slot, 1, "potion_id", id.name())?;
-            }
-            // structured_env.py:1356-1359; relational routing removes only
-            // slot/index scalars 0/1, preserving the exact shop price.
-            if let Some(price) = action.price {
-                buffers.candidate_scalar(slot, 4, price, 500.0, true);
-            }
-            buffers.set_model_eligible(slot, action.enabled);
-            continue;
-        }
-        if is_treasure && !matches!(action.kind, crate::run::RunActionKind::UsePotion | crate::run::RunActionKind::DiscardPotion) {
-            // run_manager.py:1658-1662 and the parent encoder's relic identity.
-            if action.kind != crate::run::RunActionKind::Collect {
-                return Err(ObsError::UnsupportedState("treasure action is unported"));
-            }
-            buffers.candidate_token_named(slot, 0, "action_kind", "collect")?;
-            if let Some(id) = action.relic_id {
-                buffers.candidate_token_named(slot, 1, "relic_id", id.name())?;
-            }
-            buffers.set_model_eligible(slot, action.enabled);
-            continue;
-        }
-        if is_reward && !matches!(action.kind, crate::run::RunActionKind::UsePotion | crate::run::RunActionKind::DiscardPotion) {
-            use crate::run::RunActionKind as K;
-            let kind = match action.kind {
-                K::Skip => "skip", K::PickCard => "pick_card",
-                K::SacrificeCardReward => "sacrifice_card_reward",
-                K::PickCardBundle => "pick_card_bundle",
-                K::SkipRewards => "skip_rewards", K::SkipPotion => "skip_potion",
-                K::PickPotion => "pick_potion", K::SkipRelic => "skip_relic",
-                K::PickRelicReward => "pick_relic_reward", K::OpenReward => "open_reward",
-                // C# Rewards/SpecialCardReward.cs:77-84 selects the retained
-                // mutable card, rather than opening a normal card offer.
-                // The action is r8-v1; runtime requires original-game evidence.
-                K::PickSpecialCard => "pick_special_card",
-                _ => return Err(ObsError::UnsupportedState("reward auxiliary action is unported")),
-            };
-            buffers.candidate_token_named(slot, 0, "action_kind", kind)?;
-            if action.kind == K::PickCardBundle {
-                for (i, id) in action.bundle_card_ids.iter().take(action.bundle_len as usize).enumerate() {
-                    buffers.candidate_token_named(slot, i + 1, "card_id",
-                        id.ok_or(ObsError::InvalidActionSlot)?.name())?;
-                }
-            } else if let Some(id) = action.card_id {
-                buffers.candidate_token_named(slot, 1, "card_id", id.name())?;
-            } else if let Some(id) = action.relic_id {
-                buffers.candidate_token_named(slot, 1, "relic_id", id.name())?;
-            } else if let Some(id) = action.potion_id {
-                buffers.candidate_token_named(slot, 1, "potion_id", id.name())?;
-            }
-            // relational_observation.py:763-794 removes parent slot/index
-            // scalars 0 and 1. Rewards have no other routing scalars.
-            buffers.set_model_eligible(slot, action.enabled);
-            continue;
-        }
-        if is_map || is_shop || is_treasure || is_reward {
-            if matches!(action.kind, crate::run::RunActionKind::UsePotion | crate::run::RunActionKind::DiscardPotion) {
-                // structured_env.py:1360-1400, relational_observation.py:905.
-                write_run_potion_candidate(run,action,slot,buffers)?;
-                continue;
-            }
-            if action.kind != crate::run::RunActionKind::Move {
-                return Err(ObsError::UnsupportedState("map potion candidate is unported"));
-            }
-            write_map_candidate(run, action, slot, buffers)?;
-            continue;
-        }
-        buffers.candidate_token_named(slot, 0, "action_kind", "event_choice")?;
-        buffers.candidate_token_named(slot, 1, "event_option_id",
-            action.option_id.ok_or(ObsError::InvalidActionSlot)?)?;
-        buffers.candidate_token_named(slot, 2, "event_id", "Neow")?;
-        for bit in [10, 11, 12, 15] { buffers.candidate_bool(slot, bit, true); }
-        buffers.set_model_eligible(slot, action.enabled);
+        menu_candidates::write(run, action, slot, buffers)?;
     }
     // Row consistency is diagnostic only: it cannot establish that int1
     // publishes this candidate set. Runtime requires a whole-screen witness.
     let certificates=if proof {selector_row_contract(run,actions,buffers,&deck_spans)} else {None};
-    if !proof && !state_only && run.observation_run_choice().is_some()
+    if !proof && !state_only && selector.is_some()
         && !selector_rule_admitted(run, actions)
     {
         return Err(ObsError::UnsupportedState("unverified run selector source"));
@@ -571,7 +341,7 @@ fn selector_candidate_layout(b:&ObsBuffers<'_>, slot:usize) -> String {
         b.target_applicable[slot],b.target_known[slot])
 }
 
-fn selector_inventory_unproven(kind:crate::run::RunActionKind) -> bool {
+fn is_potion_action(kind:crate::run::RunActionKind) -> bool {
     matches!(kind,crate::run::RunActionKind::UsePotion|crate::run::RunActionKind::DiscardPotion)
 }
 
@@ -588,7 +358,7 @@ fn selector_rule_admitted(
     let Some(source)=run.observation_selector_source() else {
         return false;
     };
-    let kind=if actions.iter().any(|a|selector_inventory_unproven(a.kind)) {
+    let kind=if actions.iter().any(|a|is_potion_action(a.kind)) {
         "run_selector_inventory"
     } else {
         "run_selector"
@@ -602,10 +372,10 @@ mod selector_inventory_tests {
     #[test]
     fn inventory_rows_cannot_borrow_choose_only_witnesses() {
         use crate::run::RunActionKind as K;
-        assert!(selector_inventory_unproven(K::UsePotion));
-        assert!(selector_inventory_unproven(K::DiscardPotion));
-        assert!(!selector_inventory_unproven(K::Choose));
-        assert!(!selector_inventory_unproven(K::ConfirmChoice));
+        assert!(is_potion_action(K::UsePotion));
+        assert!(is_potion_action(K::DiscardPotion));
+        assert!(!is_potion_action(K::Choose));
+        assert!(!is_potion_action(K::ConfirmChoice));
     }
 }
 
@@ -645,128 +415,6 @@ fn selector_row_contract(
         certificates.push(selector_candidate_layout(b,slot));
     }
     Some(certificates)
-}
-
-/// Frozen relational_observation.py:118-217. Visible DAG only, no RNG calls.
-fn write_map_candidate(
-    run: &crate::run::RunManager, action: &crate::run::RunAction,
-    slot: usize, buffers: &mut ObsBuffers<'_>,
-) -> Result<(), ObsError> {
-    let map = run.visible_map().ok_or(ObsError::UnsupportedState("map unavailable"))?;
-    let coord = action.coord.ok_or(ObsError::InvalidActionSlot)?;
-    let index = map.point_index(coord).ok_or(ObsError::InvalidActionSlot)? as usize;
-    fn analyze(map: &crate::run::ActMap, i: usize, active: &mut [bool],
-        memo: &mut [Option<[i32; 8]>]) -> Result<[i32; 8], ObsError>
-    {
-        if let Some(row) = memo[i] { return Ok(row); }
-        if active[i] { return Err(ObsError::UnsupportedState("visible map cycle")); }
-        active[i] = true;
-        let point = &map.points[i];
-        let children: Vec<_> = point.children.iter()
-            .map(|&child| analyze(map, child as usize, active, memo))
-            .collect::<Result<_, _>>()?;
-        let mut row = [0; 8];
-        for (offset, kind) in [(0, "ELITE"), (2, "REST_SITE"), (4, "SHOP")] {
-            let own = i32::from(point.point_type.name() == kind);
-            row[offset] = own + children.iter().map(|c| c[offset]).min().unwrap_or(0);
-            row[offset + 1] = own + children.iter().map(|c| c[offset + 1]).max().unwrap_or(0);
-        }
-        for (offset, kind) in [(6, "REST_SITE"), (7, "SHOP")] {
-            row[offset] = if point.point_type.name() == kind { 1 } else {
-                children.iter().map(|c| c[offset]).filter(|&v| v >= 0)
-                    .min().map_or(-1, |v| v + 1)
-            };
-        }
-        active[i] = false;
-        memo[i] = Some(row);
-        Ok(row)
-    }
-    let row = analyze(map, index, &mut vec![false; map.points.len()],
-        &mut vec![None; map.points.len()])?;
-    buffers.candidate_token_named(slot, 0, "action_kind", "move")?;
-    // The parent encoder owns token 1; relational code replaces numeric routes
-    // and adds only forced-prefix tokens 2 and 3 (relational_observation.py:1130).
-    buffers.candidate_token_named(slot, 1, "map_point_type", map.points[index].point_type.name())?;
-    let mut cursor = index;
-    for token_slot in 2..=3 {
-        if map.points[cursor].children.len() != 1 { break; }
-        cursor = map.points[cursor].children[0] as usize;
-        buffers.candidate_token_named(slot, token_slot, "map_point_type", map.points[cursor].point_type.name())?;
-    }
-    for (scalar, value) in row.into_iter().enumerate() {
-        buffers.candidate_scalar(slot, scalar, value, if scalar < 6 { 8.0 } else { 20.0 }, true);
-    }
-    buffers.candidate_bool(slot, 0, true);
-    buffers.set_model_eligible(slot, action.enabled);
-    Ok(())
-}
-
-fn write_card_row(
-    buffers: &mut ObsBuffers<'_>,
-    card: &Card,
-    pile: &'static str,
-    ordered_slot: Option<usize>,
-    live: Option<LiveCardFacts>,
-) -> Result<RowSpan, ObsError> {
-    let start = buffers.state_rows();
-    let row = buffers.push_state("card")?;
-    buffers.state_token_named(row, 0, "card_id", card.id.name())?;
-    // The frozen DTO publishes PascalCase card/target strings against an uppercase vocabulary.
-    buffers.state_token(row, 1, 0);
-    buffers.state_token(row, 2, 0);
-    buffers.state_token_named(row, 3, "pile", pile)?;
-    buffers.state_scalar(
-        row,
-        0,
-        ordered_slot.unwrap_or(0) as i32,
-        10.0,
-        ordered_slot.is_some(),
-    );
-    buffers.state_scalar(row, 1, i32::from(card.upgraded), 3.0, true);
-    if let Some(facts) = live {
-        buffers.state_scalar(row, 2, facts.energy_cost, 5.0, true);
-        buffers.state_scalar(row, 3, facts.star_cost, 5.0, true);
-    }
-    let enchantment = single_enchantment(card);
-    buffers.state_scalar(row, 4, enchantment.1, 5.0, true);
-    buffers.state_scalar(row, 5, card.observation_affliction_amount(), 5.0, true);
-    buffers.state_bool(row, 0, card.upgraded);
-    buffers.state_bool(row, 1, live.is_some_and(|facts| facts.playable));
-    buffers.state_bool(row, 2, live.is_some_and(|_| card.x_cost));
-    buffers.state_bool(row, 3, live.is_some_and(|_| card.star_x));
-    buffers.state_bool(row, 4, true);
-    buffers.state_bool(row, 5, true);
-    buffers.state_bool(row, 6, true);
-
-    let mut enchantments = card.enchantments.clone();
-    enchantments.sort_unstable_by_key(|(name, _)| *name);
-    for &(name, amount) in &enchantments {
-        let child = buffers.push_state("enchantment")?;
-        buffers.state_token_named(child, 0, "enchantment", name.name())?;
-        buffers.state_token_named(child, 1, "pile", pile)?;
-        buffers.state_scalar(child, 0, amount, 5.0, true);
-    }
-
-    let vars=public_mutation_vars(card);
-    for &(name, value) in &vars {
-        let child = buffers.push_state("dynamic_var")?;
-        buffers.state_token_named(child, 0, "dynamic", name)?;
-        buffers.state_token_named(child, 1, "pile", pile)?;
-        buffers.state_token_named(child, 2, "card_id", card.id.name())?;
-        // Captured int1 kernels_4.rs:1173-1178 / funcs_27.rs:1843:
-        // division, sqrt and log are f64; publish f32 only at the end.
-        let x = value as f64 / 10.0;
-        let ax = x.abs();
-        let magnitude = (ax + (ax * ax + 1.0).sqrt()).ln();
-        let smooth = (if x < 0.0 { -magnitude } else { magnitude }) as f32;
-        buffers.state_tail_value(child, 0, smooth);
-        buffers.state_tail_value(child, 1, smooth);
-    }
-    Ok(RowSpan {
-        start,
-        end: buffers.state_rows(),
-        valid: true,
-    })
 }
 
 fn public_power_amount(combat: &Combat, p: PRef, proof: bool) -> Result<(bool, i32), ObsError> {
@@ -1347,10 +995,8 @@ pub(super) fn write_combat_obs_and_mask_for_player_inner(
     buffers.clear(context)?;
     action_slots.clear();
     combat.activate_choice_for_player(actor);
-    if combat.pending_choice.as_ref().is_some_and(|choice| choice.player != actor) {
-        return Err(ObsError::UnsupportedState("choice belongs to another player"));
-    }
-    if !proof && combat.pending_choice.as_ref().is_some_and(is_fury_choice)
+    let pending = combat.pending_choice_for_player(actor).cloned();
+    if !proof && pending.as_ref().is_some_and(is_fury_choice)
         && !rule_admitted("combat_choice_prompt", "card:NEOWS_FURY")
     {
         return Err(ObsError::UnsupportedState("combat card choice prompt source is unported"));
@@ -1435,7 +1081,6 @@ pub(super) fn write_combat_obs_and_mask_for_player_inner(
         }
     }
 
-    let pending = combat.pending_choice.clone();
     let mut choice_spans: ArrayVec<RowSpan, R7_ACTION_SPACE_SIZE> = ArrayVec::new();
     if pending.is_some() {
         let options = combat.choice_options.clone();
@@ -1659,9 +1304,8 @@ pub(super) fn write_combat_obs_and_mask_for_player_inner(
                     }
                 }
                 TargetType::AnyAlly => {
-                    // C# CardModel.IsValidTarget: living players on the owner's side.
                     for target in 0..combat.players.len().min(R7_MAX_ENEMIES) {
-                        if combat.cr(target as CId).is_alive() {
+                        if combat.selectable_ally(actor, target as CId) {
                             legal_actions.push(
                                 (1 + R7_MAX_HAND_SIZE + index * R7_MAX_ENEMIES + target) as u16,
                             );

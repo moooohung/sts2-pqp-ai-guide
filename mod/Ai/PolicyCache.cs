@@ -26,21 +26,25 @@ internal static partial class PolicyCache
             if (Hash(bytes) != hash) throw new InvalidDataException("CACHED_CHECKPOINT_HASH_MISMATCH");
             ValidateWeights(bytes, cached.RootElement, gameVersion);
             return bytes;
-        } catch (Exception error) when (!ct.IsCancellationRequested) {
+        } catch (Exception error) when (!ct.IsCancellationRequested && error is not PolicyLoadException) {
             throw new PolicyLoadException(error is IOException
                 and not FileNotFoundException and not DirectoryNotFoundException
                 ? AiFailureKind.Internal : AiFailureKind.CheckpointInvalid, error);
         }
     }
     static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    // Independent of the caller's label: only the pin's own label (the pinned game version) is loadable.
     static void Validate(JsonElement manifest, string version)
     {
         string hash = manifest.GetProperty("weights_sha256").GetString()!;
         if (manifest.GetProperty("schema").GetString() != "sts2-policy-web-v2" ||
-            manifest.GetProperty("game_version").GetString() != version ||
             hash.Length != 64 || hash.Any(c => !char.IsAsciiHexDigitLower(c)))
             throw new InvalidDataException("INCOMPATIBLE_CHECKPOINT");
+        if (version != GameBuild.PolicyTag || manifest.GetProperty("game_version").GetString() != version)
+            throw NotForThisBuild("INCOMPATIBLE_CHECKPOINT");
     }
+    static PolicyLoadException NotForThisBuild(string code) =>
+        new(AiFailureKind.NoPolicyForBuild, new InvalidDataException(code));
     static void ValidateWeights(byte[] bytes, JsonElement manifest, string version)
     {
         if (bytes.Length < 8) throw new InvalidDataException("TRUNCATED_CHECKPOINT");
@@ -49,9 +53,12 @@ internal static partial class PolicyCache
         using var header = JsonDocument.Parse(bytes.AsMemory(8, (int)length));
         var metadata = header.RootElement.GetProperty("__metadata__");
         if (metadata.GetProperty("schema").GetString() != "sts2-policy-web-v2" ||
-            metadata.GetProperty("game_version").GetString() != version ||
+            !metadata.TryGetProperty("game_dll_sha256", out var game) ||
             metadata.GetProperty("checkpoint_id").GetString() != manifest.GetProperty("checkpoint_id").GetString() ||
             metadata.GetProperty("step").GetString() != manifest.GetProperty("step").GetUInt64().ToString(System.Globalization.CultureInfo.InvariantCulture))
             throw new InvalidDataException("CHECKPOINT_METADATA_MISMATCH");
+        if (version != GameBuild.PolicyTag || metadata.GetProperty("game_version").GetString() != version ||
+            game.GetString() != GameBuild.Sha256)
+            throw NotForThisBuild("CHECKPOINT_METADATA_MISMATCH");
     }
 }

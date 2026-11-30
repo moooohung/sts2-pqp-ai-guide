@@ -68,18 +68,27 @@ pub(in crate::run) fn damage_event_player(run: &mut crate::combat::RunCtx, amoun
         }
     }
     run.hp = (run.hp - damage).max(0);
-    if run.hp==0 && run.max_hp>0 {
-        // ShouldDie runs before ShouldDieLate, even while Stone locks potion UI.
-        if let Some(slot)=run.potions.iter().position(|p|*p==Some(PotionId::Fairyinabottle)) {
-            run.potions[slot]=None;
-            run.hp=((i64::from(run.max_hp)*3/10).max(1) as i32).min(run.max_hp);
-        } else if let Some(tail)=run.relics.iter_mut().find(|r|r.owner==crate::combat::PLAYER
-            && r.id==RelicId::LizardTail && r.enabled && !r.is_melted && !r.flag1) {
-            tail.flag1=true;
-            run.hp=(run.max_hp/2).max(1).min(run.max_hp);
-        }
-    }
+    if run.hp==0 { prevent_event_death(run); }
     Ok(())
+}
+
+/// Unforced CreatureCmd.Kill outside solo combat (e.g. Tablet of Truth).
+pub(in crate::run) fn kill_event_player(run: &mut crate::combat::RunCtx) {
+    run.hp = 0;
+    prevent_event_death(run);
+}
+
+fn prevent_event_death(run: &mut crate::combat::RunCtx) {
+    if run.max_hp<=0 { return; }
+    // ShouldDie runs before ShouldDieLate, even while Stone locks potion UI.
+    if let Some(slot)=run.potions.iter().position(|p|*p==Some(PotionId::Fairyinabottle)) {
+        run.potions[slot]=None;
+        run.hp=((i64::from(run.max_hp)*3/10).max(1) as i32).min(run.max_hp);
+    } else if let Some(tail)=run.relics.iter_mut().find(|r|r.owner==crate::combat::PLAYER
+        && r.id==RelicId::LizardTail && r.enabled && !r.is_melted && !r.flag1) {
+        tail.flag1=true;
+        run.hp=(run.max_hp/2).max(1).min(run.max_hp);
+    }
 }
 
 impl RunManager {

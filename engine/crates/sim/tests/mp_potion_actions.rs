@@ -19,7 +19,12 @@ fn entropic_brew_fills_fixed_capacity_even_when_seat_zero_storage_is_short() {
         for _ in 1..4 { c.add_player(50, 50, 3, 0, &[]); }
         for p in 0..4 {
             c.players[p].character = Some(Character::Ironclad);
-            if p != 0 { c.players[p].potions = Some(vec![None; 3]); }
+            if p != 0 {
+                c.players[p].potions = Some(vec![None; 3]);
+                // EntropicBrew.cs (0.113.0) rolls the target's own NonCombatGeneration,
+                // which the run layer hands to each non-zero seat.
+                c.players[p].non_combat_generation_rng = Some(Rng::new(p as u64 + 1));
+            }
         }
         c.setup_encounter("SLUDGE_SPINNER_WEAK", &mut Rng::new(1));
         c.start_combat();
@@ -181,7 +186,10 @@ fn remaining_potions_follow_owner_and_target_in_every_seat() {
             for _ in 1..4 { c.add_player(50, 50, 3, 0, &[]); }
             for p in 0..4 {
                 c.players[p].character = Some(Character::Ironclad);
-                if p != 0 { c.players[p].potions = Some(vec![None; 3]); }
+                if p != 0 {
+                    c.players[p].potions = Some(vec![None; 3]);
+                    c.players[p].non_combat_generation_rng = Some(Rng::new(p as u64 + 1));
+                }
             }
             c.setup_encounter("SLUDGE_SPINNER_WEAK", &mut Rng::new(1));
             c.start_combat();

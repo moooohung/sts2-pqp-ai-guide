@@ -9,7 +9,7 @@ const RELICS: &[(RelicId, &str)] = &[
     (RelicId::Sozu, "Sozu"), (RelicId::PhilosophersStone, "Philosophers Stone"),
     (RelicId::VelvetChoker, "Velvet Choker"),
 ];
-const TRANSCENDENCE: &[&str] = &["BREAK", "SUPPRESS", "PROTECTOR", "METEOR_SHOWER", "QUADCAST"];
+const TRANSCENDENCE: &[&str] = &["BREAK", "SUPPRESS", "PROTECTOR", "METEOR_SHOWER", "QUADCAST", "DIVINE_SHOT"];
 impl RunManager {
     pub(super) fn initialize_darv(&mut self) -> Result<(), &'static str> {
         self.heal_before_ancient_event()?;
@@ -131,16 +131,14 @@ impl RunManager {
     }
 
     pub(super) fn apply_astrolabe_choice(&mut self, ids: &[u32]) -> Result<(), &'static str> {
-        // C# Astrolabe.cs:23-28 upgrades each replacement before deck entry.
-        // Frozen run_state.py:974-987 creates all replacements before allocating
-        // upgrade templates. Reserve those wire-only identities first without
-        // delaying C#'s upgrade-before-insertion callbacks.
+        // C# Astrolabe.cs:23-28 transforms on Owner.PlayerRng.Transformations
+        // and upgrades each replacement before deck entry.
         let replacement_ids: Vec<_> = ids.iter().map(|_| self.run_ctx_mut().new_card_id()).collect();
-        let mut rng = self.run_ctx().rngs.niche.clone();
+        let mut rng = self.run_ctx().rngs.transformations.clone();
         for (&id, iid) in ids.iter().zip(replacement_ids) {
             self.transform_deck_card_with_rng_upgrade(id, &mut rng, Some(iid))?;
         }
-        self.run_ctx_mut().rngs.niche = rng;
+        self.run_ctx_mut().rngs.transformations = rng;
         Ok(())
     }
 

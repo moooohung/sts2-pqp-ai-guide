@@ -29,14 +29,14 @@ public static partial class FirstLaunchNotice
         catch(Exception){ }
     }
 
-    public static void Install(Harmony harmony) => harmony.Patch(
+    public static void Install(GamePatcher harmony) => harmony.Patch(
         AccessTools.Method(typeof(NMainMenu), "_Ready"),
         postfix: new HarmonyMethod(typeof(FirstLaunchNotice), nameof(OnReady)));
 
     static void OnReady(NMainMenu __instance)
     {
         RuntimePatchAudit.Schedule();
-        ReplayLinks.AddMenuButton(__instance);
+        if (GameFeatures.Enabled(GameFeature.ReplayBrowser)) ReplayLinks.AddMenuButton(__instance);
         if (Interlocked.Exchange(ref scheduled, 1) != 0) return;
         Callable.From(MainMenuReady).CallDeferred();
     }
@@ -60,7 +60,7 @@ public static partial class FirstLaunchNotice
         StartupConsent.OnMainMenuReady();
         if (capacity.MenuReady()) ShowCapacityNow();
 #if DEBUG
-        if (DebugUiCapture.Active)
+        if (DebugUiCapture.Active && GameFeatures.Enabled(GameFeature.ReplayBrowser))
         {
             ReplayLinks.DebugPreview();
         }

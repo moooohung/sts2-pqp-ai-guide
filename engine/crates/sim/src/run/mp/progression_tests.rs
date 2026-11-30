@@ -43,13 +43,16 @@ fn advancing_act_regenerates_shared_map_and_resets_encounter_cursors() {
     assert_eq!(run.normal_cursor, 0);
     assert_eq!(run.elite_cursor, 0);
     assert_eq!(run.boss_cursor, 0);
+    // RunManager.EnterAct (act > 0): a MapRoom with no coord; the next vote is the start.
     let start = run.world.map.points[run.world.map.start as usize].coord;
-    assert_eq!(run.world.run.coord, Some((start.col, start.row)));
-
+    assert_eq!(run.world.run.coord, None);
+    assert_eq!(run.world.room_id, Some(0));
+    assert!(run.world.visited.iter().all(|&(act, _)| act != 1));
     let child = run.world.map.point(start).unwrap().children[0];
-    let destination = run.world.map.points[child as usize].coord;
-    run.vote(7, 0, destination).unwrap();
-    assert_eq!(run.voting.votes()[0].unwrap().coord, destination);
+    assert!(run.vote(7, 0, run.world.map.points[child as usize].coord).is_err());
+    assert_eq!(run.fixed_route_next_coord(), Ok(start));
+    run.vote(7, 0, start).unwrap();
+    assert_eq!(run.voting.votes()[0].unwrap().coord, start);
 }
 
 #[test]
@@ -69,6 +72,7 @@ fn spoils_map_transition_registers_each_owners_quest() {
     assert_eq!(treasures.len(),1);
     assert_eq!(treasures[0].spoils_quests,vec![instance]);
 }
+
 
 #[test]
 fn final_act_transition_enters_architect_and_proceeds_to_victory() {

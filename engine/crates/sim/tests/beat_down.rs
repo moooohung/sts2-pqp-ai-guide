@@ -16,7 +16,7 @@ fn beat_down_finishes_the_frozen_discard_snapshot_after_headbutt_for_all_seats()
             let enemy = c.enemies[0];
             c.creatures[enemy as usize].hp = 1000;
             c.creatures[enemy as usize].max_hp = 1000;
-            c.run.rngs.shuffle = Rng::new(seed);
+            c.run.rngs.combat_card_selection = Rng::new(seed);
             let beat_down = c.new_card(owner, CardId::BeatDown, false).unwrap();
             c.players[owner].hand.push(beat_down);
             for id in [CardId::Headbutt, CardId::Bash, CardId::Bash] {
@@ -24,8 +24,9 @@ fn beat_down_finishes_the_frozen_discard_snapshot_after_headbutt_for_all_seats()
                 c.players[owner].discard.push(card);
             }
             let mut expected_order = c.players[owner].discard.to_vec();
+            // BeatDown.cs:26 (0.113.0): StableShuffle(CombatCardSelection).
             expected_order.sort_by_key(|&k| c.cards[k as usize].id.name());
-            c.run.rngs.shuffle.clone().shuffle(&mut expected_order);
+            c.run.rngs.combat_card_selection.clone().shuffle(&mut expected_order);
             let headbutt_position = expected_order.iter().position(|&k|
                 c.cards[k as usize].id == CardId::Headbutt).unwrap();
             // C# BeatDown.OnPlay explicitly rolls CombatTargets once per selected attack.

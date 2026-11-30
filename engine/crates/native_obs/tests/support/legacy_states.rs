@@ -12,7 +12,9 @@ pub fn fingerprint(rows: RowsView<'_>, candidates: CandidatesView<'_>, edges: &[
 }
 
 pub fn v2_fingerprint(view: &ObservationView<'_>) -> String {
-    let original = fingerprint(view.rows, view.candidates, view.edges, view.status, view.scope);
+    let bytes = serde_json::to_vec(&v1_payload::fields_with_lanes(view.rows, view.candidates, view.edges,
+        view.status, view.scope, ID_LANES)).unwrap();
+    let original: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
     let payload = format!("{original}/{:?}/{:?}/{:?}",
         view.rows.legacy_role, view.rows.multiplicity, view.streamed_piles);
     Sha256::digest(payload.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()

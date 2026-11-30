@@ -21,15 +21,16 @@ impl MpRun {
         option: EventOptionIdentity) -> Result<(), &'static str> {
         if option.is(EventOptionId::StoneOfAllTimeInitialLift) {
             self.roster.player_mut(seat).unwrap().potions[event.ints[0] as usize] = None;
-            self.apply_event_effect(seat, EventEffect::GainMaxHp(10), &mut event)?;
+            self.apply_event_effect(seat, EventEffect::GainMaxHp(crate::run::event_vars::stone_of_all_time::DRINK_MAX_HP_GAIN), &mut event)?;
         } else {
-            self.apply_event_effect(seat, EventEffect::LoseHp(6), &mut event)?;
+            self.apply_event_effect(seat, EventEffect::LoseHp(crate::run::event_vars::stone_of_all_time::PUSH_HP_LOSS), &mut event)?;
             let cards = self.enchantable_event_cards(seat, "Vigorous", None);
             if self.roster.player(seat).unwrap().hp > 0 && !cards.is_empty() {
                 let all = cards.len() == 1;
                 self.events[seat] = Some(event);
                 self.begin_event_card_modal(seat, cards, 1, 1, false,
-                    EventCardAction::Enchant(crate::identity::EnchantmentId::Vigorous, 8))?;
+                    EventCardAction::Enchant(crate::identity::EnchantmentId::Vigorous,
+                        crate::run::event_vars::stone_of_all_time::PUSH_VIGOROUS_AMOUNT))?;
                 if all {
                     let net_id = self.roster.player(seat).unwrap().net_id;
                     self.select_event_cards(net_id, seat, &[0])?;
@@ -38,7 +39,7 @@ impl MpRun {
             }
         }
         event.rng.next_int_exclusive(0, 100);
-        self.finish_event_seat(seat);
+        self.finish_event(seat, event);
         Ok(())
     }
 }

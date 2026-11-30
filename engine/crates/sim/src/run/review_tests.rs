@@ -11,8 +11,21 @@ pub(super) fn manager() -> RunManager {
     mgr
 }
 
+/// Unclaimed GoldReward amounts on the current rewards screen, before ModifyGoldGained.
+pub(super) fn offered_gold(mgr: &RunManager) -> i32 {
+    mgr.reward.items.iter().filter(|item| !item.consumed).map(|item| match item.kind {
+        RewardItemKind::Gold(amount) => amount, _ => 0 }).sum()
+}
+
+/// Selects the first card reward's button, as NRewardButton does on the rewards screen.
+pub(super) fn open_card_reward(mgr: &mut RunManager) {
+    let open = *mgr.available_actions().iter()
+        .find(|a| a.kind == RunActionKind::OpenReward && a.reward_type == Some("CARD")).unwrap();
+    mgr.take_action(open).unwrap();
+}
+
 #[test]
-fn tanx_whistle_pickup_adds_card_and_claws_keeps_deck_position(){
+fn tanx_whistle_pickup_adds_card_and_claws_appends_mauls_in_pile_order(){
     for relic in [RelicId::TanxsWhistle,RelicId::Claws,RelicId::TriBoomerang]{
         let mut mgr=manager();
         let mut event=EventState::new(EventId::Tanx,Rng::new(1));
@@ -23,9 +36,19 @@ fn tanx_whistle_pickup_adds_card_and_claws_keeps_deck_position(){
         if relic==RelicId::TanxsWhistle{
             assert_eq!(mgr.run_ctx().deck.last().unwrap().id,CardId::Whistle);
         }else if relic==RelicId::Claws{
+            // CardCmd.Transform(batch) appends at the Deck end in original pile order
+            // (a6cc282c Tanx seeds 4200002-4: deck ends `..., ASCENDERS_BANE, MAUL`).
             let choice=mgr.pending_run_choice.take().unwrap();
-            mgr.apply_run_choice(choice,&[0]).unwrap();
-            assert_eq!(mgr.run_ctx().deck[0].id,CardId::Maul);
+            let picked=[choice.options[2].instance_id,choice.options[0].instance_id];
+            let before:Vec<_>=mgr.run_ctx().deck.iter().map(|c|c.instance_id).collect();
+            let len=before.len();
+            mgr.apply_run_choice(choice,&[2,0]).unwrap();
+            let deck=&mgr.run_ctx().deck;
+            assert_eq!(deck.len(),len);
+            assert_eq!(deck[..len-2].iter().map(|c|c.instance_id).collect::<Vec<_>>(),
+                before.into_iter().filter(|id|!picked.contains(id)).collect::<Vec<_>>());
+            assert!(deck[len-2..].iter().all(|c|c.id==CardId::Maul));
+            assert!(deck[len-2].instance_id>deck[len-1].instance_id,"pile order, not selection order");
         }else{assert_eq!(mgr.pending_run_choice.as_ref().unwrap().min_choices,3);}
     }
 }
@@ -241,11 +264,12 @@ fn royal_stamp_shuffles_eligible_cards_then_enchants_one_and_returns_to_shop() {
     mgr.phase=RunPhase::Shop;
     let mut expected:Vec<_>=mgr.run_ctx().deck.iter().enumerate()
         .filter_map(|(i,c)|RunManager::event_can_enchant(c,"RoyallyApproved").then_some(i)).collect();
-    let mut rng=mgr.run_ctx().rngs.niche.clone();
+    // RoyalStamp.AfterObtained (0.113.0): owner NonCombatGeneration.
+    let mut rng=mgr.run_ctx().rngs.non_combat_generation.clone();
     rng.shuffle(&mut expected);
     let target=mgr.run_ctx().deck[expected[0]].instance_id;
     assert!(mgr.offer_nr_pickup(RelicId::RoyalStamp).unwrap());
-    assert_eq!(mgr.run_ctx().rngs.niche,rng);
+    assert_eq!(mgr.run_ctx().rngs.non_combat_generation,rng);
     let actions=mgr.available_actions();
     assert!(actions.iter().all(|a|a.kind!=RunActionKind::ConfirmChoice));
     let choices:Vec<_>=actions.iter().filter(|a|a.kind==RunActionKind::Choose).collect();
@@ -341,10 +365,9 @@ fn white_beast_statue_forces_potion_without_odds_roll_before_gold() {
         let mut rng=mgr.run_ctx().rngs.rewards.clone();
         let (lo,hi)=match room {RoomType::Monster=>(10,20),RoomType::Elite=>(35,45),_=>(100,100)};
         let expected_gold=rng.next_int(lo,hi) as i32;
-        let gold=mgr.run_ctx().gold;
         mgr.generate_combat_rewards(room);
         assert_eq!(mgr.potion_reward_odds,odds);
-        assert_eq!(mgr.run_ctx().gold-gold,expected_gold);
+        assert_eq!(offered_gold(&mgr),expected_gold);
         assert!(mgr.reward.items.iter().any(|item|matches!(item.kind,RewardItemKind::Potion(_))));
     }
 }
@@ -667,14 +690,25 @@ fn spoils_map_overrides_only_act_two_while_advancing_the_standard_map_stream() {
         if held {
             mgr.add_card_to_deck(CardId::from_name("SPOILS_MAP").unwrap()).unwrap();
         }
-        let counter = mgr.map_rngs[1].counter;
+        // RunManager.cs:889-891: Act.CreateMap always runs (advancing act_2_map)
+        // before Hook.ModifyGeneratedMap; SpoilsMap.cs:49-60 replaces only Act 2
+        // with SpoilsActMap(runState) on its own "spoils_map" Rng.
+        let mut standard_rng = mgr.map_rngs[1].clone();
+        let standard = generate_act_map(mgr.acts[1].def.num_rooms, &mut standard_rng, mgr.options.ascension, 1);
         mgr.transition_next_act().unwrap();
-        assert!(mgr.map_rngs[1].counter > counter);
+        assert_eq!(mgr.map_rngs[1], standard_rng);
         let map = mgr.acts[1].map.as_ref().unwrap();
-        let columns: Vec<_> = map.row_indices(1).iter()
-            .map(|&i| map.points[i as usize].coord.col).collect();
-        // Frozen standard and Spoils generators independently give these rows.
-        assert_eq!(columns, if held { vec![0, 3, 5, 6] } else { vec![0, 2, 4, 6] });
+        let shape = |map: &ActMap| map.points.iter().filter(|p| !p.is_removed())
+            .map(|p| (p.coord, p.point_type, p.children.len())).collect::<Vec<_>>();
+        if held {
+            let spoils = generate_spoils_act_map(mgr.acts[1].def.num_rooms, mgr.run_ctx().rngs.seed,
+                mgr.options.ascension, 1);
+            assert_eq!(shape(map), shape(&spoils));
+            let treasure = map.points.iter().find(|p| p.point_type == MapPointType::Treasure).unwrap();
+            assert_eq!(treasure.coord, Coord::new(3, map.map_length - 7));
+        } else {
+            assert_eq!(shape(map), shape(&standard));
+        }
         mgr.transition_next_act().unwrap();
         assert!(mgr.acts[2].map.as_ref().unwrap().second_boss.is_some());
     }
@@ -716,7 +750,14 @@ fn spoils_treasure_quest_pays_and_removes_registered_cards_through_normal_dispat
         let mut rewards = mgr.run_ctx().rngs.rewards.clone();
         // C# OneOffSynchronizer: NextInt(42,53), then Poverty's 0.75.
         let chest_gold = (rewards.next_int_exclusive(42, 53) as f64 * 0.75) as i32;
+        assert!(mgr.take_action(RunAction::new(RunActionKind::Collect)).is_err(), "the chest opens first");
+        mgr.take_action(RunAction::new(RunActionKind::OpenReward)).unwrap();
+        // DoTreasureRoomRewards pays the chest gold and the quest on chest open.
+        assert_eq!(mgr.run_ctx().gold, before_gold + chest_gold + 600 * registered as i32);
         mgr.take_action(RunAction::new(RunActionKind::Collect)).unwrap();
+        // The room's Proceed follows the relic pick (NTreasureRoom.cs:249-255).
+        assert_eq!(mgr.phase, RunPhase::Treasure);
+        mgr.take_action(RunAction::new(RunActionKind::SkipRewards)).unwrap();
         assert_eq!(mgr.phase, RunPhase::MapChoice);
         assert!(mgr.unported.is_none(), "{:?}", mgr.unported);
         assert_eq!(mgr.run_ctx().gold, before_gold + chest_gold + 600 * registered as i32);
@@ -878,6 +919,37 @@ fn orrery_shop_pickup_offers_five_character_rewards_and_returns_to_shop() {
 }
 
 #[test]
+fn orrery_reward_skipped_before_the_last_pick_stays_open_until_the_set_is_skipped() {
+    // Seed 31463695130941: CardReward.OnSelect returns false on cancel (CardReward.cs:262-268),
+    // so a skipped Orrery reward stays in the RewardsSet and the player must leave the screen.
+    let mut mgr = manager();
+    mgr.run_ctx_mut().room_type = RoomType::Shop;
+    mgr.run_ctx_mut().gold = 1000;
+    mgr.phase = RunPhase::Shop;
+    mgr.shop.relics.push(shop::ShopRelicEntry {
+        relic_id: RelicId::Orrery, rarity: RelicRarity::Shop, price: 175,
+    });
+    let before = mgr.run_ctx().deck.len();
+    let take = |mgr: &mut RunManager, kind: RunActionKind| {
+        let action = *mgr.available_actions().iter().find(|a| a.kind == kind).unwrap();
+        mgr.take_action(action).unwrap();
+    };
+    take(&mut mgr, RunActionKind::BuyRelic);
+    take(&mut mgr, RunActionKind::OpenReward);
+    take(&mut mgr, RunActionKind::Skip);
+    for _ in 0..4 {
+        take(&mut mgr, RunActionKind::OpenReward);
+        take(&mut mgr, RunActionKind::PickCard);
+    }
+    assert_eq!(mgr.phase(), RunPhase::CardReward);
+    assert_eq!(mgr.available_actions().iter().filter(|a| a.kind == RunActionKind::OpenReward).count(), 1);
+    take(&mut mgr, RunActionKind::SkipRewards);
+    assert_eq!(mgr.unported, None);
+    assert_eq!(mgr.phase(), RunPhase::Shop);
+    assert_eq!(mgr.run_ctx().deck.len(), before + 4);
+}
+
+#[test]
 fn paels_wing_adds_sacrifice_alternative_without_modifying_reward_cards() {
     let mut mgr = manager();
     mgr.run_ctx_mut().relics.push(Relic::new(RelicId::PaelsWing));
@@ -885,6 +957,7 @@ fn paels_wing_adds_sacrifice_alternative_without_modifying_reward_cards() {
     mgr.generate_combat_rewards(RoomType::Monster);
     assert_eq!(mgr.phase(), RunPhase::CardReward);
     assert_eq!(mgr.unported, None);
+    open_card_reward(&mut mgr);
     let sacrifice = *mgr.available_actions().iter()
         .find(|a| a.kind == RunActionKind::SacrificeCardReward).unwrap();
     mgr.take_action(sacrifice).unwrap();
@@ -1091,7 +1164,7 @@ fn amethyst_fixed_reward_adds_gold_without_an_extra_rewards_rng_draw() {
     aubergine.run_ctx_mut().relics.push(Relic::new(RelicId::AmethystAubergine));
     base.generate_combat_rewards(RoomType::Monster);
     aubergine.generate_combat_rewards(RoomType::Monster);
-    assert_eq!(aubergine.run_ctx().gold, base.run_ctx().gold + 15);
+    assert_eq!(offered_gold(&aubergine), offered_gold(&base) + 15);
     assert_eq!(aubergine.run_ctx().rngs.rewards.counter, base.run_ctx().rngs.rewards.counter);
 }
 
@@ -1246,6 +1319,41 @@ fn paid_and_parasol_shop_cards_fire_deck_entry_once() {
 }
 
 #[test]
+fn clone_rest_option_follows_enchanted_cards_not_paels_growth() {
+    let mut mgr = manager();
+    let run = mgr.run_ctx_mut();
+    let mut state = rest::RestState::default();
+    let count = |state: &rest::RestState| state.options.iter()
+        .filter(|option| option.kind == rest::RestOptionKind::Clone && option.enabled).count();
+    for card in &mut run.deck[..2] {
+        assert!(card.apply_static_enchantment(crate::tables::EnchantmentId::Clone, 4));
+    }
+    rest::generate(&mut state, run);
+    assert_eq!(count(&state), 1);
+    run.relics.push(Relic::new(RelicId::PaelsGrowth));
+    run.deck.drain(..2);
+    rest::generate(&mut state, run);
+    assert!(!state.options.iter().any(|option| option.kind == rest::RestOptionKind::Clone));
+}
+
+#[test]
+fn clone_rest_option_disables_once_its_card_leaves_the_deck() {
+    let mut mgr = manager();
+    assert!(mgr.run_ctx_mut().deck[0].apply_static_enchantment(crate::tables::EnchantmentId::Clone, 4));
+    let mut state = rest::RestState::default();
+    rest::generate(&mut state, mgr.run_ctx_mut());
+    mgr.rest = state;
+    mgr.phase = RunPhase::RestSite;
+    let clone_offer = |mgr: &RunManager| mgr.native_rest_offers()
+        .find(|offer| offer.kind == rest::RestOptionKind::Clone).unwrap().enabled;
+    assert!(clone_offer(&mgr));
+    mgr.run_ctx_mut().deck.remove(0);
+    assert!(!clone_offer(&mgr));
+    assert!(!mgr.available_actions().iter().any(|a| a.rest_option == Some(rest::RestOptionKind::Clone)));
+    assert_eq!(mgr.take_rest_option(rest::RestOptionKind::Clone), Err("rest option unavailable"));
+}
+
+#[test]
 fn clone_tooth_and_transform_fire_deck_entry_gold() {
     let mut mgr = manager();
     mgr.run_ctx_mut().relics.push(Relic::new(RelicId::LuckyFysh));
@@ -1280,7 +1388,8 @@ fn chest_gold_precedes_new_bowler_hat_and_keeps_poverty_truncation() {
         mgr.treasure_relic = Some(RelicId::BowlerHat);
         mgr.phase = RunPhase::Treasure;
         if enabled {
-            mgr.collect_treasure().unwrap();
+            mgr.open_treasure_chest().unwrap();
+            mgr.collect_treasure(true).unwrap();
         } else {
             let mut hat = Relic::new(RelicId::BowlerHat);
             hat.enabled = false;
@@ -1290,6 +1399,37 @@ fn chest_gold_precedes_new_bowler_hat_and_keeps_poverty_truncation() {
         assert_eq!(mgr.run_ctx().gold, before + expected);
         assert_eq!(mgr.run_ctx().rngs.rewards.counter, draws + 1);
     }
+}
+
+#[test]
+fn solo_treasure_skip_opens_the_chest_and_leaves_the_relic() {
+    // NTreasureRoom.cs:176-185 (IsSkip proceed) -> TreasureRoomRelicSynchronizer
+    // .cs:161-165: one player skipping marks the room skipped, no relic awarded;
+    // OpenChest (NTreasureRoom.cs:219-244) paid the chest gold first.
+    let mut mgr = manager();
+    mgr.run_ctx_mut().ascension = 0;
+    let before = mgr.run_ctx().gold;
+    let relics = mgr.run_ctx().relics.len();
+    let gold = mgr.run_ctx().rngs.rewards.clone().next_int_exclusive(42, 53) as i32;
+    mgr.treasure_relic = Some(RelicId::BowlerHat);
+    mgr.phase = RunPhase::Treasure;
+    // The chest is the only button: no relic and no skip before it opens (NTreasureRoom.cs:203-245, 282-293).
+    let kinds: Vec<_> = mgr.available_actions().iter().map(|a| a.kind).collect();
+    assert_eq!(kinds, [RunActionKind::OpenReward]);
+    let open = mgr.available_actions()[0];
+    mgr.take_action(open).unwrap();
+    assert_eq!(mgr.run_ctx().gold, before + gold, "chest gold on open");
+    assert_eq!(mgr.phase, RunPhase::Treasure);
+    let kinds: Vec<_> = mgr.available_actions().iter().map(|a| a.kind).collect();
+    assert_eq!(kinds, [RunActionKind::Collect, RunActionKind::SkipRelic]);
+    let skip = *mgr.available_actions().iter()
+        .find(|a| a.kind == RunActionKind::SkipRelic).expect("treasure skip offered");
+    assert_eq!(skip.relic_id, Some(RelicId::BowlerHat));
+    mgr.take_action(skip).unwrap();
+    assert_eq!(mgr.phase, RunPhase::MapChoice);
+    assert_eq!(mgr.run_ctx().gold, before + gold);
+    assert_eq!(mgr.run_ctx().relics.len(), relics);
+    assert_eq!(mgr.treasure_relic, None);
 }
 
 #[test]
@@ -1437,23 +1577,65 @@ fn jungle_maze_rolls_fractional_variance_before_truncating_and_applies_damage_fi
         assert_eq!(mgr.run_ctx().hp, hp - if solo { 18 } else { 0 });
         assert_eq!(mgr.phase(), RunPhase::MapChoice);
     }
-    let mut mgr = manager();
-    enter_event(&mut mgr, EventId::JungleMazeAdventure);
-    mgr.run_ctx_mut().hp = 18;
-    let gold = mgr.run_ctx().gold;
-    mgr.take_event_choice("solo").unwrap();
-    assert_eq!(mgr.run_ctx().gold, gold);
+}
+
+#[test]
+fn final_boss_wuppy_spill_uses_lizard_tail_before_defeat() {
+    use crate::combat::{PLAYER, Props};
+
+    let mut mgr = RunManager::new_debug_act(20261079336728, RunOptions::default(),
+        super::super::mp::Character::Silent, 2).unwrap();
+    mgr.run_ctx_mut().hp = 7;
+    mgr.run_ctx_mut().max_hp = 105;
+    let mut wuppy = Relic::new(RelicId::Wuppy);
+    wuppy.counter = 16;
+    wuppy.counter2 = 60;
+    wuppy.flag2 = true;
+    mgr.run_ctx_mut().relics.extend([wuppy, Relic::new(RelicId::LizardTail)]);
+    mgr.enter_encounter(RoomType::Boss, EncounterId::AeonglassBoss).unwrap();
+    let c = mgr.combat.as_mut().unwrap();
+    let pet = c.wuppy(PLAYER).unwrap();
+    assert_eq!(c.cr(pet).hp, 16);
+    let boss = c.enemies[0];
+    c.cr_mut(boss).hp = 275;
+    c.cr_mut(PLAYER).block = 7;
+    // Aeonglass Ebb: 30 to Wuppy, 14 spills to its owner (7 block + 7 HP).
+    c.monster_attack_players(boss, 30, 1);
+    assert!(c.cr(pet).is_dead());
+    assert_eq!((c.cr(PLAYER).hp, c.cr(PLAYER).block), (52, 0));
+    assert!(!c.is_over, "the player was saved before defeat");
+    mgr.after_combat_action().unwrap();
+    assert_eq!(mgr.phase(), RunPhase::Combat);
+    assert!(!mgr.observation_full_run_victory());
+
+    let c = mgr.combat.as_mut().unwrap();
+    assert!(c.run.relics.iter().find(|r| r.id == RelicId::LizardTail).unwrap().flag1);
+    c.deal_damage(Some(boss), PLAYER, 52, Props::MOVE);
+    assert!(c.is_over && !c.won, "a second lethal hit is not prevented");
+}
+
+#[test]
+fn last_act_combat_loss_with_positive_hp_is_not_a_run_win() {
+    let mut mgr = RunManager::new_debug_late_boss(20261079336728, RunOptions::default(),
+        super::super::mp::Character::Silent, 2).unwrap();
+    let c = mgr.combat.as_mut().unwrap();
+    c.force_kill_creature(crate::combat::PLAYER);
+    assert!(c.is_over && !c.won);
+    // An HP change after the loss cannot rewrite the explicit combat result.
+    c.cr_mut(crate::combat::PLAYER).hp = 52;
+    mgr.after_combat_action().unwrap();
     assert_eq!(mgr.phase(), RunPhase::RunOver);
+    assert_eq!(mgr.run_ctx().hp, 52);
+    assert!(!mgr.observation_full_run_victory());
 }
 
 #[test]
 fn architect_dialogue_only_proceeds_on_last_line_and_finishes_run() {
-    let mut mgr = manager();
-    let mut event = EventState::new(EventId::TheArchitect, Rng::new(0));
-    event.ints[0] = 2;
-    event.options.push(EventOption::new("advance", "Continue", ""));
-    mgr.current_event = Some(event);
-    mgr.phase = RunPhase::Event;
+    let mut mgr = RunManager::new_debug_late_boss(4100000, RunOptions::default(),
+        super::super::mp::Character::Ironclad, 2).unwrap();
+    mgr.debug_win_combat().unwrap();
+    assert!(mgr.observation_final_boss_defeated());
+    assert!(!mgr.observation_full_run_victory());
     assert!(mgr.take_event_choice("proceed").is_err());
     mgr.take_event_choice("advance").unwrap();
     assert_eq!(mgr.phase(), RunPhase::Event);
@@ -1461,6 +1643,7 @@ fn architect_dialogue_only_proceeds_on_last_line_and_finishes_run() {
     assert!(mgr.take_event_choice("advance").is_err());
     mgr.take_event_choice("proceed").unwrap();
     assert_eq!(mgr.phase(), RunPhase::RunOver);
+    assert!(mgr.observation_full_run_victory());
 }
 
 #[test]
@@ -1590,6 +1773,21 @@ fn starting_and_neow_relics_record_original_acquisition_floor() {
     assert_eq!(replacement.floor_added_to_deck,later.total_floor);
 }
 
+#[test]
+fn selector_admission_fails_closed_for_a_0113_shape_without_an_r7_certificate() {
+    // The frozen-r7 allow-list keys (vecenv selector_shapes) embed the 0.111
+    // Card layout; 0.113.0 cards carry repeat upgrades and outside-keyword
+    // provenance, so a real 0.113 Neow Precise Scissors screen cannot borrow
+    // an r7 certificate and the legacy wire must refuse it.
+    let mut mgr=(1..20_000u64).map(|seed|RunManager::new(seed,RunOptions::default()))
+        .find(|m|m.neow.iter().any(|n|n.relic==RelicId::PreciseScissors))
+        .expect("a 0.113 Neow Precise Scissors offer");
+    let option=mgr.neow.iter().find(|n|n.relic==RelicId::PreciseScissors).unwrap().option_id;
+    mgr.resolve_neow_choice(option).unwrap();
+    assert_eq!(mgr.pending_run_choice.as_ref().unwrap().wire_source,Some("relic:PRECISE_SCISSORS"));
+    assert!(mgr.observation_selector_shape().unwrap().contains("repeat_upgrades"));
+    assert!(!mgr.observation_verified_selector());
+}
 
 #[test]
 #[should_panic(expected="selector site must have a stable name")]
@@ -1923,6 +2121,7 @@ fn dream_catcher_reroll_preserves_encounter_rarity_offset() {
     mgr.run_ctx_mut().relics.push(Relic::new(RelicId::DreamCatcher));
     mgr.run_ctx_mut().relics.push(Relic::new(RelicId::Driftwood));
     mgr.generate_rest_heal_rewards();
+    open_card_reward(&mut mgr);
     mgr.card_rarity_offset = 0.4;
     let before = mgr.run_ctx().rngs.rewards.counter;
     let mut expected = manager();
@@ -2035,6 +2234,7 @@ fn driftwood_glass_eye_retains_uniform_pool_and_no_upgrade_roll() {
     let mut mgr = manager();
     mgr.run_ctx_mut().relics.push(Relic::new(RelicId::Driftwood));
     pick_orobas(&mut mgr, RelicId::GlassEye);
+    open_card_reward(&mut mgr);
     let before = mgr.run_ctx().rngs.rewards.counter;
     let offset = mgr.card_rarity_offset;
     mgr.reroll_card_reward().unwrap();
@@ -2046,6 +2246,7 @@ fn driftwood_glass_eye_retains_uniform_pool_and_no_upgrade_roll() {
     assert_eq!(cards.len(), 3);
     assert!(cards.iter().all(|c| c.rarity == CardRarity::Common && !c.upgraded));
     mgr.pick_card(0).unwrap();
+    open_card_reward(&mut mgr);
     assert!(mgr.available_actions().iter().any(|a| a.kind == RunActionKind::RerollCardReward));
 }
 
@@ -2204,6 +2405,7 @@ fn orobas_glass_eye_and_sea_glass_keep_their_distinct_reward_forms() {
     for rarity in [CardRarity::Common, CardRarity::Common, CardRarity::Uncommon,
         CardRarity::Uncommon, CardRarity::Rare]
     {
+        open_card_reward(&mut mgr);
         let RewardItemKind::Card { cards, .. } = &mgr.reward.items[mgr.reward.active.unwrap()].kind else {
             panic!("Glass Eye card reward");
         };
@@ -2218,6 +2420,8 @@ fn orobas_glass_eye_and_sea_glass_keep_their_distinct_reward_forms() {
     assert_eq!(choice.reward_cards.len(), 15);
     let pool = super::super::card_pools::cards(CardPool::Defect, false).unwrap();
     assert!(choice.reward_cards.iter().all(|c| pool.contains(&c.id)));
+    // SeaGlass.cs CharacterId: the relic keeps the character it rolled.
+    assert_eq!(mgr.run_ctx().relics.last().unwrap().sea_glass_character(), crate::character::Character::Defect);
     mgr.confirm_pending_run_choice().unwrap();
     assert_eq!(mgr.phase, RunPhase::MapChoice);
 }
@@ -2226,11 +2430,15 @@ fn orobas_glass_eye_and_sea_glass_keep_their_distinct_reward_forms() {
 fn orobas_coffer_castle_and_starter_refinements_apply_their_pickup_effects() {
     let mut mgr = manager();
     let slots = mgr.run_ctx().max_potion_slots as usize;
-    let counter = mgr.run_ctx().rngs.combat_potion_generation.counter;
+    // AlchemicalCoffer.cs:24: CreateRandomPotionsOutOfCombat on owner NonCombatGeneration
+    // (draw count certified by C's a6cc282c relic_obtain rows in orobas.rs).
+    let potion_stream = mgr.run_ctx().rngs.combat_potion_generation.clone();
+    let counter = mgr.run_ctx().rngs.non_combat_generation.counter;
     pick_orobas(&mut mgr, RelicId::AlchemicalCoffer);
     assert_eq!(mgr.run_ctx().max_potion_slots as usize, slots + 4);
     assert!(mgr.run_ctx().potions[slots..].iter().all(Option::is_some));
-    assert_eq!(mgr.run_ctx().rngs.combat_potion_generation.counter, counter + 8);
+    assert!(mgr.run_ctx().rngs.non_combat_generation.counter > counter);
+    assert_eq!(mgr.run_ctx().rngs.combat_potion_generation, potion_stream);
     let mut mgr = manager();
     pick_orobas(&mut mgr, RelicId::SandCastle);
     assert_eq!(mgr.run_ctx().deck.iter().filter(|c| c.upgraded).count(), 6);
@@ -2269,8 +2477,9 @@ fn bones_curse_waits_for_both_pickups_when_the_second_relic_is_taken_first() {
     assert_eq!(mgr.skip_reward_set(), Err("rewards cannot be skipped"));
     mgr.pick_relic_reward(Some(1)).unwrap();
     assert_eq!(mgr.run_ctx().deck.len(), before);
-    mgr.pick_relic_reward(None).unwrap();
+    mgr.pick_relic_reward(Some(0)).unwrap();
     assert_eq!(mgr.run_ctx().deck.len(), before);
+    mgr.open_reward(0).unwrap();
     mgr.skip_card_reward().unwrap();
     mgr.open_reward(1).unwrap();
     mgr.skip_card_reward().unwrap();
@@ -2303,6 +2512,8 @@ fn kaleidoscope_offers_two_separate_cross_character_card_rewards() {
         assert_eq!(cards.len(), 3);
         assert!(cards.iter().all(|c| !own_pool.contains(&c.id)));
     }
+    assert_eq!(mgr.reward.active, None, "both card rewards stay buttons");
+    mgr.open_reward(0).unwrap();
     mgr.skip_card_reward().unwrap();
     assert_eq!(mgr.reward.active, None);
     mgr.open_reward(1).unwrap();
@@ -2325,15 +2536,16 @@ fn bones_suspends_parent_rewards_until_nested_pickup_finishes_then_adds_curse() 
     let before = mgr.run_ctx().deck.len();
     mgr.advance_rewards();
     assert!(!mgr.available_actions().iter().any(|a| a.kind == RunActionKind::SkipRewards));
-    mgr.pick_relic_reward(None).unwrap();
+    mgr.pick_relic_reward(Some(0)).unwrap();
     assert_eq!(mgr.reward_parents.len(), 1);
+    mgr.open_reward(0).unwrap();
     mgr.skip_card_reward().unwrap();
     mgr.open_reward(1).unwrap();
     mgr.skip_card_reward().unwrap();
     mgr.skip_reward_set().unwrap();
     assert_eq!(mgr.reward_parents.len(), 0);
     assert_eq!(mgr.run_ctx().deck.len(), before);
-    mgr.pick_relic_reward(None).unwrap();
+    mgr.pick_relic_reward(Some(0)).unwrap();
     assert_eq!(mgr.phase, RunPhase::MapChoice);
     assert_eq!(mgr.run_ctx().deck.len(), before + 1);
     assert_eq!(mgr.run_ctx().deck.last().unwrap().card_type, CardType::Curse);
@@ -2385,6 +2597,8 @@ fn adding_a_deck_card_does_not_read_the_reference_template() {
 fn fat_escape_gold_proportion_follows_theft_history() {
     let mut mgr = manager();
     let mut c = Combat::new(mgr.take_run_from_owner(), 17);
+    // The override belongs to the GremlinMercNormal encounter (EncounterModel.cs:382 otherwise).
+    c.encounter = Some(crate::identity::EncounterId::GremlinMercNormal);
     let (fat, ai) = c.create_monster(MonsterKind::FatGremlin, 0);
     let id = c.add_enemy_in_slot(fat, ai, Some("fat"));
     assert_eq!(c.gold_proportion(), 1.0);
@@ -2418,10 +2632,30 @@ fn fixed_extra_gold_rewards_are_populated_and_paid_after_base_rewards() {
     expected_rng.next_int(23, 23);
     expected_rng.next_int(17, 17);
     mgr.generate_combat_rewards(RoomType::Monster);
-    assert_eq!(mgr.run_ctx().gold, baseline.run_ctx().gold + 40);
+    assert_eq!(offered_gold(&mgr), offered_gold(&baseline) + 40);
     assert_eq!(mgr.run_ctx().rngs.rewards.counter, expected_rng.counter);
     assert_eq!(mgr.run_ctx().extra_gold_reward, 0);
     assert!(mgr.combat.as_ref().unwrap().end_rewards.is_empty());
+}
+
+#[test]
+fn royalties_stacks_base_and_upgraded_gold_for_the_combat_reward() {
+    let mut mgr = manager();
+    let mut c = Combat::new(mgr.take_run_from_owner(), 1);
+    c.setup_encounter("SLUDGE_SPINNER_WEAK", &mut Rng::new(1));
+    c.start_combat();
+    for upgraded in [false, true] {
+        let card = c.new_card(0, CardId::RoyaltiesCard, upgraded).unwrap();
+        c.play_card_effect(card, None);
+    }
+    for enemy in c.enemies.clone() {
+        c.kill_creature(enemy);
+    }
+    c.check_combat_end();
+    assert!(matches!(
+        c.end_rewards.as_slice(),
+        [crate::combat::EndReward::Gold { owner: 0, amount: 70 }]
+    ));
 }
 
 #[test]
@@ -2506,11 +2740,10 @@ fn the_hunt_room_reward_consumes_nine_draws_in_emission_order_and_keeps_foreign_
     }
     expected.run_ctx_mut().rngs.rewards.next_int(7, 7);
     let before = mgr.run_ctx().rngs.rewards.counter;
-    let gold = mgr.run_ctx().gold;
     mgr.append_combat_end_rewards();
     assert_eq!(mgr.run_ctx().rngs.rewards.counter, before + 10);
     assert_eq!(mgr.run_ctx().rngs.rewards.counter, expected.run_ctx().rngs.rewards.counter);
-    assert_eq!(mgr.run_ctx().gold, gold + 7);
+    assert_eq!(offered_gold(&mgr), 7);
     let RewardItemKind::Card { cards, .. } = &mgr.reward.items[1].kind else { panic!() };
     assert_eq!(cards.iter().map(|c| c.id).collect::<Vec<_>>(), ids);
     assert!(cards.iter().all(|c| c.rarity == CardRarity::Rare));
@@ -2543,7 +2776,7 @@ fn room_end_rewards_are_ordered_skippable_and_do_not_leak_foreign_seats() {
     baseline.combat.as_mut().unwrap().end_rewards.clear();
     baseline.generate_combat_rewards(RoomType::Monster);
     mgr.generate_combat_rewards(RoomType::Monster);
-    assert_eq!(mgr.run_ctx().gold, baseline.run_ctx().gold + 11);
+    assert_eq!(offered_gold(&mgr), offered_gold(&baseline) + 11);
     assert_eq!(mgr.run_ctx().rngs.rewards.counter, baseline.run_ctx().rngs.rewards.counter + 1);
     assert_eq!(mgr.run_ctx().deck.len(), deck, "special cards are not auto-returned");
     assert!(matches!(mgr.combat.as_ref().unwrap().end_rewards.as_slice(), [
@@ -2557,7 +2790,6 @@ fn room_end_rewards_are_ordered_skippable_and_do_not_leak_foreign_seats() {
             RewardItemKind::CardRemoval { .. } => Some(7), _ => None,
         }).collect();
     assert_eq!(order, [4,5,7]);
-    mgr.skip_card_reward().unwrap();
     let pick = *mgr.available_actions().iter().find(|a| a.kind == RunActionKind::PickSpecialCard).unwrap();
     mgr.take_action(pick).unwrap();
     let returned = mgr.run_ctx().deck.iter().find(|c| c.instance_id == identity).unwrap();
@@ -2588,30 +2820,6 @@ fn card_removal_reward_cancels_without_consuming_and_requires_confirmation() {
     assert_eq!(mgr.run_ctx().deck.len(), count - 1);
     assert!(mgr.reward.items[0].consumed);
     assert_eq!(mgr.phase(), RunPhase::MapChoice);
-}
-
-#[test]
-fn secondary_owner_removal_reward_preserves_final_retained_guilty_properties() {
-    let mut mgr=manager();
-    let mut c=Combat::new(mgr.take_run_from_owner(),1);
-    let mut guilty=Card::from_factory(CardId::Guilty,false,400).unwrap();guilty.owner=1;
-    c.add_player(80,80,3,0,&[guilty.clone()]);
-    let mut relic=Relic::new(RelicId::BingBong);relic.owner=1;
-    relic.bing_bong_cards_to_skip=Some(Default::default());
-    relic.bing_bong_cards_to_skip.as_mut().unwrap().insert(guilty);
-    c.run.relics.push(relic);
-    c.player_deck_mut(1)[0].vars.iter_mut().find(|(k,_)|*k==VarKey::Combats).unwrap().1=2;
-    c.end_rewards.push(crate::combat::EndReward::CardRemoval{owner:1});
-    mgr.combat=Some(c);mgr.phase=RunPhase::CardReward;
-    mgr.reward=RewardState::default();
-    mgr.reward.items.push(RewardItem {kind:RewardItemKind::CardRemoval{owner:1},
-        consumed:false,skippable:true,skip_completes:true,add_injury_after:false,neows_bones_final:false});
-    mgr.open_reward(0).unwrap();mgr.resolve_run_choice(0).unwrap();mgr.confirm_pending_run_choice().unwrap();
-    let c=mgr.combat.as_ref().unwrap();
-    assert!(c.player_deck(1).is_empty());
-    let stored=c.run.relics.iter().find(|r|r.owner==1&&r.id==RelicId::BingBong).unwrap()
-        .bing_bong_cards_to_skip.as_ref().unwrap().entries[0].as_ref().unwrap();
-    assert_eq!(stored.var(VarKey::Combats),Some(2));
 }
 
 #[test]
@@ -2734,14 +2942,68 @@ fn trade_and_inventory_metadata_getters_keep_typed_entry_state_without_rng_draws
     assert!(mgr.observation_stone_offers().is_none());
 }
 
+/// RunManager.OnEnded (0.113.0 `Runs/RunManager.cs:1783-1790`) ends a run once;
+/// the terminal run offers and accepts no decision, inventory actions included.
+#[test]
+fn an_ended_run_rejects_every_later_action_including_potion_discard() {
+    let mut mgr = manager();
+    mgr.run_ctx_mut().potions = vec![Some(PotionId::Firepotion)];
+    mgr.phase = RunPhase::RunOver;
+    assert!(mgr.available_actions().is_empty());
+    let mut discard = RunAction::new(RunActionKind::DiscardPotion);
+    discard.slot_index = Some(0);
+    discard.potion_id = Some(PotionId::Firepotion);
+    assert_eq!(mgr.take_action(discard), Err("run is over"));
+    assert_eq!(mgr.run_ctx().potions, vec![Some(PotionId::Firepotion)]);
+    assert_eq!(mgr.phase(), RunPhase::RunOver);
+}
+
+/// ColorfulPhilosophers.GenerateInitialOptions (0.113.0, `ColorfulPhilosophers.cs:18-52`):
+/// six-pool source order with the Fool between Regent and Silent, owner's own pool
+/// skipped, then `RemoveAt(Rng.NextInt(count))` until three remain. The Fool
+/// pool option rewards one Common, Uncommon and Rare card from FoolCardPool.
+#[test]
+fn philosophers_offer_from_the_six_pool_source_order_including_the_fool() {
+    let mut fool_seen = false;
+    for character in Character::ALL {
+        for seed in 4100000..4100040u64 {
+            let mut mgr = RunManager::new_for_character(seed, RunOptions::default(), character);
+            mgr.unported = None;
+            enter_event(&mut mgr, EventId::ColorfulPhilosophers);
+            let mut rng = mgr.current_event.as_ref().unwrap().rng.clone();
+            let mut expected: Vec<_> = ["NECROBINDER", "IRONCLAD", "REGENT", "FOOL", "SILENT", "DEFECT"]
+                .into_iter().filter(|pool| *pool != character.name()).collect();
+            while expected.len() > 3 { let index = rng.choice_index(expected.len()); expected.remove(index); }
+            mgr.initialize_colorful_philosophers().unwrap();
+            let event = mgr.current_event.as_ref().unwrap();
+            assert_eq!(event.rng, rng, "{character} seed {seed}: two NextInt draws");
+            let offered: Vec<_> = (1..=3).map(|i| PHILOSOPHER_POOL_ORDER[event.ints[i] as usize].name()).collect();
+            assert_eq!(offered, expected, "{character} seed {seed}");
+            if let Some(fool) = offered.iter().position(|pool| *pool == "FOOL") {
+                fool_seen = true;
+                let option = mgr.current_event.as_ref().unwrap().options[fool].option_id;
+                mgr.take_event_choice(option).unwrap();
+                let fool_pool = crate::run::card_pools::cards(crate::character::CardPool::Fool, false).unwrap();
+                assert_eq!(mgr.reward.items.len(), 3);
+                for (item, rarity) in mgr.reward.items.iter().zip([CardRarity::Common, CardRarity::Uncommon, CardRarity::Rare]) {
+                    let RewardItemKind::Card { cards, .. } = &item.kind else { panic!("card reward") };
+                    assert!(cards.iter().all(|card| fool_pool.contains(&card.id) && card.rarity == rarity), "{seed}: {cards:?}");
+                }
+            }
+        }
+    }
+    assert!(fool_seen);
+}
+
 #[test]
 fn event_metadata_getters_return_generated_targets_without_rng_or_hidden_item_leaks() {
     let mut mgr = manager();
     enter_event(&mut mgr, EventId::ColorfulPhilosophers);
     mgr.initialize_colorful_philosophers().unwrap();
     let counter = mgr.current_event.as_ref().unwrap().rng.counter;
-    let pools: Vec<_> = (0..3).map(|i| mgr.observation_philosopher_pool(i).unwrap()).collect();
-    assert!(!pools.contains(&crate::character::Character::Ironclad));
+    let pools: Vec<_> = (0..3).map(|i| mgr.observation_philosopher_pool(i)).collect();
+    assert!(pools.iter().all(Option::is_some));
+    assert!(!pools.contains(&Some(crate::character::Character::Ironclad)));
     assert!(mgr.observation_philosopher_pool(3).is_none());
     assert_eq!(mgr.current_event.as_ref().unwrap().rng.counter, counter);
     assert!(mgr.observation_ancient_relic("pool_1").is_none());
@@ -2880,7 +3142,7 @@ fn wongo_downgrade_preserves_each_csharp_stateful_family_and_identity_without_al
             if let Some((_,v)) = card.vars.iter_mut().find(|(k,_)| *k == VarKey::Block) { *v += 7; }
         }
         if id == CardId::SovereignBlade {
-            if let Some((_,v)) = card.vars.iter_mut().find(|(k,_)| *k == VarKey::Repeat) { *v = 5; }
+            if let Some((_,v)) = card.vars.iter_mut().find(|(k,_)| *k == VarKey::HitCount) { *v = 5; }
         }
         let damage = card.damage;
         mgr.run_ctx_mut().deck = vec![card];
@@ -2893,7 +3155,7 @@ fn wongo_downgrade_preserves_each_csharp_stateful_family_and_identity_without_al
         if SELF_MUTATING_DAMAGE.contains(&id) {
             assert_eq!(after.damage, if id == CardId::SovereignBlade { damage } else { base.damage.map(|d|d+7) });
         } else { assert_eq!(after.block,base.block.map(|b|b+7)); }
-        if id == CardId::SovereignBlade { assert_eq!(after.var(VarKey::Repeat),Some(5)); }
+        if id == CardId::SovereignBlade { assert_eq!(after.var(VarKey::HitCount),Some(5)); }
         assert!(mgr.unported.is_none());
     }
 }
@@ -2982,10 +3244,8 @@ fn fake_merchant_shuffles_nine_then_prices_six_with_shops_rng_not_rewards() {
     let mut relics = [RelicId::FakeAnchor, RelicId::FakeBloodVial, RelicId::FakeHappyFlower,
         RelicId::FakeLeesWaffle, RelicId::FakeMango, RelicId::FakeOrichalcum,
         RelicId::FakeSneckoEye, RelicId::FakeStrikeDummy, RelicId::FakeVenerableTeaSet];
-    for i in (1..9).rev() {
-        let j = event_rng.next_int_exclusive(0, i as i64 + 1) as usize;
-        relics.swap(i, j);
-    }
+    // FakeMerchant.cs:115 UnstableShuffle: one parent draw seeds the permutation.
+    event_rng.shuffle(&mut relics);
     let mut costs = vec![];
     for _ in 0..6 {
         // C# multiplication is float, widened only for Math.Round(double).
@@ -2994,7 +3254,7 @@ fn fake_merchant_shuffles_nine_then_prices_six_with_shops_rng_not_rewards() {
     }
     mgr.initialize_fake_merchant().unwrap();
     let event = mgr.current_event.as_ref().unwrap();
-    assert_eq!(event.rng.counter, 8);
+    assert_eq!(event.rng.counter, 1);
     assert_eq!(event.relics.as_slice(), &relics[..6]);
     assert_eq!(&event.ints[..6], costs.as_slice());
     assert_eq!(mgr.run_ctx().rngs.shops.counter, shops.counter);
@@ -3086,7 +3346,7 @@ fn fake_merchant_foul_potion_starts_fight_and_awards_only_remaining_stock_after_
     }
     assert_eq!(mgr.phase(),RunPhase::CardReward);
     assert!(mgr.combat().unwrap().won);
-    assert_eq!(mgr.run_ctx().gold,gold+300);
+    assert_eq!((mgr.run_ctx().gold,offered_gold(&mgr)),(gold,300));
     let actual: Vec<_> = mgr.reward.items.iter().filter_map(|item|
         if let RewardItemKind::Relic(id) = item.kind { Some(id) } else { None }).collect();
     assert_eq!(actual,expected);
@@ -3119,7 +3379,8 @@ fn ranwid_entry_uses_inventory_order_and_locks_potions_until_trade_finishes() {
     mgr.take_event_choice("potion").unwrap();
     assert_eq!(mgr.run_ctx().potions, vec![None, None]);
     assert!(mgr.run_ctx().has_owned_relic(crate::combat::PLAYER, RelicId::Strawberry));
-    assert_eq!(mgr.run_ctx().rngs.rewards.counter, before + 1);
+    // 0.113.0 RanwidTheElder.cs:113 rolls rarity on the event Rng, not Rewards.
+    assert_eq!(mgr.run_ctx().rngs.rewards.counter, before);
     assert!(mgr.current_event.is_none());
     assert!(mgr.unported.is_none());
 }
@@ -3133,7 +3394,7 @@ fn ranwid_gold_pays_once_and_relic_trade_pulls_two_in_sequence() {
         mgr.take_event_choice(option).unwrap();
         let relic_trade = option == "relic";
         assert_eq!(mgr.run_ctx().gold, if relic_trade { 150 } else { 50 });
-        assert_eq!(mgr.run_ctx().rngs.rewards.counter, counter + if relic_trade { 2 } else { 1 });
+        assert_eq!(mgr.run_ctx().rngs.rewards.counter, counter);
         assert_eq!(mgr.run_ctx().has_owned_relic(crate::combat::PLAYER, RelicId::Anchor), !relic_trade);
         assert!(mgr.run_ctx().has_owned_relic(crate::combat::PLAYER, RelicId::Strawberry));
         assert_eq!(mgr.run_ctx().has_owned_relic(crate::combat::PLAYER, RelicId::Pear), relic_trade);
@@ -3149,14 +3410,17 @@ fn ranwid_waits_for_first_pickup_selector_before_second_rng_roll_and_pickup() {
     mgr.relic_bags.player[0][2] = vec![RelicId::PreservedFog, RelicId::Orrery];
     let counter = mgr.run_ctx().rngs.rewards.counter;
     let len = mgr.run_ctx().deck.len();
+    let event_rng = mgr.current_event.as_ref().unwrap().rng.counter;
     mgr.take_event_choice("relic").unwrap();
-    assert_eq!(mgr.run_ctx().rngs.rewards.counter, counter + 1);
+    assert_eq!(mgr.run_ctx().rngs.rewards.counter, counter);
+    assert_eq!(mgr.current_event.as_ref().unwrap().rng.counter, event_rng + 1);
     assert_eq!(mgr.relic_bags.player[0][2], vec![RelicId::Orrery]);
     assert_eq!(mgr.run_ctx().deck.len(), len);
     let choice = mgr.pending_run_choice.take().unwrap();
     mgr.apply_run_choice(choice, &[0, 1, 2]).unwrap();
     // Orrery populates five card rewards only after the first selector resolves.
-    assert!(mgr.run_ctx().rngs.rewards.counter > counter + 2);
+    assert!(mgr.run_ctx().rngs.rewards.counter > counter);
+    assert_eq!(mgr.current_event.as_ref().unwrap().rng.counter, event_rng + 2);
     assert_eq!(mgr.run_ctx().deck.len(), len - 2);
     assert_eq!(mgr.reward.items.len(), 5);
     assert_eq!(mgr.phase(), RunPhase::CardReward);
@@ -3177,12 +3441,12 @@ fn ranwid_waits_for_cauldron_potions_before_second_bag_pull() {
     let counter = mgr.run_ctx().rngs.rewards.counter;
     mgr.take_event_choice("relic").unwrap();
     assert!(mgr.unported.is_none());
-    assert_eq!(mgr.run_ctx().rngs.rewards.counter, counter + 11);
+    assert_eq!(mgr.run_ctx().rngs.rewards.counter, counter + 10);
     assert_eq!(mgr.relic_bags.player[0][2], vec![RelicId::Pear]);
     assert!(mgr.current_event.is_some());
     assert_eq!(mgr.reward.items.len(), 5);
     mgr.skip_reward_set().unwrap();
-    assert_eq!(mgr.run_ctx().rngs.rewards.counter, counter + 12);
+    assert_eq!(mgr.run_ctx().rngs.rewards.counter, counter + 10);
     assert!(mgr.run_ctx().has_owned_relic(crate::combat::PLAYER, RelicId::Pear));
     assert!(mgr.current_event.is_none());
     assert_eq!(mgr.phase(), RunPhase::MapChoice);
@@ -3208,14 +3472,13 @@ fn relic_trader_entry_shuffles_owned_then_pulls_all_three_before_choice() {
     let mut rng = mgr.current_event.as_ref().unwrap().rng.clone();
     let mut owned = vec![RelicId::Anchor, RelicId::BagOfPreparation, RelicId::Lantern,
         RelicId::PenNib, RelicId::TungstenRod];
-    for i in (1..owned.len()).rev() {
-        let j = rng.next_int_exclusive(0, i as i64 + 1) as usize;
-        owned.swap(i, j);
-    }
+    rng.shuffle(&mut owned);
     let rewards = mgr.run_ctx().rngs.rewards.counter;
     let niche = mgr.run_ctx().rngs.niche.counter;
     mgr.initialize_relic_trader().unwrap();
     let event = mgr.current_event.as_ref().unwrap();
+    // 0.113.0 RelicTrader.cs:51,68: one StableShuffle draw, then each of the
+    // three PullNextRelicFromFront(Owner, Rng) rolls rarity on the event Rng.
     assert_eq!(event.rng.counter, 4);
     assert_eq!(event.relics.as_slice(), &[RelicId::Strawberry, RelicId::Pear, RelicId::Mango]);
     for i in 0..3 {
@@ -3223,7 +3486,7 @@ fn relic_trader_entry_shuffles_owned_then_pulls_all_three_before_choice() {
     }
     let removed = mgr.run_ctx().relics[event.ints[1] as usize].id;
     let owned_count = mgr.run_ctx().relics.iter().filter(|r| r.id == removed).count();
-    assert_eq!(mgr.run_ctx().rngs.rewards.counter, rewards + 3);
+    assert_eq!(mgr.run_ctx().rngs.rewards.counter, rewards);
     assert_eq!(mgr.run_ctx().rngs.niche.counter, niche);
     assert!(mgr.relic_bags.player[0].iter().all(Vec::is_empty));
     assert!(mgr.relic_bags.shared.iter().all(Vec::is_empty));
@@ -3232,7 +3495,7 @@ fn relic_trader_entry_shuffles_owned_then_pulls_all_three_before_choice() {
     assert_eq!(mgr.run_ctx().relics.iter().filter(|r| r.id == removed).count(), owned_count - 1);
     assert!(mgr.run_ctx().relics.iter().any(|r| r.id == RelicId::Pear));
     assert_eq!((mgr.run_ctx().hp, mgr.run_ctx().max_hp), (hp + 10, max_hp + 10));
-    assert_eq!(mgr.run_ctx().rngs.rewards.counter, rewards + 3);
+    assert_eq!(mgr.run_ctx().rngs.rewards.counter, rewards);
     assert_eq!(mgr.phase(), RunPhase::MapChoice);
     assert!(mgr.unported.is_none());
 }
@@ -3267,9 +3530,10 @@ fn relic_trader_calculate_vars_with_one_owned_still_pulls_three_but_empty_pulls_
         enter_event(&mut mgr, EventId::RelicTrader);
         let before = mgr.run_ctx().rngs.rewards.counter;
         mgr.initialize_relic_trader().unwrap();
-        assert_eq!(mgr.run_ctx().rngs.rewards.counter, before + if count == 0 { 0 } else { 3 });
+        assert_eq!(mgr.run_ctx().rngs.rewards.counter, before);
         let event = mgr.current_event.as_ref().unwrap();
-        assert_eq!(event.rng.counter, 0);
+        // UnstableShuffle draws its child seed even for an empty list.
+        assert_eq!(event.rng.counter, if count == 0 { 1 } else { 4 });
         assert_eq!(event.options.len(), 1);
         assert_eq!(event.relics.len(), if count == 0 { 0 } else { 3 });
     }
@@ -3298,6 +3562,9 @@ fn stone_lift_uses_nonempty_slots_discards_without_drinking_and_gains_ten_max_hp
     assert_eq!(mgr.run_ctx().potions, vec![None, None]);
     assert_eq!(mgr.run_ctx().rngs.rewards.counter, rewards);
     assert_eq!(mgr.phase(), RunPhase::MapChoice);
+    // The finished event room still shows the event, with Lift's NextInt(100) drawn.
+    let event = mgr.checkpoint_view().event.unwrap();
+    assert_eq!((event.id, event.rng.counter), (crate::identity::EventId::StoneOfAllTime, 2));
 }
 
 #[test]
@@ -3313,15 +3580,13 @@ fn nonupeipe_shuffles_complete_conditional_pool_and_heals_before_offering() {
             RelicId::LoomingFruit,RelicId::SignetRing];
         if count==4 {pool.push(RelicId::BeautifulBracelet);}
         let mut rng=Rng::new(mgr.run_ctx().rngs.seed.wrapping_add(deterministic_hash64("NONUPEIPE")));
-        for i in (1..pool.len()).rev() {
-            let j=rng.next_int_exclusive(0,i as i64+1) as usize;
-            pool.swap(i,j);
-        }
+        rng.shuffle(&mut pool);
         enter_event(&mut mgr,EventId::Nonupeipe);
         mgr.initialize_nonupeipe().unwrap();
         assert_eq!(mgr.run_ctx().hp,mgr.run_ctx().max_hp);
         let event=mgr.current_event.as_ref().unwrap();
-        assert_eq!(event.rng.counter,if count==4 {9}else{8});
+        // Nonupeipe.cs:152 UnstableShuffle: one parent draw.
+        assert_eq!(event.rng.counter,1);
         assert_eq!(event.relics.as_slice(),&pool[..3]);
         for (i,option) in event.options.iter().enumerate() {
             assert_eq!(mgr.observation_ancient_relic(option.option_id.legacy_id()),Some(pool[i]));
@@ -3337,7 +3602,7 @@ fn nonupeipe_pickups_use_csharp_amounts() {
         let hp=mgr.run_ctx().max_hp;
         let gold=mgr.run_ctx().gold;
         let niche=mgr.run_ctx().rngs.niche.counter;
-        let eligible=mgr.run_ctx().deck.iter().filter(|c|RunManager::event_can_enchant(c,"Swift")).count();
+        let non_combat=mgr.run_ctx().rngs.non_combat_generation.counter;
         let mut event=EventState::new(EventId::Nonupeipe,Rng::new(1));
         event.options.push(EventOption::new("relic_1","Relic","Gain an ancient relic"));
         event.relics.push(id);
@@ -3350,7 +3615,9 @@ fn nonupeipe_pickups_use_csharp_amounts() {
             RelicId::LoomingFruit=>assert_eq!(mgr.run_ctx().max_hp,hp+31),
             RelicId::SignetRing=>assert_eq!(mgr.run_ctx().gold,gold+888),
             RelicId::BeautifulBracelet=>{
-                assert_eq!(mgr.run_ctx().rngs.niche.counter,niche+eligible.saturating_sub(1) as u64);
+                // BeautifulBracelet.cs:34 TakeRandom = UnstableShuffle on NonCombatGeneration.
+                assert_eq!(mgr.run_ctx().rngs.niche.counter,niche);
+                assert_eq!(mgr.run_ctx().rngs.non_combat_generation.counter,non_combat+1);
                 assert_eq!(mgr.run_ctx().deck.iter().filter(|c|c.enchantments.contains(&(crate::identity::EnchantmentId::Swift,2))).count(),4);
             }
             _=>unreachable!(),
@@ -3380,26 +3647,114 @@ fn choose_vakuu_relic(mgr: &mut RunManager, id: RelicId) {
 }
 
 #[test]
-fn vakuu_shuffles_every_pool_before_taking_first_and_exposes_typed_offers() {
-    // Vakuu.cs GenerateInitialOptions: UnstableShuffle is descending Fisher-Yates.
+fn waterfall_routes_to_0113_flow_and_negotiate_creates_one_rare_reward_card() {
+    // WaterfallOfObviousSecrets.cs:74-84: LoseGold(70), then CreateForReward
+    // (owner pool, Uniform, Rare, NoUpgradeRoll): one Rewards NextItem.
+    let mut mgr = manager();
+    mgr.run_ctx_mut().gold = 100;
+    enter_event(&mut mgr, EventId::WaterfallOfObviousSecrets);
+    let enter = mgr.current_event.as_ref().unwrap().options[0].option_id;
+    mgr.take_event_choice(enter).unwrap();
+    let negotiate = mgr.current_event.as_ref().unwrap().options[2].option_id;
+    let (deck, rewards) = (mgr.run_ctx().deck.len(), mgr.run_ctx().rngs.rewards.counter);
+    mgr.take_event_choice(negotiate).unwrap();
+    assert_eq!(mgr.run_ctx().gold, 30);
+    assert_eq!(mgr.run_ctx().deck.len(), deck + 1);
+    let card = mgr.run_ctx().deck.last().unwrap();
+    assert_eq!(card.rarity, CardRarity::Rare);
+    assert!(!card.upgraded);
+    assert_eq!(mgr.run_ctx().rngs.rewards.counter, rewards + 1);
+    assert_eq!(mgr.phase(), RunPhase::MapChoice);
+    assert!(mgr.current_event.is_none());
+    // A's CardFactory.CreateForReward helper that C's Negotiate should call.
+    let rewards = mgr.run_ctx().rngs.rewards.counter;
+    mgr.add_negotiated_rare_card().unwrap();
+    assert_eq!(mgr.run_ctx().deck.len(), deck + 2);
+    assert_eq!(mgr.run_ctx().deck.last().unwrap().rarity, CardRarity::Rare);
+    assert_eq!(mgr.run_ctx().rngs.rewards.counter, rewards + 1);
+}
+
+#[test]
+fn new_0113_events_use_source_legality_in_the_solo_pool() {
+    // MuseumOfTorture.IsAllowed: act index 1 only; Wuppy: no event pet.
+    let mut mgr = manager();
+    mgr.current_act = 0;
+    assert!(!mgr.event_is_allowed(EventId::MuseumOfTorture));
+    mgr.current_act = 1;
+    assert!(mgr.event_is_allowed(EventId::MuseumOfTorture));
+    assert!(mgr.event_is_allowed(EventId::WuppyInTrouble));
+    mgr.run_ctx_mut().relics.push(Relic::new(RelicId::Byrdpip));
+    assert!(!mgr.event_is_allowed(EventId::WuppyInTrouble));
+}
+
+#[test]
+fn doors_of_light_opens_one_card_upgrade_selector() {
+    // DoorsOfLightAndDark.cs:23: FromDeckForUpgrade(prefs count 1).
+    let mut mgr = manager();
+    enter_event(&mut mgr, EventId::DoorsOfLightAndDark);
+    let light = mgr.current_event.as_ref().unwrap().options.iter()
+        .find(|o| o.option_id.is(EventOptionId::DoorsOfLightAndDarkInitialLight)).unwrap().option_id;
+    mgr.take_event_choice(light.legacy_id()).unwrap();
+    let choice = mgr.pending_run_choice.take().expect("upgrade selector");
+    assert_eq!((choice.min_choices, choice.max_choices), (1, 1));
+    assert_eq!(choice.effect, RunChoiceEffect::Upgrade);
+    assert_eq!(choice.options.len(), mgr.upgradable_deck_indices().len());
+    assert!(mgr.run_ctx().deck.iter().all(|c| !c.upgraded));
+}
+
+#[test]
+fn prickly_sponge_charges_120_gold() {
+    // WaterloggedScriptorium.cs:31,70: PricklySpongeGold = 120.
+    let mut mgr = manager();
+    mgr.run_ctx_mut().gold = 200;
+    enter_event(&mut mgr, EventId::WaterloggedScriptorium);
+    mgr.take_event_choice("prickly_sponge").unwrap();
+    assert_eq!(mgr.run_ctx().gold, 80);
+}
+
+#[test]
+fn completed_dowsing_transforms_into_abundance_at_the_end_of_the_deck() {
+    // Dowsing.BeforeRoomEntered -> CardCmd.TransformTo<Abundance>: remove, deck append.
+    let mut mgr = manager();
+    let iid = mgr.run_ctx_mut().new_card_id();
+    let mut dowsing = Card::from_factory(CardId::Dowsing, false, iid).unwrap();
+    if let Some((_, v)) = dowsing.vars.iter_mut().find(|(k, _)| *k == VarKey::RoomsEntered) { *v = 3; }
+    mgr.run_ctx_mut().deck.insert(0, dowsing);
+    let len = mgr.run_ctx().deck.len();
+    mgr.dowsing_before_room_entered().unwrap();
+    assert_eq!(mgr.run_ctx().deck.len(), len);
+    assert!(mgr.run_ctx().deck.iter().all(|c| c.id != CardId::Dowsing));
+    assert_eq!(mgr.run_ctx().deck.last().unwrap().id, CardId::Abundance);
+}
+
+#[test]
+fn solo_shared_relic_bag_does_not_refresh_when_depleted() {
+    // RunState.cs:291: new RelicGrabBag(refreshAllowed: players.Count > 1).
+    let mut mgr = manager();
+    mgr.relic_bags.shared = [vec![], vec![], vec![RelicId::Strawberry, RelicId::Pear], vec![]];
+    assert_eq!(mgr.pull_shared_treasure_relic(), RelicId::Strawberry);
+    assert!(mgr.relic_bags.shared[0].is_empty() && mgr.relic_bags.shared[1].is_empty());
+    assert_eq!(mgr.relic_bags.shared[2], vec![RelicId::Pear]);
+}
+
+#[test]
+fn vakuu_draws_one_item_per_pool_and_exposes_typed_offers() {
+    // 0.113.0 Vakuu.GenerateInitialOptions -> AncientEventModel.GetOptionsFromThreePools:
+    // one NextItem per nonempty pool (Vakuu.cs:246, AncientEventModel.cs:298).
     for seed in [1_u64, 4100000, 20261006] {
         let mut mgr = manager();
         let mut rng = Rng::new(seed.wrapping_add(deterministic_hash64("VAKUU")));
         let mut expected = Vec::new();
-        for mut pool in [
+        for pool in [
             vec![RelicId::BloodSoakedRose, RelicId::WhisperingEarring, RelicId::Fiddle],
             vec![RelicId::PreservedFog, RelicId::SereTalon, RelicId::DistinguishedCape],
             vec![RelicId::ChoicesParadox, RelicId::MusicBox, RelicId::LordsParasol, RelicId::JeweledMask],
         ] {
-            for i in (1..pool.len()).rev() {
-                let j = rng.next_int_exclusive(0, i as i64 + 1) as usize;
-                pool.swap(i, j);
-            }
-            expected.push(pool[0]);
+            expected.push(pool[rng.next_int_exclusive(0, pool.len() as i64) as usize]);
         }
         mgr.current_event = super::super::events::initialize(EventId::Vakuu, seed, 100, 24, 80, 80);
         let event = mgr.current_event.as_ref().unwrap();
-        assert_eq!(event.rng.counter, 7);
+        assert_eq!(event.rng.counter, 3);
         assert_eq!(event.relics.as_slice(), expected.as_slice());
         for (index, option) in event.options.iter().enumerate() {
             assert_eq!(mgr.observation_ancient_relic(option.option_id.legacy_id()), Some(expected[index]));
@@ -3415,7 +3770,8 @@ fn vakuu_cape_draws_distinct_curses_from_csharp_pool_then_appends_three_appariti
     mgr.run_ctx_mut().deck.clear();
     mgr.run_ctx_mut().relics.push(Relic::new(RelicId::DarkstonePeriapt));
     let (hp, max_hp, next) = (mgr.run_ctx().hp, mgr.run_ctx().max_hp, mgr.run_ctx().next_card_id);
-    let mut rng = mgr.run_ctx().rngs.niche.clone();
+    // DistinguishedCape.AfterObtained (0.113.0): owner NonCombatGeneration.
+    let mut rng = mgr.run_ctx().rngs.non_combat_generation.clone();
     let counter = rng.counter;
     let mut pool = vec![CardId::Clumsy, CardId::Debt, CardId::Decay, CardId::Doubt,
         CardId::Guilty, CardId::Injury, CardId::Normality, CardId::Regret, CardId::Shame, CardId::Writhe];
@@ -3425,7 +3781,7 @@ fn vakuu_cape_draws_distinct_curses_from_csharp_pool_then_appends_three_appariti
     assert_eq!(mgr.run_ctx().deck.iter().map(|c| c.id).collect::<Vec<_>>(),
         vec![a, b, CardId::Apparition, CardId::Apparition, CardId::Apparition]);
     assert_ne!(a, b);
-    assert_eq!(mgr.run_ctx().rngs.niche.counter, counter + 2);
+    assert_eq!(mgr.run_ctx().rngs.non_combat_generation.counter, counter + 2);
     assert_eq!(mgr.run_ctx().next_card_id, next + 5);
     assert_eq!((mgr.run_ctx().hp, mgr.run_ctx().max_hp), (hp + 12, max_hp + 12));
     assert_eq!(mgr.phase(), RunPhase::MapChoice);
@@ -3571,10 +3927,14 @@ fn stone_locks_push_without_attacks_and_auto_selects_one_attack() {
     mgr.run_ctx_mut().deck = vec![Card::from_factory(CardId::StrikeIronclad, false, 11).unwrap()];
     enter_event(&mut mgr, EventId::StoneOfAllTime);
     mgr.initialize_stone_of_all_time().unwrap();
+    let counter = mgr.current_event.as_ref().unwrap().rng.counter;
     mgr.take_event_choice("push").unwrap();
     assert!(mgr.pending_run_choice.is_none());
     assert!(mgr.run_ctx().deck[0].enchantments.contains(&(crate::identity::EnchantmentId::Vigorous, 8)));
     assert_eq!(mgr.phase(), RunPhase::MapChoice);
+    // Push without a selector still shows the finished event with its NextInt(100) drawn.
+    let event = mgr.checkpoint_view().event.unwrap();
+    assert_eq!((event.id, event.rng.counter), (crate::identity::EventId::StoneOfAllTime, counter + 1));
 }
 
 #[test]
@@ -3680,34 +4040,6 @@ fn r7_recorded_crystal_sphere_seed_20261010001030_matches_pay_path() {
     assert_eq!(mgr.run_ctx().gold, 306);
     assert_eq!(potions, vec![PotionId::from_name("FirePotion").unwrap()]);
     assert_eq!(mgr.run_ctx().rngs.rewards.counter, 180);
-}
-
-#[test]
-fn r7_recorded_colorful_philosophers_seed_20261010001047_matches_rewards() {
-    // Frozen r7 decisions 479-480 choose Necrobinder Philosopher. It consumes
-    // 18 Rewards draws and creates the exact Common/Uncommon/Rare triples below.
-    // C# ColorfulPhilosophers uses a fixed cross-character CardPoolColorOrder.
-    let mut mgr = recorded_event_manager(
-        20261010001047, 17950978534546532948, 9405, 10002, 93, 406, 209,
-    );
-    enter_event(&mut mgr, EventId::ColorfulPhilosophers);
-    mgr.initialize_colorful_philosophers().unwrap();
-    let labels: Vec<_> = mgr.available_actions().into_iter().map(|a| a.label.unwrap()).collect();
-    assert_eq!(labels, ["Necrobinder Philosopher", "Regent Philosopher", "Silent Philosopher"]);
-    mgr.take_event_choice("pool_1").unwrap();
-    let actual: Vec<Vec<CardId>> = mgr.reward.items.iter().map(|item| match &item.kind {
-        RewardItemKind::Card { cards, .. } => cards.iter().map(|card| card.id).collect(),
-        _ => panic!("Colorful Philosophers must emit only card rewards"),
-    }).collect();
-    let ids = |names: &[&str]| names.iter().map(|name| CardId::from_name(name).unwrap()).collect::<Vec<_>>();
-    assert_eq!(actual, vec![
-        ids(&["SNAP", "NEGATIVE_PULSE", "DEFY"]),
-        ids(&["SPUR", "RIGHT_HAND_HAND", "ENFEEBLING_TOUCH"]),
-        ids(&["SENTRY_MODE", "THE_SCYTHE", "OBLIVION"]),
-    ]);
-    assert_eq!(mgr.phase(), RunPhase::CardReward);
-    assert_eq!(mgr.run_ctx().next_card_id, 415);
-    assert_eq!(mgr.run_ctx().rngs.rewards.counter, 227);
 }
 
 #[test]
@@ -4074,6 +4406,8 @@ fn shop_uses_shop_rare_odds_at_both_ascensions() {
             let expected = if roll < rare { CardRarity::Rare }
                 else if roll < rare + 0.37 { CardRarity::Uncommon }
                 else { CardRarity::Common };
+            // CardFactory.CreateForMerchant rolls on PlayerRng.Shops (0.113.0).
+            mgr.run_ctx_mut().rngs.shops = Rng::new(seed);
             assert_eq!(shop::shop_card_rarity(mgr.run_ctx_mut(), 0.0), expected);
         }
     }
@@ -4099,16 +4433,18 @@ fn silver_crucible_upgrades_only_the_first_three_card_rewards() {
 }
 
 #[test]
-fn wing_charm_enchants_one_reward_option_on_shared_niche_rng() {
+fn wing_charm_enchants_one_reward_option_on_owner_rewards_rng() {
     let mut mgr = manager();
     mgr.run_ctx_mut().relics.push(Relic::new(RelicId::WingCharm));
     let mut cards = ArrayVec::new();
     cards.push(Card::from_factory(CardId::StrikeIronclad, false, 100).unwrap());
-    let mut expected=mgr.run_ctx().rngs.niche.clone();expected.choice_index(1);
+    let niche=mgr.run_ctx().rngs.niche.clone();
+    let mut expected=mgr.run_ctx().rngs.rewards.clone();expected.choice_index(1);
     mgr.apply_card_reward_relic_hooks(&mut cards, true);
     assert_eq!(mgr.unported,None);
     assert_eq!(cards[0].enchantments.as_slice(),&[(crate::identity::EnchantmentId::Swift,1)]);
-    assert_eq!(format!("{:?}",mgr.run_ctx().rngs.niche),format!("{expected:?}"));
+    assert_eq!(mgr.run_ctx().rngs.rewards,expected);
+    assert_eq!(mgr.run_ctx().rngs.niche,niche);
 }
 
 #[test]
@@ -4164,7 +4500,7 @@ fn rare_noncombat_rewards_consume_the_roll_but_get_no_act_upgrade_scaling() {
 }
 
 #[test]
-fn reward_clicks_advance_and_do_not_reopen_closed_card_screens() {
+fn reward_clicks_return_to_the_screen_and_do_not_reopen_closed_card_screens() {
     for potion in [true, false] {
         for modal in [true, false] {
             let mut mgr = manager();
@@ -4181,7 +4517,7 @@ fn reward_clicks_advance_and_do_not_reopen_closed_card_screens() {
             if potion { mgr.pick_potion(index).unwrap(); } else { mgr.pick_relic_reward(index).unwrap(); }
             assert!(mgr.reward.items[0].consumed);
             assert!(!mgr.reward.items[1].consumed);
-            assert_eq!(mgr.reward.active, Some(1));
+            assert_eq!(mgr.reward.active, None, "NRewardsScreen keeps the next reward a button");
             mgr.reward.items[1] = item(RewardItemKind::Card {
                 cards: ArrayVec::new(), closed: true, reroll: None,
                 progress: Default::default(),
@@ -4228,7 +4564,7 @@ fn rest_dig_obtains_relic_and_its_effect_before_finishing_the_option() {
         let mut rest = rest::RestState::default();
         rest::generate(&mut rest, mgr.run_ctx_mut());
         mgr.rest = rest;
-        let index = rest::option_index(&mgr.rest, rest::RestOptionKind::Dig).unwrap();
+        let index = rest::option_index(&mgr.rest, mgr.run_ctx(), rest::RestOptionKind::Dig).unwrap();
         let before = mgr.run_ctx().max_hp;
         mgr.take_action(mgr.native_rest_action(index).unwrap()).unwrap();
         assert!(mgr.run_ctx().relics.iter().any(|r| r.id == RelicId::Strawberry));
@@ -4238,31 +4574,34 @@ fn rest_dig_obtains_relic_and_its_effect_before_finishing_the_option() {
 }
 
 #[test]
-fn fatal_event_damage_stops_pickups_upgrades_and_random_draws() {
-    let mut mgr = manager();
-    mgr.run_ctx_mut().hp = 14;
-    let relics = mgr.run_ctx().relics.len();
-    enter_event(&mut mgr, EventId::RoomFullOfCheese);
-    mgr.take_event_choice("search").unwrap();
-    assert_eq!(mgr.phase(), RunPhase::RunOver);
-    assert_eq!(mgr.run_ctx().relics.len(), relics);
-    let mut mgr = manager();
-    mgr.run_ctx_mut().hp = 8;
-    let relics = mgr.run_ctx().relics.len();
-    enter_event(&mut mgr, EventId::TrashHeap);
-    mgr.take_event_choice("dive_in").unwrap();
-    assert_eq!(mgr.phase(), RunPhase::RunOver);
-    assert_eq!(mgr.run_ctx().relics.len(), relics);
+fn fatal_event_damage_still_finishes_the_options_gold_pickups_and_upgrades() {
+    // Seed 38018540172220: a fatal CreatureCmd.Damage only ends the run (CreatureCmd.Kill),
+    // so DenseVegetation.cs:83-84 still gains its gold, as do the other options' later steps.
+    for (event, option) in [(EventId::DenseVegetation, "trudge_on"), (EventId::JungleMazeAdventure, "solo")] {
+        let mut mgr = manager();
+        mgr.run_ctx_mut().hp = 1;
+        enter_event(&mut mgr, event);
+        let gold = mgr.run_ctx().gold;
+        mgr.take_event_choice(option).unwrap();
+        assert_eq!(mgr.run_ctx().hp, 0, "{event:?}");
+        assert!(mgr.run_ctx().gold > gold, "{event:?}");
+        assert_eq!(mgr.phase(), RunPhase::RunOver, "{event:?}");
+    }
+    for (event, option, hp) in [(EventId::RoomFullOfCheese, "search", 14), (EventId::TrashHeap, "dive_in", 8)] {
+        let mut mgr = manager();
+        mgr.run_ctx_mut().hp = hp;
+        let relics = mgr.run_ctx().relics.len();
+        enter_event(&mut mgr, event);
+        mgr.take_event_choice(option).unwrap();
+        assert_eq!(mgr.phase(), RunPhase::RunOver, "{event:?}");
+        assert_eq!(mgr.run_ctx().relics.len(), relics + 1, "{event:?}");
+    }
     let mut mgr = manager();
     mgr.run_ctx_mut().hp = 15;
-    let before = mgr.run_ctx().rngs.niche.counter;
-    let identity = mgr.run_ctx().next_card_id;
     enter_event(&mut mgr, EventId::HungryForMushrooms);
     mgr.take_event_choice("fragrant").unwrap();
     assert_eq!(mgr.phase(), RunPhase::RunOver);
-    assert_eq!(mgr.run_ctx().rngs.niche.counter, before);
-    assert_eq!(mgr.run_ctx().next_card_id, identity);
-    assert!(mgr.run_ctx().deck.iter().all(|card| !card.upgraded));
+    assert_eq!(mgr.run_ctx().deck.iter().filter(|card| card.upgraded).count(), 2);
 }
 
 #[test]
@@ -4360,4 +4699,40 @@ fn event_random_upgrades_use_dotnet_tie_order_before_shuffling() {
     let mut upgraded: Vec<_> = mgr.run_ctx().deck.iter().filter(|c| c.upgraded).map(|c| c.instance_id).collect();
     upgraded.sort_unstable();
     assert_eq!(upgraded, selected);
+}
+
+#[test]
+fn relics_audit_tablet_kill_consumes_fairy_before_tail_and_keeps_event_open() {
+    let mut mgr = manager();
+    mgr.run_ctx_mut().max_hp = 3;
+    mgr.run_ctx_mut().hp = 3;
+    mgr.run_ctx_mut().potions = vec![Some(PotionId::Fairyinabottle)];
+    mgr.run_ctx_mut().relics.push(Relic::new(RelicId::LizardTail));
+    enter_event(&mut mgr, EventId::TabletOfTruth);
+    mgr.take_event_choice("decipher").unwrap();
+    assert_eq!((mgr.run_ctx().max_hp, mgr.run_ctx().hp, mgr.phase()), (1, 1, RunPhase::Event));
+    assert_eq!(mgr.run_ctx().potions[0], None);
+    assert!(!mgr.run_ctx().relics.last().unwrap().flag1);
+    mgr.take_event_choice("decipher").unwrap();
+    assert_eq!((mgr.run_ctx().hp, mgr.phase()), (1, RunPhase::Event));
+    assert!(mgr.run_ctx().relics.last().unwrap().flag1);
+}
+
+#[test]
+fn relics_audit_map_entropic_brew_uses_recipient_noncombat_stream() {
+    let mut mgr = RunManager::new_for_character(880026, RunOptions { ascension: 10, all_cards_unlocked: true, ..Default::default() }, Character::Silent);
+    mgr.unported = None;
+    mgr.phase = RunPhase::MapChoice;
+    mgr.run_ctx_mut().max_potion_slots = 2;
+    mgr.run_ctx_mut().potions = vec![Some(PotionId::Entropicbrew), Some(PotionId::Firepotion)];
+    let rng = &mgr.run_ctx().rngs;
+    let before = (rng.non_combat_generation.counter, rng.combat_potion_generation.counter);
+    let action = mgr.available_actions().into_iter().find(|a| a.kind == RunActionKind::UsePotion
+        && a.potion_id == Some(PotionId::Entropicbrew)).unwrap();
+    mgr.take_action(action).unwrap();
+    let rng = &mgr.run_ctx().rngs;
+    assert_eq!((rng.non_combat_generation.counter, rng.combat_potion_generation.counter), (before.0 + 2, before.1));
+    assert_eq!(mgr.run_ctx().potions[1], Some(PotionId::Firepotion));
+    let pool = crate::run::potion_pools::cards(Character::Silent).unwrap();
+    assert!(pool.contains(&mgr.run_ctx().potions[0].unwrap()));
 }

@@ -15,6 +15,19 @@ fn darv_pickup_options_round_trip_without_aliasing_initial_offers() {
 }
 
 #[test]
+fn every_0113_event_option_has_a_round_tripping_legacy_key() {
+    // Display-only lock identities never become actions (WaterfallOfObviousSecrets.cs:50).
+    for id in EventOptionId::ALL.into_iter().filter(|id| matches!(id.event(),
+        EventId::WaterfallOfObviousSecrets | EventId::WuppyInTrouble | EventId::MuseumOfTorture
+        | EventId::ShrineOfTheWarlord | EventId::ThermaeNonupeipe)
+        && *id != EventOptionId::WaterfallOfObviousSecretsEnterNegotiateLocked) {
+        let key = fixed_to_legacy(id).unwrap_or_else(|| panic!("{id:?} has no legacy key"));
+        assert_eq!(fixed_from_legacy(id.event(), key), Some(id));
+        assert_eq!(EventOptionIdentity { id, parameter: EventParameter::None }.legacy_id(), key);
+    }
+}
+
+#[test]
 fn calling_bell_rejects_out_of_range_or_wrong_parent_options() {
     let page=EventOptions::new(EventId::Darv).page;
     for key in ["bell_3","bell_99","bell_-1","bell_00","relic_0","relic_4"] {

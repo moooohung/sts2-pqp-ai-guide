@@ -121,7 +121,7 @@ internal static class WireInterop
             .Select(EpochModel.GetId)
             .ToHashSet(StringComparer.Ordinal);
 
-    internal static void Install(Harmony harmony)
+    internal static void Install(GamePatcher harmony)
     {
         harmony.Patch(AccessTools.Method(typeof(ModManager), nameof(ModManager.GetGameplayRelevantModNameList)),
             postfix: new HarmonyMethod(typeof(WireInterop), nameof(FilterGameplayMods)) { priority = Priority.Last });

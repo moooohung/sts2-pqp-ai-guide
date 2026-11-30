@@ -23,6 +23,55 @@ fn teammate_membership_and_parasol_leave_local_shop_and_purchase_unchanged() {
     }
 }
 
+/// CookRestSiteOption.OnSelect (CookRestSiteOption.cs:43-59): removing two cards gains 5 max HP, the
+/// amount the multiplayer rest flow matches against the original DLL (rest_flow_dll_tests mp_cook).
+#[test]
+fn solo_cook_removes_two_cards_and_gains_five_max_hp() {
+    let mut mgr = RunManager::new(4100000, RunOptions::default());
+    mgr.unported = None;
+    mgr.run_ctx_mut().relics.push(Relic::new(RelicId::MeatCleaver));
+    mgr.run_ctx_mut().hp -= 20;
+    let (max_hp, hp, deck) = (mgr.run_ctx().max_hp, mgr.run_ctx().hp, mgr.run_ctx().deck.len());
+    mgr.enter_rest_site().unwrap();
+    let cook = mgr.available_actions().into_iter().find(|a| a.option_id == Some("COOK")).unwrap();
+    mgr.take_action(cook).unwrap();
+    let mut picked = Vec::new();
+    for _ in 0..2 {
+        let pick = mgr.available_actions().into_iter()
+            .find(|a| a.kind == RunActionKind::Choose && !picked.contains(&a.index)).unwrap();
+        picked.push(pick.index);
+        mgr.take_action(pick).unwrap();
+    }
+    let confirm = mgr.available_actions().into_iter().find(|a| a.kind == RunActionKind::ConfirmChoice).unwrap();
+    mgr.take_action(confirm).unwrap();
+    assert_eq!((mgr.run_ctx().max_hp, mgr.run_ctx().hp, mgr.run_ctx().deck.len()), (max_hp + 5, hp + 5, deck - 2));
+}
+
+/// CookRestSiteOption.cs:45 selects exactly 2; NDeckCardSelectScreen.OnCardClicked opens the
+/// preview at MaxSelect, whose cover leaves only Confirm or a Cancel that clears both picks.
+#[test]
+fn solo_cook_locks_the_grid_at_two_picks_until_confirmed() {
+    let mut mgr = RunManager::new(4100000, RunOptions::default());
+    mgr.unported = None;
+    mgr.run_ctx_mut().relics.push(Relic::new(RelicId::MeatCleaver));
+    let deck = mgr.run_ctx().deck.len();
+    mgr.enter_rest_site().unwrap();
+    let cook = mgr.available_actions().into_iter().find(|a| a.option_id == Some("COOK")).unwrap();
+    mgr.take_action(cook).unwrap();
+    let mut first = None;
+    for _ in 0..2 {
+        let pick = mgr.available_actions().into_iter()
+            .find(|a| a.kind == RunActionKind::Choose && a.selected == Some(false)).unwrap();
+        first.get_or_insert(pick);
+        mgr.take_action(pick).unwrap();
+    }
+    let actions = mgr.available_actions();
+    assert_eq!(actions.iter().map(|a| a.kind).collect::<Vec<_>>(), [RunActionKind::ConfirmChoice]);
+    assert!(mgr.take_action(first.unwrap()).is_err(), "no unpick behind the preview");
+    mgr.take_action(actions[0]).unwrap();
+    assert_eq!(mgr.run_ctx().deck.len(), deck - 2);
+}
+
 #[test]
 fn teammate_meat_cleaver_cannot_offer_cook_or_mutate_local_deck_and_hp() {
     for owner in 1..4 {

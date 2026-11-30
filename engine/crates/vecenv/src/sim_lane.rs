@@ -109,6 +109,14 @@ impl SimLane {
     }
 
     pub fn reset_with_options(seed: u64, character: &str, options: RunOptions) -> Self {
+        // SimLane is the frozen r7 wire (sts2_sim::obs::write_neow_obs, structured_env.py):
+        // its reward rows have no GoldReward button and its teacher expects the next card
+        // modal open, so every r7-wire lane runs the legacy reward flow whatever the caller
+        // passes. Its users are the R7Policy executables and legacy comparisons (r8_train /
+        // LegacyWireInput, aiplay, policy_compare, quarantine, replay, rule_census,
+        // rule_replay, lockstep with sim_int1), never r8_native_train: RealSource builds
+        // RunManager / MpRun itself with the game's reward flow (RunOptions::default).
+        let options = RunOptions { legacy_reward_modals: true, ..options };
         let model=match character {
             "SILENT" => sts2_sim::run::mp::Character::Silent,
             "DEFECT" => sts2_sim::run::mp::Character::Defect,
@@ -297,6 +305,27 @@ impl SimLane {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn defect_skim_resumes_suspended_draw() {
+        // 0.113 trajectory: Skim's draw shuffles an empty draw pile under StratagemPower.
+        let mut lane=super::SimLane::reset_with_options(20261113102713,"DEFECT",
+            sts2_sim::run::RunOptions {saved_wongo_points:Some(0),..Default::default()});
+        for index in [0,3,2,1,1,1,0,4,1,1,0,6,5,1,3,0,1,1,0,6,1,0,0,0,0,4,2,1,0,3,3,2,0,2,4,1,0,9,0,4,3,0,1,3,4,0,1,2,2,0,2] {
+            assert_eq!(lane.step(index).fault,None);
+        }
+        assert!(lane.run().combat().unwrap().pending_choice.is_some());
+    }
+    #[test]
+    fn silent_dagger_throw_resumes_suspended_draw_before_discard() {
+        // 0.113 trajectory: Dagger Throw's draw shuffles an empty draw pile under StratagemPower.
+        let mut lane=super::SimLane::reset_with_options(20261113126091,"SILENT",
+            sts2_sim::run::RunOptions {saved_wongo_points:Some(0),..Default::default()});
+        for index in [0,1,0,0,4,5,4,1,0,5,2,2,1,0,1,2,1,2,0,3,1,3,1,0,2,0,5,0,1,1,0,2,3,1,1,1,1,2,0,1,1,3,6,1,2,0,0,2] {
+            let transition=lane.step(index);
+            assert_eq!(transition.fault,None);
+        }
+        assert!(lane.run().combat().unwrap().pending_choice.is_some());
+    }
+    #[test]
     fn decision_300_with_gameplay_progress_is_not_quarantined() {
         let mut lane = super::SimLane::reset(3000040, "IRONCLAD");
         lane.decisions = 299;
@@ -326,7 +355,7 @@ mod tests {
         assert_eq!(a.actions(), b.actions());
         assert_eq!(a.fault(), None);
         assert_eq!(a.legal_mask(), vec![true; 3]);
-        let slot = a.actions().iter().position(|x| x.label == Some("Fishing Rod")).unwrap();
+        let slot = a.actions().iter().position(|x| x.label == Some("Golden Pearl")).unwrap();
         assert_eq!(a.step(slot), b.step(slot));
         assert_eq!(a.fault(), None);
         assert_eq!(a.run().phase(), RunPhase::MapChoice);
@@ -358,7 +387,7 @@ mod tests {
         assert_eq!(wire.model_mask.iter().filter(|&&x| x == 1).count(), 3);
         assert_eq!(event.fault(), None);
         let mut map = SimLane::reset(3000040, "IRONCLAD");
-        let pick = map.actions().iter().position(|x| x.label == Some("Fishing Rod")).unwrap();
+        let pick = map.actions().iter().position(|x| x.label == Some("Golden Pearl")).unwrap();
         assert_eq!(map.step(pick).fault, None);
         let (wire, _) = map.encode(&context).unwrap();
         assert_eq!(wire.legal.iter().filter(|&&x| x).count(), map.actions().len());
@@ -369,7 +398,7 @@ mod tests {
     fn live_combat_wire_has_bound_legal_candidates() {
         use sts2_sim::run::RunActionKind;
         let mut lane = SimLane::reset(3000040, "IRONCLAD");
-        let neow = lane.actions().iter().position(|x| x.label == Some("Fishing Rod")).unwrap();
+        let neow = lane.actions().iter().position(|x| x.label == Some("Golden Pearl")).unwrap();
         assert_eq!(lane.step(neow).fault, None);
         let movement = lane.actions().iter().position(|a| a.kind == RunActionKind::Move).unwrap();
         assert_eq!(lane.step(movement).fault, None);

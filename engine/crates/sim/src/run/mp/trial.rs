@@ -19,7 +19,7 @@ impl MpRun {
             Outcome::MerchantGuilty => {
                 self.add_event_card(seat, CardId::Regret)?;
                 for _ in 0..2 {
-                    let relic = self.pull_event_relic_from_front(seat)?;
+                    let relic = self.pull_relic_with_event_rng(seat, &mut event);
                     self.attach_event_relic(seat, relic)?;
                     self.record_relic_seen(seat, relic);
                 }
@@ -65,7 +65,7 @@ impl MpRun {
                 return Ok(());
             }
         }
-        self.finish_event_seat(seat);
+        self.finish_event(seat, event);
         Ok(())
     }
 }

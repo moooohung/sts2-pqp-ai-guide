@@ -147,7 +147,8 @@ fn run_map(run: &mut MpRun, policy: &mut Policy) -> Result<(), String> {
     }
     let children = point.children.clone();
     for seat in 0..run.roster.players().len() {
-        if run.phase != MpPhase::Map { break; }
+        if run.phase != MpPhase::Map
+            && !(run.phase == MpPhase::Shop && run.native_shop_proceeded(seat)) { break; }
         let child = children[policy.index(children.len())];
         let destination = run.world.map.points[child as usize].coord;
         run.vote(actor(run, seat), seat, destination).map_err(str::to_string)?;
@@ -346,7 +347,8 @@ fn run_rewards(run: &mut MpRun, policy: &mut Policy) -> Result<(), String> {
                     run.take_potion_reward(net,seat).map_err(str::to_string)?;
                 } else if index<cards+potion+extras.len() {
                     let (reward,index)=extras[index-cards-potion];
-                    run.take_extra_card_reward(net,seat,reward,index).map_err(str::to_string)?;
+                    run.open_extra_card_reward(net,seat,reward).map_err(str::to_string)?;
+                    run.take_card_reward(net,seat,index).map_err(str::to_string)?;
                 } else {
                     run.take_gold_skip_remaining_rewards(net,seat).map_err(str::to_string)?;
                     break;
@@ -486,6 +488,7 @@ fn run_event(run: &mut MpRun, policy: &mut Policy) -> Result<(), String> {
 
 fn run_shop(run: &mut MpRun, policy: &mut Policy) -> Result<(), String> {
     for seat in 0..run.roster.players().len() {
+        if run.native_shop_proceeded(seat) { continue; }
         let net = actor(run, seat);
         let offers = run.merchant_offers(net, seat).map_err(str::to_string)?;
         let enabled: Vec<_> = offers.into_iter().filter(|offer| offer.enabled).collect();
@@ -520,7 +523,12 @@ fn run_shop(run: &mut MpRun, policy: &mut Policy) -> Result<(), String> {
             run.select_merchant_pickup(net,seat,&selected).map_err(str::to_string)?;
         }
     }
-    run.leave_shop(actor(run, 0), 0).map_err(str::to_string)
+    for seat in 0..run.roster.players().len() {
+        if !run.native_shop_proceeded(seat) {
+            run.leave_shop(actor(run, seat), seat).map_err(str::to_string)?;
+        }
+    }
+    run_map(run, policy)
 }
 
 fn run_rest(run: &mut MpRun, policy: &mut Policy) -> Result<(), String> {
@@ -529,6 +537,7 @@ fn run_rest(run: &mut MpRun, policy: &mut Policy) -> Result<(), String> {
         let mut acted = false;
         for seat in 0..run.roster.players().len() {
             if run.phase != MpPhase::RestSite { return Ok(()); }
+            if run.native_rest_proceeded(seat) { continue; }
             let net = actor(run, seat);
             if let Some(cards) = run.rest_card_reward(net, seat).map_err(str::to_string)? {
                 let index = policy.index(cards.len()+usize::from(policy.1));
@@ -560,7 +569,7 @@ fn run_rest(run: &mut MpRun, policy: &mut Policy) -> Result<(), String> {
             if enabled.is_empty() {
                 run.skip_rest_remaining(net, seat).map_err(str::to_string)?;
             } else {
-                let index=policy.index(enabled.len()+usize::from(policy.1));
+                let index=policy.index(enabled.len()+usize::from(policy.1 && run.rest_proceed_enabled(seat)));
                 if index==enabled.len() {
                     run.skip_rest_remaining(net,seat).map_err(str::to_string)?;
                 } else {

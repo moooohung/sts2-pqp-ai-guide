@@ -10,6 +10,7 @@ public sealed partial class PerRunContentGate
     readonly VanillaCatalog baseline;
     readonly Action<string> log;
     readonly Dictionary<string,AbstractModel> seen=new(StringComparer.Ordinal);
+    readonly HashSet<ModelId> seenIds=new();
     public bool Trainable {get;private set;}=true;
     public string Fingerprint=>baseline.fingerprint;
     public string? Failure {get;private set;}
@@ -20,9 +21,11 @@ public sealed partial class PerRunContentGate
         if(!Trainable) return;
         if(model.IsMock) { Reject("mock content "+model.Id); return; }
         if(!VanillaContent.Relevant(model)) return;
+        // Every gameplay hook call on a mutable model lands here; scanning ModelDb.All
+        // before the seen check cost 30 ms per advisor combat capture.
+        if(!seenIds.Add(model.Id)) return;
         var canonical=ModelDb.All.FirstOrDefault(m=>m.Id==model.Id) ?? model;
         string id=canonical.Id.ToString();
-        if(seen.ContainsKey(id)) return;
         seen[id]=canonical;
         if(!baseline.models.TryGetValue(id,out var expected) || expected!=VanillaContent.ModelHash(canonical))
         {
@@ -65,7 +68,7 @@ public sealed partial class PerRunContentGate
         catch(Exception e) { Active.Reject("content validation unavailable "+e.GetType().Name); }
         finally { inspecting=false; }
     }
-    public static void Install(Harmony h)
+    public static void Install(GamePatcher h)
     {
         h.Patch(typeof(AbstractModel).GetMethod(nameof(AbstractModel.MutableClone))!,
             prefix:new HarmonyMethod(typeof(PerRunContentGate),nameof(Cloning)));

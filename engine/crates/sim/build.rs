@@ -7,6 +7,14 @@ use std::fmt::Write as _;
 #[path = "../native_obs/build_ids.rs"]
 mod native_ids;
 mod build_card_preview;
+mod build_game_builds;
+
+// native_obs's build script also runs this generator, from crates/sim. Cargo resolves a relative
+// rerun-if-changed path against the package that prints it, so a relative crates/sim path names a
+// missing file under crates/native_obs and makes native_obs rebuild on every cargo invocation.
+fn rerun_if_changed(path: &str) {
+    println!("cargo:rerun-if-changed={}", std::env::current_dir().unwrap().join(path).display());
+}
 
 fn ident(name: &str) -> String {
     let mut out = String::new();
@@ -50,7 +58,7 @@ fn emit_enum(code: &mut String, name: &str, members: &[(String, i64)]) {
 /// `CardHook` enum and `CARD_HOOKS[card index]` bitset from data/card_hooks.json (r7
 /// cards/registry.py `_CARD_*` dicts), so unwired card-level hooks fail closed.
 fn emit_card_hooks(code: &mut String, enums: &Value) {
-    println!("cargo:rerun-if-changed=data/card_hooks.json");
+    rerun_if_changed("data/card_hooks.json");
     let data: Value = serde_json::from_str(&std::fs::read_to_string("data/card_hooks.json").unwrap()).unwrap();
     let hooks = data["hooks"].as_object().unwrap();
     let names: Vec<String> = hooks.keys().cloned().collect();
@@ -77,7 +85,7 @@ fn emit_card_hooks(code: &mut String, enums: &Value) {
 
 /// Combat card-generation pools in r7 order (data/card_pools.json, factory.eligible_character_cards).
 fn emit_card_pools(code: &mut String) {
-    println!("cargo:rerun-if-changed=data/card_pools.json");
+    rerun_if_changed("data/card_pools.json");
     let data: Value = serde_json::from_str(&std::fs::read_to_string("data/card_pools.json").unwrap()).unwrap();
     writeln!(code, "/// (pool, multiplayer variant, card type, rarity) -> eligible combat-generated cards, r7 order. `None` = any.").unwrap();
     writeln!(code, "pub static CARD_POOLS: &[(crate::character::CardPool, bool, Option<CardType>, Option<CardRarity>, &[CardId])] = &[").unwrap();
@@ -98,7 +106,7 @@ fn opt_i(v: &Value) -> String {
 /// Power-class metadata indexed by PowerId, plus a `Hook` enum and a per-power bitset of the
 /// hooks that class overrides (dispatch loops skip powers whose bit is clear).
 fn emit_powers(code: &mut String, enums: &Value) {
-    println!("cargo:rerun-if-changed=data/powers.json");
+    rerun_if_changed("data/powers.json");
     let data: Value = serde_json::from_str(&std::fs::read_to_string("data/powers.json").unwrap()).unwrap();
     let hooks: Vec<(String, i64)> = data["hook_names"].as_array().unwrap().iter().enumerate()
         .map(|(i, h)| (h.as_str().unwrap().to_string(), i as i64)).collect();
@@ -133,7 +141,7 @@ fn emit_powers(code: &mut String, enums: &Value) {
 /// Monster state machines with state ids resolved to indices. A8 separates
 /// ToughEnemies from DeadlyEnemies; A0/A10 retain their existing band indices.
 fn emit_monsters(code: &mut String) {
-    println!("cargo:rerun-if-changed=data/monsters.json");
+    rerun_if_changed("data/monsters.json");
     let data: Value = serde_json::from_str(&std::fs::read_to_string("data/monsters.json").unwrap()).unwrap();
     let mut factories: Vec<(&String, &Value)> = data["monsters"].as_object().unwrap().iter()
         .filter(|(_, v)| v.get("a0").is_some()).collect();
@@ -191,7 +199,7 @@ fn emit_monsters(code: &mut String) {
 /// from `data/csharp_meta.json` (tools/csharp_meta, read from the game C#). A C# id with no
 /// simulator member fails the build, so a game update cannot drop metadata silently.
 fn emit_multiplayer(code: &mut String, enums: &Value) {
-    println!("cargo:rerun-if-changed=data/csharp_meta.json");
+    rerun_if_changed("data/csharp_meta.json");
     let meta: Value = serde_json::from_str(&std::fs::read_to_string("data/csharp_meta.json").unwrap()).unwrap();
     let members = |e: &str| -> Vec<String> {
         enums[e]["members"].as_array().unwrap().iter().map(|m| m[0].as_str().unwrap().to_string()).collect()
@@ -224,11 +232,12 @@ fn emit_multiplayer(code: &mut String, enums: &Value) {
 }
 
 pub fn main() {
+    build_game_builds::generate(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()));
     println!("cargo:rerun-if-changed=../native_obs/build_ids.rs");
     native_ids::generate(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()));
-    println!("cargo:rerun-if-changed=data/enums.json");
-    println!("cargo:rerun-if-changed=data/cards.json");
-    println!("cargo:rerun-if-changed=data/potions_relics.json");
+    rerun_if_changed("data/enums.json");
+    rerun_if_changed("data/cards.json");
+    rerun_if_changed("data/potions_relics.json");
     let enums: Value = serde_json::from_str(&std::fs::read_to_string("data/enums.json").unwrap()).unwrap();
     let cards: Value = serde_json::from_str(&std::fs::read_to_string("data/cards.json").unwrap()).unwrap();
     let extra: Value = serde_json::from_str(&std::fs::read_to_string("data/potions_relics.json").unwrap()).unwrap();
@@ -268,6 +277,12 @@ pub fn main() {
     // Card table: index = CardId ordinal, [base, upgraded].
     let card_ids: Vec<String> = enums["CardId"]["members"].as_array().unwrap().iter().map(|m| m[0].as_str().unwrap().to_string()).collect();
     build_card_preview::emit(&std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()), &cards, &card_ids);
+    // Card-pile selectors sort by (rarity, CardId name): ordinal rank of each name, so
+    // appended IDs never require a hand-maintained table.
+    let mut lexical: Vec<&String> = card_ids.iter().collect();
+    lexical.sort();
+    let ranks: Vec<usize> = card_ids.iter().map(|id| lexical.binary_search(&id).unwrap()).collect();
+    writeln!(code, "/// Ordinal rank of `CardId::name` among all CardIds.\npub static CARD_NAME_RANK: [u16; {}] = {ranks:?};", card_ids.len()).unwrap();
     writeln!(code, "\npub static CARD_INFO: [[Option<CardInfo>; 2]; {}] = [", card_ids.len()).unwrap();
     for id in &card_ids {
         let mut sides = Vec::new();
@@ -304,7 +319,18 @@ pub fn main() {
     writeln!(code, "];").unwrap();
 
     // Potions (string ids in r7) and relic metadata.
-    let potions = extra["potions"].as_array().unwrap();
+    // Evaluated potions first, then source-declared ones not yet evaluated (appended, so
+    // existing PotionId ordinals never move); an evaluated entry must agree with its declaration.
+    let mut potions = extra["potions"].as_array().unwrap().clone();
+    for (id, declared) in enums["_unevaluated_potions"].as_object().unwrap() {
+        if id.starts_with('_') { continue; }
+        match potions.iter().find(|p| p["id"] == declared["id"]) {
+            Some(p) => assert!(["rarity", "usage", "target", "character_pool"].iter().all(|k| p[*k] == declared[*k]),
+                "evaluated potion {id} disagrees with its source declaration in data/enums.json"),
+            None => potions.push(declared.clone()),
+        }
+    }
+    let potions = &potions;
     let potion_members: Vec<(String, i64)> = potions.iter().enumerate().map(|(i, p)| (p["id"].as_str().unwrap().to_string(), i as i64)).collect();
     emit_enum(&mut code, "PotionId", &potion_members);
     writeln!(code, "pub static POTION_INFO: [PotionInfo; {}] = [", potions.len()).unwrap();
@@ -335,7 +361,20 @@ pub fn main() {
         .enumerate().map(|(i, h)| (h.as_str().unwrap(), i as u32)).collect();
     writeln!(code, "pub static RELIC_INFO: [RelicInfo; {}] = [", relic_ids.len()).unwrap();
     for id in &relic_ids {
-        let r = &relics[id];
+        let declared = &enums["_unevaluated_relics"][id];
+        let r = match &relics.get(id) {
+            Some(r) => {
+                if !declared.is_null() {
+                    assert!(r["rarity"] == declared["rarity"] && r["pool"] == declared["pool"],
+                        "evaluated relic {id} disagrees with its source declaration in data/enums.json");
+                }
+                *r
+            }
+            None => {
+                assert!(!declared.is_null(), "relic {id} has neither evaluated data nor a source declaration");
+                declared
+            }
+        };
         let combat_hooks: Vec<&str> = r["hooks"].as_array().map(|h| h.iter().filter_map(|x| x.as_str())
             .filter(|h| !RUN_ONLY_RELIC_HOOKS.contains(h)).collect()).unwrap_or_default();
         let mask = combat_hooks.iter().filter_map(|h| hook_index.get(h)).fold(0u128, |m, &i| m | (1u128 << i));
@@ -347,11 +386,16 @@ pub fn main() {
 
     emit_card_hooks(&mut code, &enums);
     emit_card_pools(&mut code);
-    println!("cargo:rerun-if-changed=data/csharp_transform_candidates.json");
+    rerun_if_changed("data/csharp_transform_candidates.json");
     let transforms: Value = serde_json::from_str(&std::fs::read_to_string("data/csharp_transform_candidates.json").unwrap()).unwrap();
+    // The a6cc282c DLL audit (HumanPlayRecorder targeted/transforms); its Fool keys are
+    // rewritten from the current decompile by `examples/fool_pools.rs` (see `amendments`).
+    assert_eq!(transforms["dll_sha256"].as_str().map(str::to_ascii_lowercase).as_deref(),
+        Some("a6cc282c52b96ad2e01d5692b1144b33aa8e3ba4e969582f648ecb13b2f751d7"), "transform audit DLL");
     writeln!(code, "pub static CSHARP_TRANSFORMS: &[(bool, &str, &[&str])] = &[").unwrap();
     for mode in ["solo", "multiplayer"] {
-        for (source, candidates) in transforms["modes"][mode].as_object().unwrap() {
+        let audited = transforms["modes"][mode].as_object().unwrap();
+        for (source, candidates) in audited {
             let names: Vec<_> = candidates.as_array().unwrap().iter().map(|v| format!("{:?}", v.as_str().unwrap())).collect();
             writeln!(code, "({}, {:?}, &[{}]),", mode == "multiplayer", source, names.join(",")).unwrap();
         }

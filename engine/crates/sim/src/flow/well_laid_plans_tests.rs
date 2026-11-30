@@ -104,7 +104,8 @@ fn ethereal_is_still_exhausted_before_the_owner_skips_flush() {
 
 #[test]
 fn existing_whole_hand_flush_skips_also_preserve_interleaved_retain_order() {
-    for relic in [None, Some(RelicId::RunicPyramid), Some(RelicId::RingingTriangle)] {
+    // 0.113.0 RingingTriangle acts through RetainHandPower (the None case).
+    for relic in [None, Some(RelicId::RunicPyramid)] {
         let mut c = combat();
         c.round = 1;
         c.players[0].turn_number = 1;

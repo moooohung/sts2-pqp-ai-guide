@@ -4,27 +4,9 @@
 use crate::card::KRef;
 use crate::tables::RelicId;
 
-/// Retained CardModel references in HashSet enumeration order (including
-/// .NET's LIFO reuse of removed entry slots). Cards survive Deck removal.
-#[derive(Clone, Debug, Default)]
-pub struct RetainedCardSet {
-    pub entries: Vec<Option<crate::card::Card>>,
-    free: Vec<usize>,
-}
-
-/// The single removal boundary for persistent cards. Refresh retained object
-/// values after lifecycle mutations and before detaching cards from their Deck.
-pub(crate) fn retain_deck_objects(deck:&mut Vec<crate::card::Card>,relics:&mut [Relic],
+/// The single removal boundary for persistent cards.
+pub(crate) fn retain_deck_objects(deck:&mut Vec<crate::card::Card>,_relics:&mut [Relic],
     predicate:impl FnMut(&crate::card::Card)->bool) {
-    for relic in relics {
-        if let Some(set)=&mut relic.bing_bong_cards_to_skip {
-            for retained in set.entries.iter_mut().flatten() {
-                if let Some(live)=deck.iter().find(|card|card.instance_id==retained.instance_id) {
-                    *retained=live.clone();
-                }
-            }
-        }
-    }
     deck.retain(predicate);
 }
 
@@ -33,18 +15,6 @@ pub(crate) fn remove_deck_object(deck:&mut Vec<crate::card::Card>,relics:&mut [R
     retain_deck_objects(deck,relics,|card|card.instance_id!=removed.instance_id);
     removed
 }
-impl RetainedCardSet {
-    pub fn remove(&mut self,id:u32)->bool {
-        let Some(index)=self.entries.iter().position(|c|c.as_ref().is_some_and(|c|c.instance_id==id)) else{return false;};
-        self.entries[index]=None;self.free.push(index);true
-    }
-    pub fn insert(&mut self,card:crate::card::Card) {
-        if self.entries.iter().flatten().any(|c|c.instance_id==card.instance_id) {return;}
-        if let Some(index)=self.free.pop(){self.entries[index]=Some(card);}
-        else {self.entries.push(Some(card));}
-    }
-}
-
 #[derive(Clone)]
 pub struct Relic {
     pub id: RelicId,
@@ -66,8 +36,6 @@ pub struct Relic {
     /// ArchaicTooth's two immutable saved-card values, in Starter/Ancient order.
     /// These are snapshots, not lookups into the subsequently transformed deck.
     pub saved_cards: Option<Box<[crate::card::Card; 2]>>,
-    /// BingBong._cardsToSkip is null before its first eligible Deck callback.
-    pub bing_bong_cards_to_skip: Option<RetainedCardSet>,
     /// DustyTome.cs AncientCard SavedProperty; pickup/hover metadata only.
     pub ancient_card: Option<crate::tables::CardId>,
     /// Toy Box provenance. r7 stores these as dynamic relic-instance attributes.
@@ -86,7 +54,6 @@ impl core::fmt::Debug for Relic {
             .field("flag1",&self.flag1).field("flag2",&self.flag2).field("card",&self.card)
             .field("doubled_powers",&self.doubled_powers).field("saved_cards",&self.saved_cards)
             .field("ancient_card",&self.ancient_card).field("is_wax",&self.is_wax).field("is_melted",&self.is_melted);
-        if let Some(set)=&self.bing_bong_cards_to_skip {d.field("bing_bong_cards_to_skip",set);}
         d.finish()
     }
 }
@@ -102,9 +69,18 @@ impl Relic {
             counter2: 0,
             counter3: 0,
             flag1: false, flag2: false, card: None, ancient_card: None,
-            doubled_powers: None, saved_cards: None, bing_bong_cards_to_skip: None,
+            doubled_powers: None, saved_cards: None,
             is_wax: false, is_melted: false,
         }
+    }
+
+    /// SeaGlass.cs CharacterId (SavedProperty): the character whose pool the relic offered,
+    /// kept in `counter` as its `Character::ALL` position (0 is the original's Ironclad default).
+    pub fn sea_glass_character(&self) -> crate::character::Character {
+        crate::character::Character::ALL[self.counter as usize]
+    }
+    pub(crate) fn set_sea_glass_character(&mut self, character: crate::character::Character) {
+        self.counter = crate::character::Character::ALL.iter().position(|&c| c == character).unwrap() as i32;
     }
 
     /// Pack Fur Coat's up-to-eight map coordinates into the two generic 32-bit state words.
@@ -233,6 +209,13 @@ pub const PORTED_RELICS: &[RelicId] = &[
     RelicId::LeafyPoultice,
     RelicId::Pantograph,
     RelicId::Astrolabe, RelicId::CursedPearl, RelicId::BookRepairKnife,
+    // 0.113.0 event relics (relics/event_0113.rs + shared dispatch).
+    RelicId::BathRobes, RelicId::BathTowel, RelicId::Byrdine, RelicId::MightyWings,
+    RelicId::ObsidianVice, RelicId::Thumbscrew, RelicId::TormentousCollar, RelicId::Wuppy,
+    // 0.113.0 FoolRelicPool + Song Bow/Storyteller (hooks/fool_dispatch.rs, E's fool_0113 arrow
+    // listeners and WhittlingKnife's AfterShuffle).
+    RelicId::SongBow, RelicId::Storyteller, RelicId::ConductorsBaton, RelicId::ExerciseMat,
+    RelicId::Fertilizer, RelicId::BizarreLamp, RelicId::Ocarina, RelicId::Twine, RelicId::WhittlingKnife,
 ];
 
 #[inline]

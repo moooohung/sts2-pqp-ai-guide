@@ -14,7 +14,8 @@ pub(crate) enum Action {
 
 pub(crate) fn choose(event: &mut EventState, option: EventOptionIdentity) -> Result<Action, &'static str> {
     match option.id {
-        EventOptionId::TheLanternKeyInitialReturnTheKey => Ok(Action::Return(EventEffect::GainGold(100))),
+        EventOptionId::TheLanternKeyInitialReturnTheKey =>
+            Ok(Action::Return(EventEffect::GainGold(crate::run::event_vars::the_lantern_key::GOLD))),
         EventOptionId::TheLanternKeyInitialKeepTheKey => {
             event.options.clear();
             event.options.push(EventOption::new("fight", "Fight", "Fight for Lantern Key card"));

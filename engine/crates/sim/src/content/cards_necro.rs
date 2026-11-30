@@ -52,13 +52,14 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // callbacks; then Random draw, bottom discard, hand in that order.
         CardId::Severance => {
             hit(c, k, target(t));
-            c.flush_pending_attack();
-            let who = owner(c, k);
-            let souls: Vec<_> = (0..3).filter_map(|_| c.new_card(who, CardId::Soul, false)).collect();
-            for (q, pile) in souls.into_iter().zip([PileKind::Draw, PileKind::Discard, PileKind::Hand]) {
-                let pos = if pile == PileKind::Draw { PilePos::Random } else { PilePos::Bottom };
-                c.add_generated_card(q, pile, pos, true);
-            }
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let who = owner(c, k);
+                let souls: Vec<_> = (0..3).filter_map(|_| c.new_card(who, CardId::Soul, false)).collect();
+                for (q, pile) in souls.into_iter().zip([PileKind::Draw, PileKind::Discard, PileKind::Hand]) {
+                    let pos = if pile == PileKind::Draw { PilePos::Random } else { PilePos::Bottom };
+                    c.add_generated_card(q, pile, pos, true);
+                }
+            });
         }
         // Squeeze.CalculatedDamage counts other owned OstyAttack cards in ALL
         // combat piles (including Exhaust/Play), not distinct card names.
@@ -82,19 +83,16 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         CardId::Neurosurge => {
             let who = owner(c, k);
             gain_energy(c, who, var(c, k, VarKey::Energy, 3));
-            draw(c, k, var(c, k, VarKey::Cards, 2));
-            if c.pending_choice.is_some() {
-                c.unported("Neurosurge draw choice continuation");
-            } else {
+            c.draw_then(k, var(c, k, VarKey::Cards, 2), None, |c, k, _, _| {
+                let who = owner(c, k);
                 c.apply_power_to(who, PowerId::Neurosurge, var(c, k, VarKey::Neurosurge, 3), Some(who));
-            }
+            });
         }
         // Undeath.OnPlay / CardModel.CreateClone: clone the actual combat instance,
         // retaining local keywords, costs and dynamic vars, not a factory template.
         CardId::Undeath => {
             block(c, k);
-            let iid = c.run.new_card_id();
-            let clone = c.cards[k as usize].clone_with_id(iid);
+            let clone = c.create_clone(k);
             let q = c.cards.len() as KRef;
             c.cards.push(clone);
             c.add_generated_card(q, PileKind::Discard, PilePos::Bottom, true);
@@ -152,7 +150,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // Models/Cards/Seance.cs OnPlay: draw-pile selector, not a random transform.
         CardId::Seance => {
             let mut cards = c.players[owner(c, k)].draw.to_vec();
-            super::cards_colorless::sort_draw_selector(&c.cards, &mut cards);
+            super::cards_colorless::sort_draw_selector(c, &mut cards);
             let count = var(c, k, VarKey::Cards, 1).max(0) as u16;
             c.request_multi_card_choice(&cards, PileKind::Draw, Resolver {
                 src: ChoiceSrc::Card(CardId::Seance), k, target: None, step: 0, arg: 0,
@@ -171,11 +169,13 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // Models/Cards/Snap.cs OnPlay still selects Retain when Osty is missing.
         CardId::Snap => {
             c.osty_card_hit(k, target(t), var(c, k, VarKey::OstyDamage, 7));
-            let cards: Vec<_> = c.players[owner(c, k)].hand.iter().copied()
-                .filter(|&q| q != k && !c.cards[q as usize].is_retain()).collect();
-            c.request_card_choice(&cards, PileKind::Hand, Resolver {
-                src: ChoiceSrc::Card(CardId::Snap), k, target: None, step: 0, arg: 0,
-            }, false);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let cards: Vec<_> = c.players[owner(c, k)].hand.iter().copied()
+                    .filter(|&q| q != k && !c.cards[q as usize].is_retain()).collect();
+                c.request_card_choice(&cards, PileKind::Hand, Resolver {
+                    src: ChoiceSrc::Card(CardId::Snap), k, target: None, step: 0, arg: 0,
+                }, false);
+            });
         }
         // Models/Cards/Bodyguard.cs OnPlay.
         CardId::Bodyguard => { c.summon_osty(owner(c, k), var(c, k, VarKey::Summon, 5)); }
@@ -188,25 +188,26 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // snapshot upgradable discard cards, shuffle in current pile order, then upgrade.
         CardId::DrainPower => {
             hit(c, k, target(t));
-            c.flush_pending_attack();
-            let mut cards = Vec::new();
-            for q in c.players[owner(c, k)].discard.clone() {
-                if c.cards[q as usize].upgraded { continue; }
-                // Preserve the existing r7 identity projection used by StoneCracker:
-                // its IsUpgradable template consumes an ID, not a combat card.
-                c.run.new_card_id();
-                if card_info(c.cards[q as usize].id, true).is_some_and(|u| u.upgraded) {
-                    cards.push(q);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let mut cards = Vec::new();
+                for q in c.players[owner(c, k)].discard.clone() {
+                    if c.cards[q as usize].upgraded { continue; }
+                    // Preserve the existing r7 identity projection used by StoneCracker:
+                    // its IsUpgradable template consumes an ID, not a combat card.
+                    c.run.new_card_id();
+                    if card_info(c.cards[q as usize].id, true).is_some_and(|u| u.upgraded) {
+                        cards.push(q);
+                    }
                 }
-            }
-            // DrainPower.OnPlay always enumerates TakeRandom, even on a lethal hit.
-            // CardCmd.Upgrade alone refuses mutation while combat is ending.
-            c.run.rngs.combat_card_selection.shuffle(&mut cards);
-            for q in cards.into_iter().take(var(c, k, VarKey::Cards, 2).max(0) as usize) {
-                if !c.is_over_or_ending() {
-                    c.upgrade_card(q);
+                // DrainPower.OnPlay always enumerates TakeRandom, even on a lethal hit.
+                // CardCmd.Upgrade alone refuses mutation while combat is ending.
+                c.run.rngs.combat_card_selection.shuffle(&mut cards);
+                for q in cards.into_iter().take(var(c, k, VarKey::Cards, 2).max(0) as usize) {
+                    if !c.is_over_or_ending() {
+                        c.upgrade_card(q);
+                    }
                 }
-            }
+            });
         }
         // Models/Cards/Demesne.cs / DevourLife.cs OnPlay.
         CardId::Demesne => self_power(c, k, PowerId::Demesne, var(c, k, VarKey::Cards, 1)),
@@ -217,17 +218,21 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             let who = owner(c, k);
             if c.osty(who).is_some_and(|o| c.cr(o).is_alive()) {
                 c.osty_card_hit_all(k, var(c, k, VarKey::OstyDamage, 9));
-                block(c, k);
-                if let Some(o) = c.osty(who).filter(|&o| c.cr(o).is_alive()) {
-                    c.kill_creature(o);
-                }
+                c.after_card_attack(k, t, |c, k, _, _| {
+                    let who = owner(c, k);
+                    block(c, k);
+                    if let Some(o) = c.osty(who).filter(|&o| c.cr(o).is_alive()) {
+                        c.kill_creature_with_source(o, Some(k));
+                    }
+                });
             }
         }
         // Models/Cards/Veilpiercer.cs OnPlay.
         CardId::Veilpiercer => {
             hit(c, k, target(t));
-            c.flush_pending_attack();
-            self_power(c, k, PowerId::Veilpiercer, 1);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                self_power(c, k, PowerId::Veilpiercer, 1);
+            });
         }
         // Models/Cards/Transfigure.cs OnPlay excludes itself from the hand selection.
         CardId::Transfigure => {
@@ -253,7 +258,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             let who = owner(c, k);
             c.summon_osty(who, var(c, k, VarKey::Summon, 3));
             let mut cards = c.players[who].draw.to_vec();
-            super::cards_colorless::sort_draw_selector(&c.cards, &mut cards);
+            super::cards_colorless::sort_draw_selector(c, &mut cards);
             c.request_card_choice(&cards, PileKind::Draw, Resolver {
                 src: ChoiceSrc::Card(CardId::Cleanse), k, target: None, step: 0, arg: 0,
             }, false);
@@ -276,21 +281,22 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // TheScythe.OnPlay buffs this combat copy AND its owning player's DeckVersion.
         CardId::TheScythe => {
             hit(c, k, target(t));
-            c.flush_pending_attack();
-            let amount = var(c, k, VarKey::Increase, 5);
-            let who = owner(c, k);
-            let deck = c.cards[k as usize].deck_version;
-            grow_scythe(&mut c.cards[k as usize], amount);
-            if let Some(index) = deck {
-                if let Some(original) = c.player_deck_mut(who).get_mut(index as usize)
-                    && original.id == CardId::TheScythe
-                {
-                    original.cv.scythe_growth = original.damage.unwrap_or(13) - 13;
-                    grow_scythe(original, amount);
-                } else {
-                    c.unported("Scythe missing deck version");
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let amount = var(c, k, VarKey::Increase, 5);
+                let who = owner(c, k);
+                let deck = c.cards[k as usize].deck_version;
+                grow_scythe(&mut c.cards[k as usize], amount);
+                if let Some(index) = deck {
+                    if let Some(original) = c.player_deck_mut(who).get_mut(index as usize)
+                        && original.id == CardId::TheScythe
+                    {
+                        original.cv.scythe_growth = original.damage.unwrap_or(13) - 13;
+                        grow_scythe(original, amount);
+                    } else {
+                        c.unported("Scythe missing deck version");
+                    }
                 }
-            }
+            });
         }
         // BlightStrike.OnPlay: Doom uses the immutable DamageResult.TotalDamage, not overkill.
         CardId::BlightStrike => {
@@ -298,8 +304,10 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             let tt = target(t);
             let damage = c.calculate_damage(c.cards[k as usize].damage.unwrap_or(8), Some(who), tt, Props::MOVE);
             let result = c.apply_damage_result(tt, damage, Props::MOVE, Some(who));
-            c.flush_pending_attack();
-            c.apply_power_to(tt, PowerId::Doom, result.total(), Some(who));
+            let args = crate::damage::PostAttackArgs { n: result.total(), ..Default::default() };
+            c.after_card_attack_with(k, Some(tt), args, |c, k, t, a| {
+                c.apply_power_to(target(t), PowerId::Doom, a.n, Some(owner(c, k)));
+            });
         }
         // Afterlife.OnPlay.
         CardId::Afterlife => {
@@ -312,7 +320,10 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             let props = Props::MOVE.or(Props::UNPOWERED).or(Props::UNBLOCKABLE);
             let damage = c.modify_damage(var(c, k, VarKey::Damage, 3), Some(who), tt, props, Some(k));
             c.apply_damage(tt, damage, props, Some(who));
-            souls_in_draw(c, who, var(c, k, VarKey::Cards, 3), false);
+            // The Souls follow the awaited damage and its callbacks.
+            c.after_card_damage(k, t, Default::default(), |c, k, _, _| {
+                souls_in_draw(c, owner(c, k), var(c, k, VarKey::Cards, 3), false);
+            });
         }
         // Dirge.OnPlay resolves X once; separate summons fire their hooks individually.
         CardId::Dirge => {
@@ -331,8 +342,9 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // Models/Cards/Debilitate.cs OnPlay completes its attack before applying the mark.
         CardId::DebilitateCard => {
             hit(c, k, target(t));
-            c.flush_pending_attack();
-            c.apply_power_to(target(t), PowerId::Debilitate, var(c, k, VarKey::Debilitate, 2), Some(owner(c, k)));
+            c.after_card_attack(k, t, |c, k, t, _| {
+                c.apply_power_to(target(t), PowerId::Debilitate, var(c, k, VarKey::Debilitate, 2), Some(owner(c, k)));
+            });
         }
         // Models/Cards/Eidolon.cs OnPlay snapshots eligible exhausted cards before autoplay.
         CardId::Eidolon => {
@@ -401,18 +413,19 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // SculptingStrike.OnPlay excludes itself and cards with LOCAL Ethereal.
         CardId::SculptingStrike => {
             hit(c, k, target(t));
-            c.flush_pending_attack();
-            // CardSelectCmd.FromHand returns an empty selection once combat is
-            // over or ending (C# CardSelectCmd.cs:657-662).
-            if c.is_over_or_ending() { return true; }
-            let cards: Vec<_> = c.players[owner(c, k)].hand.iter().copied().filter(|&q|
-                q != k && (!c.cards[q as usize].is_ethereal()
-                    || c.cards[q as usize].cv.affliction_added_ethereal)).collect();
-            if !cards.is_empty() {
-                c.request_card_choice(&cards, PileKind::Hand, Resolver {
-                    src: ChoiceSrc::Card(CardId::SculptingStrike), k, target: None, step: 0, arg: 0,
-                }, false);
-            }
+            c.after_card_attack(k, t, |c, k, _, _| {
+                // CardSelectCmd.FromHand returns an empty selection once combat is
+                // over or ending (C# CardSelectCmd.cs:657-662).
+                if c.is_over_or_ending() { return; }
+                let cards: Vec<_> = c.players[owner(c, k)].hand.iter().copied().filter(|&q|
+                    q != k && (!c.cards[q as usize].is_ethereal()
+                        || c.cards[q as usize].cv.affliction_added_ethereal)).collect();
+                if !cards.is_empty() {
+                    c.request_card_choice(&cards, PileKind::Hand, Resolver {
+                        src: ChoiceSrc::Card(CardId::SculptingStrike), k, target: None, step: 0, arg: 0,
+                    }, false);
+                }
+            });
         }
         // Models/Cards/Rattle.cs CalculatedHits counts prior CreatureAttackedEntry actors,
         // not individual hits or targets; resolve before starting this attack.
@@ -428,9 +441,11 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         CardId::Fetch => {
             if c.osty(owner(c, k)).is_some_and(|o| c.cr(o).is_alive()) {
                 c.osty_card_hit(k, target(t), var(c, k, VarKey::OstyDamage, 3));
-                if !c.hist.played_this_turn.iter().any(|&(_, played)| played == k) {
-                    draw(c, k, var(c, k, VarKey::Cards, 1));
-                }
+                c.after_card_attack(k, t, |c, k, _, _| {
+                    if !c.hist.played_this_turn.iter().any(|&(_, played)| played == k) {
+                        draw(c, k, var(c, k, VarKey::Cards, 1));
+                    }
+                });
             }
         }
         // Melancholy.OnPlay / DefendNecrobinder.OnPlay.
@@ -445,9 +460,12 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             let who = owner(c, k);
             if c.osty(who).is_some_and(|o| c.cr(o).is_alive()) {
                 c.osty_card_hit_all(k, var(c, k, VarKey::OstyDamage, 11));
-                for e in c.hittable_enemies() {
-                    c.apply_power_to(e, PowerId::Vulnerable, var(c, k, VarKey::Vulnerable, 2), Some(who));
-                }
+                c.after_card_attack(k, t, |c, k, _, _| {
+                    let who = owner(c, k);
+                    for e in c.hittable_enemies() {
+                        c.apply_power_to(e, PowerId::Vulnerable, var(c, k, VarKey::Vulnerable, 2), Some(who));
+                    }
+                });
             }
         }
         // BansheesCry.OnPlay.
@@ -457,7 +475,10 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             let tt = target(t);
             let damage = var(c, k, VarKey::OstyDamage, 5);
             c.osty_card_hit(k, tt, damage);
-            c.apply_power_to(tt, PowerId::SicEm, var(c, k, VarKey::SicEm, 3), Some(owner(c, k)));
+            c.after_card_attack(k, t, |c, k, t, _| {
+                let tt = target(t);
+                c.apply_power_to(tt, PowerId::SicEm, var(c, k, VarKey::SicEm, 3), Some(owner(c, k)));
+            });
         }
         // Unleash.OnPlay / CalculatedVar.Calculate: base + extra * Osty's current HP.
         CardId::Unleash => {
@@ -472,17 +493,21 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         CardId::Fear => {
             let tt = target(t);
             hit(c, k, tt);
-            c.flush_pending_attack();
-            c.apply_power_to(tt, PowerId::Vulnerable, var(c, k, VarKey::Vulnerable, 1), Some(owner(c, k)));
+            c.after_card_attack(k, t, |c, k, t, _| {
+                let tt = target(t);
+                c.apply_power_to(tt, PowerId::Vulnerable, var(c, k, VarKey::Vulnerable, 1), Some(owner(c, k)));
+            });
         }
         // Hang.OnPlay: hit with the old multiplier, then double the mark (first = 2).
         CardId::Hang => {
             let tt = target(t);
             hit(c, k, tt);
-            c.flush_pending_attack();
-            let amount = c.power_amount(tt, PowerId::Hang);
-            let increase = amount.max(2).min((999_999_999 - amount).max(0));
-            c.apply_power_to(tt, PowerId::Hang, increase, Some(owner(c, k)));
+            c.after_card_attack(k, t, |c, k, t, _| {
+                let tt = target(t);
+                let amount = c.power_amount(tt, PowerId::Hang);
+                let increase = amount.max(2).min((999_999_999 - amount).max(0));
+                c.apply_power_to(tt, PowerId::Hang, increase, Some(owner(c, k)));
+            });
         }
         // Eradicate.OnPlay: ResolveEnergyXValue includes the established X-cost modifiers.
         CardId::Eradicate => hit_n(c, k, target(t), c.cards[k as usize].energy_spent),
@@ -500,7 +525,7 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
             if let Some(o) = c.osty(who).filter(|&o| c.cr(o).is_alive()) {
                 let amount = var(c, k, VarKey::CalcBase, 0)
                     + var(c, k, VarKey::CalcExtra, 1) * c.cr(o).max_hp * 3;
-                c.kill_creature(o);
+                c.kill_creature_with_source(o, Some(k));
                 block_base(c, k, amount);
             }
         }
@@ -518,14 +543,15 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // Graveblast.OnPlay: the attack finishes before the discard-pile choice.
         CardId::Graveblast => {
             hit(c, k, target(t));
-            c.flush_pending_attack();
-            let cards = c.players[owner(c, k)].discard.clone();
-            // CardSelectCmd.FromCombatPile returns empty without opening a prompt.
-            if !cards.is_empty() {
-                c.request_card_choice(&cards, PileKind::Discard, Resolver {
-                    src: ChoiceSrc::Card(CardId::Graveblast), k, target: None, step: 0, arg: 0,
-                }, false);
-            }
+            c.after_card_attack(k, t, |c, k, _, _| {
+                let cards = c.players[owner(c, k)].discard.clone();
+                // CardSelectCmd.FromCombatPile returns empty without opening a prompt.
+                if !cards.is_empty() {
+                    c.request_card_choice(&cards, PileKind::Discard, Resolver {
+                        src: ChoiceSrc::Card(CardId::Graveblast), k, target: None, step: 0, arg: 0,
+                    }, false);
+                }
+            });
         }
         CardId::Misery => misery(c, k, target(t)),
         // Putrefy.OnPlay: Weak first, then Vulnerable (Artifact consumes in that order).
@@ -546,8 +572,9 @@ pub(crate) fn play(c: &mut Combat, k: KRef, t: Option<CId>) -> bool {
         // Reave.OnPlay: complete attack, then insert generated (upgraded when appropriate) Souls.
         CardId::Reave => {
             hit(c, k, target(t));
-            c.flush_pending_attack();
-            souls_in_draw(c, owner(c, k), var(c, k, VarKey::Cards, 1), c.cards[k as usize].upgraded);
+            c.after_card_attack(k, t, |c, k, _, _| {
+                souls_in_draw(c, owner(c, k), var(c, k, VarKey::Cards, 1), c.cards[k as usize].upgraded);
+            });
         }
         // SoulStorm.OnPlay counts Souls currently in this owner's exhaust pile.
         CardId::SoulStorm => {
@@ -599,15 +626,18 @@ fn misery(c: &mut Combat, k: KRef, target: CId) {
         strength.amount += compensation;
     }
     hit(c, k, target);
-    c.flush_pending_attack();
-    for enemy in c.hittable_enemies() {
-        if enemy == target { continue; }
-        for power in &debuffs {
-            if power.amount != 0 {
-                c.apply_cloned_power(enemy, power, power.amount, k);
+    let args = crate::damage::PostAttackArgs { powers: debuffs, ..Default::default() };
+    c.after_card_attack_with(k, target, args, |c, k, t, a| {
+        let target = t.expect("Misery target");
+        for enemy in c.hittable_enemies() {
+            if enemy == target { continue; }
+            for power in &a.powers {
+                if power.amount != 0 {
+                    c.apply_cloned_power(enemy, power, power.amount, k);
+                }
             }
         }
-    }
+    });
 }
 
 /// Graveblast.OnPlay continuation.
@@ -702,22 +732,22 @@ pub(crate) fn after_played(c: &mut Combat, k: KRef, played: KRef) {
 
 /// Melancholy.AfterDeath: every non-prevented creature death, even an enemy or another
 /// player's pet, lowers this combat-pile card's cost.
-pub(crate) fn after_death(c: &mut Combat, k: KRef, prevented: bool) {
+pub(crate) fn after_death(c: &mut Combat, k: KRef, prevented: bool, _source: Option<KRef>) {
     if !prevented && c.cards[k as usize].id == CardId::Melancholy {
         let amount = var(c, k, VarKey::Energy, 1);
         c.cards[k as usize].add_combat_cost(-amount);
     }
 }
 
-/// RightHandHand.AfterCardPlayedLate: only return from discard, and only after the
-/// owner's play actually spent the threshold energy.
+/// RightHandHand.AfterCardPlayedLate: only return from discard, and only after an owner's
+/// play whose CardPlay EnergyValue reaches the threshold.
 pub(crate) fn late_effect(c: &mut Combat, k: KRef, played: KRef) {
     if c.cards[k as usize].id != CardId::RightHandHand {
         return;
     }
     let who = owner(c, k);
     if owner(c, played) == who
-        && c.cards[played as usize].energy_spent >= var(c, k, VarKey::Energy, 2)
+        && c.play_energy_value(played).is_some_and(|v| v >= var(c, k, VarKey::Energy, 2))
         && c.players[who].discard.contains(&k)
     {
         move_to_hand(c, k);

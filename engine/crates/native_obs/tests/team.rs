@@ -102,3 +102,64 @@ fn versioned_action_identity_preserves_full_width_ids_through_browser_json() {
     assert_eq!(value["generation"],"18446744073709551614");
     assert_eq!(serde_json::from_value::<ActionIdentity>(value).unwrap(),identity);
 }
+
+#[test]
+fn audit_mp_joint_ally_card_offers_only_the_other_living_player() {
+    use sts2_sim::tables::CardId;
+    let mut run = combat(2);
+    let c = run.combat_mut().unwrap();
+    c.summon_osty(1, 4).unwrap();
+    let card = c.new_card(0, CardId::BelieveInYou, false).unwrap();
+    let hand = c.players[0].hand.len() as u32;
+    c.players[0].hand.push(card);
+    let d = DecisionId { episode: 31, generation: 7, actor: 0 };
+    let (mut scratch, mut team) = (NativeObsV1::new(), TeamObsV2::new());
+    NativeEncoder::new().encode_team(&run, d, &mut scratch, &mut team).unwrap();
+    let view = team.view().unwrap();
+    let mut targets = Vec::new();
+    for slot in 0..view.candidate_len {
+        if view.candidates.actor[slot] != 0 || !view.candidates.sampleable(slot, view.candidate_len) { continue; }
+        if let TeamAction::Seat { binding, .. } = team.binding(slot, d).unwrap().action {
+            if let Command::MpPlayCard { hand: h, target: Some(t) } = binding.command {
+                if h == hand { targets.push(t); }
+            }
+        }
+    }
+    assert_eq!(targets, vec![1], "NTargetManager excludes both the caster and pets for AnyAlly");
+}
+
+#[test]
+fn audit_mp_seat_can_end_turn_while_other_player_selects() {
+    use sts2_sim::tables::PotionId;
+    let mut run = combat(2);
+    run.combat_mut().unwrap().players[1].potions = Some(vec![Some(PotionId::Attackpotion)]);
+    run.use_potion(719, 1, 0, Some(1)).unwrap();
+    assert!(run.combat().unwrap().pending_choice_for_player(1).is_some());
+    let mut decision = DecisionId { episode: 31, generation: 7, actor: 0 };
+    let mut obs = NativeObsV1::new();
+    let mut encoder = NativeEncoder::new();
+    encoder.encode_multiplayer(&run, decision, 700, &mut obs).unwrap();
+    let view = obs.view().unwrap();
+    let slot = (0..view.candidate_len).find(|&i| view.candidates.sampleable(i, view.candidate_len)
+        && obs.binding(i, decision, 700).unwrap().command == Command::MpEndTurn).unwrap();
+    encoder.dispatch_multiplayer(&mut run, &mut decision, 700, &mut obs, slot).unwrap();
+    let combat = run.combat().unwrap();
+    assert!(combat.is_player_ready_to_end_turn(0));
+    assert!(combat.pending_choice_for_player(1).is_some());
+}
+
+#[test]
+fn audit_mp_legacy_adapter_seat_waits_while_other_player_selects() {
+    use sts2_sim::tables::PotionId;
+    let mut run = combat(2);
+    run.enable_legacy_replay_adapter();
+    run.combat_mut().unwrap().players[1].potions = Some(vec![Some(PotionId::Attackpotion)]);
+    run.use_potion(719, 1, 0, Some(1)).unwrap();
+    assert!(run.combat().unwrap().pending_choice_for_player(1).is_some());
+    let decision = DecisionId { episode: 31, generation: 7, actor: 0 };
+    let mut obs = NativeObsV1::new();
+    NativeEncoder::new().encode_multiplayer(&run, decision, 700, &mut obs).unwrap();
+    let view = obs.view().unwrap();
+    assert_eq!(view.status, DecisionStatus::Waiting, "Combat refuses seat 0's plays until seat 1 resolves its choice");
+    assert!((0..view.candidate_len).all(|i| !view.candidates.sampleable(i, view.candidate_len)));
+}

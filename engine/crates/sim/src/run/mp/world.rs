@@ -24,6 +24,7 @@ pub struct MpWorld {
     /// RelicGrabBag._mpFallbackDequeue, in original MoveToFallback order.
     pub player_fallbacks: Vec<Vec<RelicId>>,
     pub shared_bags: [Vec<RelicId>; 4],
+    pub(super) original_shared_bags: [Vec<RelicId>; 4],
     pub(crate) encounters: GeneratedRooms,
     pub(crate) act_defs: [&'static ActDef; 3],
     pub(crate) encounters_by_act: Vec<GeneratedRooms>,
@@ -52,6 +53,9 @@ impl MpWorld {
                 "BOUND_PHYLACTERY", "FUNERARY_MASK", "IVORY_TILE", "UNDYING_SIGIL"],
             Character::Regent => &["DIVINE_RIGHT", "FENCING_MANUAL", "GALACTIC_DUST", "LUNAR_PASTRY",
                 "MINI_REGENT", "ORANGE_DOUGH", "REGALITE", "VITRUVIAN_MINION"],
+            // Models/RelicPools/FoolRelicPool.cs:21-28.
+            Character::Fool => &["BIZARRE_LAMP", "CONDUCTORS_BATON", "EXERCISE_MAT", "FERTILIZER",
+                "OCARINA", "SONG_BOW", "TWINE", "WHITTLING_KNIFE"],
         }
     }
     /// Original seed string, not the Gym reset-seed adapter.
@@ -76,6 +80,7 @@ impl MpWorld {
             niche: Rng::named(hash, "niche"), combat_orbs: Rng::named(hash, "combat_orbs"),
             treasure_room: Rng::named(hash, "treasure_room_relics"),
             rewards: personal.rewards.clone(), shops: personal.shops.clone(), transformations: personal.transformations.clone(),
+            non_combat_generation: personal.non_combat_generation.clone(),
         };
         let p = &roster.players()[0];
         let mut run = RunCtx {
@@ -89,6 +94,7 @@ impl MpWorld {
         };
         let mut shared_bags = [ids(SHARED_RELICS_COMMON), ids(SHARED_RELICS_UNCOMMON),
             ids(SHARED_RELICS_RARE), ids(SHARED_RELICS_SHOP)];
+        let original_shared_bags = shared_bags.clone();
         for i in [1, 0, 2, 3] { run.rngs.up_front.shuffle(&mut shared_bags[i]); }
         run.rngs.up_front.shuffle(&mut ids(&["FRESNEL_LENS"]));
         run.rngs.up_front.shuffle(&mut ids(&["LOOMING_FRUIT", "VERY_HOT_COCOA"]));
@@ -140,7 +146,7 @@ impl MpWorld {
         Ok(Self { run, initial_run, string_seed: seed.to_owned(), act_floor: start.row + 1,
             current_room: Some("NEOW"), room_id: Some(0),
             map, visited: vec![(0, start)], player_bags, player_fallbacks: vec![Vec::new(); roster.players().len()],
-            shared_bags, encounters, act_defs, encounters_by_act: generated, map_rngs })
+            shared_bags, original_shared_bags, encounters, act_defs, encounters_by_act: generated, map_rngs })
     }
 
     /// RelicGrabBag.GetAvailableDeque/PullFromFront and RelicFactory's final

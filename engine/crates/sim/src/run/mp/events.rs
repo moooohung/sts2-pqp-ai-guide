@@ -22,7 +22,7 @@ fn is_shared_event(id: EventId) -> bool {
     // while these models override IsShared and therefore share one event RNG.
     matches!(id, EventId::BattlewornDummy | EventId::DenseVegetation | EventId::FakeMerchant |
         EventId::JungleMazeAdventure | EventId::MorphicGrove | EventId::PunchOff |
-        EventId::TheLanternKey | EventId::WarHistorianRepy)
+        EventId::TheLanternKey | EventId::WarHistorianRepy | EventId::WuppyInTrouble)
 }
 
 #[derive(Clone, Debug)]
@@ -52,13 +52,13 @@ pub(super) struct EventCardModal {
 }
 
 impl MpRun {
-    /// CardCmd.TransformToRandom from Astrolabe/PandorasBox: Niche stream,
+    /// CardCmd.TransformToRandom from Astrolabe: owner Transformations stream,
     /// upgrade replacements before insertion, then normal owner deck callbacks.
     fn darv_transform(&mut self,seat:usize,instance:u32,upgrade:bool)->Result<(),&'static str>{
         let original=self.roster.player(seat).unwrap().deck.iter().find(|c|c.instance_id==instance)
             .cloned().ok_or("Darv original missing")?;
         let pool=super::super::card_pools::transformations(&original,true)?;
-        let id=pool[self.world.run.rngs.niche.choice_index(pool.len())];
+        let id=pool[self.roster.player_mut(seat).unwrap().rngs.transformations.choice_index(pool.len())];
         self.roster.next_card_id+=1;
         let mut card=Card::from_factory(id,false,self.roster.next_card_id).ok_or("Darv replacement factory")?;
         if upgrade{
@@ -77,10 +77,8 @@ impl MpRun {
     }
     pub(super) fn uniform_event_cards(&mut self,seat:usize,character:crate::character::CardPool,rarity:CardRarity,count:usize,is_reward:bool,modify_pool:bool,roll_upgrade:bool)
         ->Result<Vec<Card>,&'static str>{
-        let mut pool=super::super::card_pools::cards(character,true)?;
-        if modify_pool&&is_reward&&self.roster.player(seat).unwrap().relics.iter().any(|r|r.id==RelicId::DingyRug&&r.enabled){
-            for id in super::super::card_pools::cards(CardPool::Colorless,true)?{if !pool.contains(&id){pool.push(id);}}
-        }
+        let pool=if modify_pool&&is_reward{super::rewards::card_reward_pool(self.roster.player(seat).unwrap(),character)?}
+            else{super::super::card_pools::cards(character,true)?};
         let mut pool:Vec<_>=pool.into_iter().filter(|&id|
             crate::tables::card_info(id,false).is_some_and(|c|c.rarity==rarity)).collect();
         let mut cards=Vec::new();
@@ -101,7 +99,7 @@ impl MpRun {
         let mut next_id=self.roster.next_card_id;
         let p=self.roster.player_mut(seat).unwrap();
         super::super::reward_modifiers::apply(&mut p.relics,&mut cards,seat as u8,Some(self.world.run.room_type),
-            is_reward,&mut next_id,&mut self.world.run.rngs.niche,|card,next_id|{
+            is_reward,&mut next_id,&mut p.rngs.rewards,|card,next_id|{
                 let enchants=card.enchantments.clone();*next_id+=1;
                 let mut upgraded=Card::from_factory(card.id,true,*next_id).ok_or("Orobas upgrade factory")?;
                 upgraded.owner=card.owner;
@@ -154,8 +152,13 @@ impl MpRun {
         Ok(())
     }
 
-    fn transformable_event_cards(&self, seat: usize) -> Vec<Card> {
+    /// CardSelectCmd.FromDeckForTransformation: deck order, non-Quest cards whose
+    /// CardModel.IsTransformable holds (a Deck card must be IsRemovable, so
+    /// Ascender's Bane and Eternal cards are excluded).
+    pub(super) fn transformable_event_cards(&self, seat: usize) -> Vec<Card> {
         self.roster.player(seat).unwrap().deck.iter()
+            .filter(|card| card.id != CardId::AscendersBane && card.card_type != CardType::Quest
+                && !card.has_kw(KW_ETERNAL))
             .filter(|card| super::super::card_pools::transformations(card, true)
                 .is_ok_and(|pool| !pool.is_empty()))
             .cloned().collect()
@@ -388,32 +391,33 @@ impl MpRun {
     ) -> Result<(), &'static str> {
         if option_id.is(EventOptionId::EndlessConveyorInitialObserveChef) {
             self.upgrade_one_conveyor_card(seat, &mut event);
-            self.finish_event_seat(seat);
+            self.finish_event(seat, event);
             return Ok(());
         }
         if option_id.is(EventOptionId::EndlessConveyorGrabSomethingOffTheBeltLeave) {
-            self.finish_event_seat(seat);
+            self.finish_event(seat, event);
             return Ok(());
         }
         if !option_id.is(EventOptionId::EndlessConveyorAllId) { return Err("invalid Endless Conveyor option"); }
         let dish = super::super::manager::conveyor::Dish::from_index(event.ints[1]);
         if dish != super::super::manager::conveyor::Dish::Fysh {
             let player = self.roster.player_mut(seat).unwrap();
-            if player.gold < 40 { return Err("Endless Conveyor grab cannot be afforded"); }
-            player.gold -= 40;
+            let cost = crate::run::event_vars::endless_conveyor::GOLD;
+            if player.gold < cost { return Err("Endless Conveyor grab cannot be afforded"); }
+            player.gold -= cost;
         }
         match dish {
             super::super::manager::conveyor::Dish::Caviar => {
                 let player = self.roster.player_mut(seat).unwrap();
-                player.max_hp += 4;
-                player.hp += 4;
+                player.max_hp += crate::run::event_vars::endless_conveyor::CAVIAR_MAX_HP;
+                player.hp += crate::run::event_vars::endless_conveyor::CAVIAR_MAX_HP;
             }
             super::super::manager::conveyor::Dish::Clam => {
                 let player = self.roster.player_mut(seat).unwrap();
-                player.hp = (player.hp + 10).min(player.max_hp);
+                player.hp = (player.hp + crate::run::event_vars::endless_conveyor::CLAM_ROLL_HEAL).min(player.max_hp);
             }
             super::super::manager::conveyor::Dish::Fysh => {
-                self.roster.player_mut(seat).unwrap().gain_gold(&self.world.run,75);
+                self.roster.player_mut(seat).unwrap().gain_gold(&self.world.run, crate::run::event_vars::endless_conveyor::GOLDEN_FYSH_GOLD);
             }
             super::super::manager::conveyor::Dish::Spicy => {
                 self.upgrade_one_conveyor_card(seat, &mut event);
@@ -471,6 +475,11 @@ impl MpRun {
         let roll = self.roster.player_mut(seat).unwrap().rngs.rewards.next_float(1.0) as f32;
         let rarity = if roll < 0.5 { 0 } else if roll < 0.83 { 1 } else { 2 };
         Ok(self.world.pull_player_relic_from_front(&self.roster, seat, rarity))
+    }
+
+    pub(super) fn pull_relic_with_event_rng(&mut self, seat: usize, event: &mut EventState) -> RelicId {
+        let rarity = super::super::events::relic_rarity(&mut event.rng);
+        self.world.pull_player_relic_from_front(&self.roster, seat, rarity)
     }
 
     fn begin_event_potion_reward(&mut self, seat: usize, potion: PotionId) -> Result<(), &'static str> {
@@ -531,9 +540,8 @@ impl MpRun {
         -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Event { return Err("not at event potion reward"); }
-        let rewards = self.event_potion_rewards[seat].as_ref()
-            .ok_or("event potion rewards missing")?;
-        if rewards.iter().any(Option::is_some) { return Err("event potion rewards remain"); }
+        // NRewardsScreen proceed is enabled while rewards remain; they are forfeited.
+        self.event_potion_rewards[seat].as_ref().ok_or("event potion rewards missing")?;
         let mut next = self.clone();
         next.event_potion_rewards[seat] = None;
         if next.events[seat].as_ref().is_some_and(|event| event.id == EventId::EndlessConveyor) {
@@ -561,16 +569,16 @@ impl MpRun {
         if !self.relic_reward_skippable[seat] && !accept {
             return Err("event relic reward cannot be skipped");
         }
-        let mut next = self.clone();
-        next.relic_rewards[seat] = None;
-        next.relic_reward_skippable[seat] = true;
-        if accept {
-            next.attach_event_relic(seat, id)?;
-            next.record_relic_seen(seat, id);
-        }
-        next.finish_event_seat(seat);
-        *self = next;
-        Ok(())
+        self.resolve_or_finish_event(seat, |next| {
+            next.relic_rewards[seat] = None;
+            next.relic_reward_skippable[seat] = true;
+            if accept {
+                next.attach_event_relic(seat, id)?;
+                next.record_relic_seen(seat, id);
+            }
+            next.finish_event_seat(seat);
+            Ok(())
+        })
     }
 
     pub fn event_card_modal(&self, net_id: u64, seat: usize)
@@ -589,15 +597,17 @@ impl MpRun {
         -> Result<(), &'static str> {
         if self.phase==MpPhase::Event&&!self.event_card_reward_queues.get(seat).ok_or("invalid event owner")?.is_empty(){
             self.roster.actor(net_id,seat)?;
-            if indices.len()>1{return Err("invalid card reward selection");}
-            let mut next=self.clone();
-            if let Some(&i)=indices.first(){next.take_card_reward(net_id,seat,i)?;}
-            next.finish_event_card_reward(net_id,seat)?;*self=next;return Ok(());
+            if indices.len()>1||indices.first().is_some_and(|&i|i>=self.event_card_reward_queues[seat][0].cards.len()){
+                return Err("invalid card reward selection");
+            }
+            return self.resolve_or_finish_event(seat,|next|{
+                if let Some(&i)=indices.first(){next.take_card_reward(net_id,seat,i)?;}
+                next.finish_event_card_reward(net_id,seat)
+            });
         }
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Event { return Err("not at event"); }
-        let mut next = self.clone();
-        let modal = next.event_card_modals[seat].take().ok_or("event card selector missing")?;
+        let modal = self.event_card_modals[seat].as_ref().ok_or("event card selector missing")?;
         if indices.is_empty() && !modal.skippable { return Err("event card selector cannot be skipped"); }
         if !indices.is_empty() && (indices.len() < modal.min || indices.len() > modal.max) {
             return Err("invalid event card selection count");
@@ -608,8 +618,15 @@ impl MpRun {
         if unique.len() != indices.len() || unique.iter().any(|index| *index >= modal.cards.len()) {
             return Err("invalid event card selection");
         }
+        if self.events[seat].is_none() { return Err("event already finished"); }
+        self.resolve_or_finish_event(seat, |next| next.resolve_event_cards(seat, indices))
+    }
+
+    fn resolve_event_cards(&mut self, seat: usize, indices: &[usize]) -> Result<(), &'static str> {
+        let next = self;
+        let modal = next.event_card_modals[seat].take().unwrap();
         let selected: Vec<Card> = indices.iter().map(|index| modal.cards[*index].clone()).collect();
-        let mut event = next.events[seat].take().ok_or("event already finished")?;
+        let mut event = next.events[seat].take().unwrap();
         match modal.action {
             EventCardAction::AddGenerated => {
                 for card in selected { super::cards::add(&mut next.roster, &mut next.world.run, seat, card)?; }
@@ -653,15 +670,23 @@ impl MpRun {
                 next.add_event_card(seat, id)?;
             }
             EventCardAction::TransformMaul=>{
+                // Claws.cs:29-30 -> CardCmd.Transform(batch): every Maul is created
+                // and every original leaves the Deck first; replacements are then
+                // appended (Deck AddInternal has no index) in original pile order
+                // through the ordinary deck-add hooks.
+                let mut batch=Vec::new();
+                let mut originals=Vec::new();
                 for card in selected {
+                    let index=next.roster.player(seat).unwrap().deck.iter()
+                        .position(|c|c.instance_id==card.instance_id).ok_or("Claws original missing")?;
                     next.roster.next_card_id+=1;
-                    let replacement=super::super::tanx::maul(&card,next.roster.next_card_id)?;
-                    let index=next.roster.player(seat).unwrap().deck.iter().position(|c|c.instance_id==card.instance_id).unwrap();
-                    next.roster.player_mut(seat).unwrap().retain_deck_cards(|c|c.instance_id!=card.instance_id);
-                    let added=next.roster.player(seat).unwrap().deck.len();
+                    batch.push((index,super::super::tanx::maul(&card,next.roster.next_card_id)?));
+                    originals.push(card.instance_id);
+                }
+                next.roster.player_mut(seat).unwrap().retain_deck_cards(|c|!originals.contains(&c.instance_id));
+                batch.sort_by_key(|(index,_)|*index);
+                for (_,replacement) in batch {
                     super::cards::add(&mut next.roster,&mut next.world.run,seat,replacement)?;
-                    let replacement=next.roster.player_mut(seat).unwrap().remove_deck_card(added);
-                    next.roster.player_mut(seat).unwrap().deck.insert(index,replacement);
                 }
             }
             EventCardAction::StorePaelsTooth=>{
@@ -680,7 +705,7 @@ impl MpRun {
             event.rng.next_int_exclusive(0, 100);
         }
         if matches!(modal.action,EventCardAction::TransformAndHollow) {
-            next.apply_event_effect(seat,EventEffect::LoseHp(9),&mut event)?;
+            next.apply_event_effect(seat,EventEffect::LoseHp(crate::run::event_vars::whispering_hollow::HP_LOSS),&mut event)?;
         }
         if resume_conveyor {
             next.resume_mp_conveyor(seat, &mut event);
@@ -689,7 +714,6 @@ impl MpRun {
             next.events[seat] = Some(event);
             next.finish_event_seat(seat);
         }
-        *self = next;
         Ok(())
     }
 
@@ -700,6 +724,7 @@ impl MpRun {
             || id == RelicId::NeowsTalisman
         {
             self.roster.obtain_inventory_relic(&mut self.world.run, seat, id)?;
+            self.record_relic_seen(seat, id);
             return Ok(index);
         }
         // RelicCmd.Obtain -> Player.AddRelicInternal appends a new model even
@@ -708,12 +733,15 @@ impl MpRun {
         relic.owner = seat as u8;
         relic.floor_added_to_deck = self.world.run.total_floor;
         self.roster.player_mut(seat).unwrap().relics.push(relic);
+        self.record_relic_seen(seat, id);
         Ok(index)
     }
 
     pub(super) fn event_is_allowed(&self, id: crate::identity::EventId) -> bool {
         let act = self.world.run.act_index;
-        let floor = self.world.run.total_floor;
+        // RunManager.EnterMapPointInternal pulls the event before
+        // AppendToMapPointHistory; the map vote has already counted the room.
+        let floor = self.world.run.total_floor.saturating_sub(1);
         let removable = |seat: usize| !super::super::manager::RunManager::removable_card_indices(
             &self.roster.player(seat).unwrap().deck).is_empty();
         let transformable_count = |seat: usize| super::super::manager::RunManager::removable_card_indices(
@@ -725,6 +753,10 @@ impl MpRun {
         let all = |pred: &dyn Fn(usize) -> bool| (0..self.roster.players().len()).all(pred);
 
         match id {
+            id if super::super::events::content_0113::owns(id) =>
+                super::super::events::content_0113::is_allowed(id, act, self.world.encounters.ancient,
+                    self.roster.players().iter().map(|p| (p.gold, p.hp, p.max_hp,
+                        super::super::events::content_0113::has_event_pet(&p.relics, &p.deck)))),
             // C# event IsAllowed overrides are RunState/party predicates. The
             // room is shared, so any owner that cannot satisfy a required
             // inventory/HP/gold precondition makes the event ineligible.
@@ -739,7 +771,8 @@ impl MpRun {
             EventId::JungleMazeAdventure => self.roster.players().len() == 1
                 || all(&|seat| self.roster.player(seat).unwrap().hp > 18),
             EventId::LuminousChoir => all(&|seat| self.roster.player(seat).unwrap().gold >= 149
-                && self.world.player_bags[seat].iter().any(|bag| !bag.is_empty())),
+                && self.world.player_bags[seat].iter().flatten().chain(&self.world.player_fallbacks[seat])
+                    .any(|&id| super::late_treasure::relic_allowed(&self.roster, floor, id))),
             EventId::MorphicGrove => all(&|seat| self.roster.player(seat).unwrap().gold >= 100
                 && transformable_count(seat) >= 2),
             EventId::PotionCourier => act > 0,
@@ -769,8 +802,7 @@ impl MpRun {
             }),
             EventId::ByrdonisNest => all(&|seat| {
                 let p = self.roster.player(seat).unwrap();
-                !p.relics.iter().any(|r| matches!(r.id, RelicId::Byrdpip | RelicId::PaelsLegion))
-                    && !p.deck.iter().any(|c| c.id == CardId::ByrdonisEgg)
+                !super::super::events::content_0113::has_event_pet(&p.relics, &p.deck)
             }),
             EventId::GraveOfTheForgotten => all(&|seat| can_enchant(seat, "SoulsPower")),
             EventId::RoundTeaParty => all(&|seat| self.roster.player(seat).unwrap().hp >= 12),
@@ -785,7 +817,8 @@ impl MpRun {
             EventId::WoodCarvings => all(&|seat| self.roster.player(seat).unwrap().deck.iter().any(|card|
                 card.rarity == CardRarity::Basic && card.id != CardId::AscendersBane
                     && card.card_type != CardType::Quest && !card.has_kw(KW_ETERNAL))),
-            EventId::ZenWeaver => all(&|seat| self.roster.player(seat).unwrap().gold >= 125),
+            EventId::ZenWeaver => all(&|seat| self.roster.player(seat).unwrap().gold
+                >= crate::run::event_vars::zen_weaver::EMOTIONAL_AWARENESS_COST),
             // FakeMerchant.IsAllowed explicitly rejects multiplayer parties.
             EventId::Neow | EventId::TheArchitect | EventId::FakeMerchant | EventId::WarHistorianRepy |
             EventId::DeprecatedEvent | EventId::DeprecatedAncientEvent => false,
@@ -794,6 +827,10 @@ impl MpRun {
     }
 
     pub(super) fn begin_generic_event(&mut self, id: crate::identity::EventId) -> Result<(), &'static str> {
+        if id == EventId::WelcomeToWongos && self.roster.players().iter().zip(&self.saved_wongo_points)
+            .any(|(player, points)| player.hp > 0 && !points.is_some_and(|points| points >= 0)) {
+            return Err("Wongo saved progress input missing");
+        }
         self.shared_event_votes.fill(None);
         if matches!(id, EventId::PunchOff | EventId::TheLanternKey) {
             // Combat-layout events create CombatStateForLayout before options
@@ -810,6 +847,7 @@ impl MpRun {
             // players choose the noncombat option.
             self.world.run.rngs = self.combat.as_ref().unwrap().run.rngs.clone();
         }
+        let mut fault = None;
         for seat in 0..self.roster.players().len() {
             let player = self.roster.player(seat).unwrap();
             self.event_done[seat] = player.hp <= 0;
@@ -841,87 +879,121 @@ impl MpRun {
                     _ => id.name(),
                 }),
             };
-            if id == EventId::WelcomeToWongos {
-                self.initialize_wongo_event(seat, &mut event)?;
-            } else if id == EventId::ColorfulPhilosophers {
-                self.initialize_philosophers(seat, &mut event);
-            } else if id == EventId::TheFutureOfPotions {
-                self.initialize_future_potions_event(seat, &mut event)?;
-            } else if id == EventId::RelicTrader {
-                self.initialize_relic_trader_event(seat, &mut event)?;
-            } else if id == EventId::StoneOfAllTime {
-                self.initialize_stone_event(seat, &mut event);
-            } else if id==EventId::Darv{
-                let p=self.roster.player_mut(seat).unwrap();
-                let missing=p.max_hp-p.hp;p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
-                super::super::manager::RunManager::populate_darv_options(&mut event,p.character,
-                    self.world.run.act_index as usize,true,&mut p.rngs.rewards)?;
-            } else if id==EventId::Orobas{
-                let p=self.roster.player_mut(seat).unwrap();
-                let missing=p.max_hp-p.hp;p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
-                super::super::manager::RunManager::populate_orobas_options(&mut event,p.character,&p.deck,&p.relics);
-            } else if id==EventId::Tezcatara{
-                let p=self.roster.player_mut(seat).unwrap();
-                let missing=p.max_hp-p.hp;p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
-                let soup=p.deck.iter().any(|c|c.rarity==CardRarity::Basic&&c.has_tag(CardTag::Strike));
-                super::super::manager::RunManager::populate_tezcatara_options(&mut event,soup);
-            } else if id==EventId::Nonupeipe{
-                let allowed=self.enchantable_event_cards(seat,"Swift",None).len()>=4;
-                let p=self.roster.player_mut(seat).unwrap();
-                let missing=p.max_hp-p.hp;
-                p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
-                super::super::manager::RunManager::populate_nonupeipe_options(&mut event,allowed);
-            } else if id==EventId::Vakuu{
-                let p=self.roster.player_mut(seat).unwrap();
-                let missing=p.max_hp-p.hp;
-                p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
-            } else if id==EventId::Pael{
-                let removable=self.removable_event_cards(seat).len();
-                let p=self.roster.player_mut(seat).unwrap();
-                let missing=p.max_hp-p.hp;
-                p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
-                let pet=p.relics.iter().any(|r|matches!(r.id,RelicId::Byrdpip|RelicId::PaelsLegion))
-                    ||p.deck.iter().any(|c|c.id==CardId::ByrdonisEgg);
-                super::super::manager::RunManager::populate_pael_options(&mut event,&p.deck,removable,pet);
-            } else if id==EventId::Tanx {
-                let player=self.roster.player_mut(seat).unwrap();
-                let missing=player.max_hp-player.hp;
-                player.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
-                super::super::tanx::options(&mut event,&player.deck);
-            } else if id == EventId::EndlessConveyor {
-                self.resume_mp_conveyor(seat, &mut event);
-            }
-            // C# locked EventOptions have null actions. Preserve that by
-            // exposing only the choices the owner can actually take.
-            if id == EventId::SelfHelpBook {
-                let attack = self.enchantable_event_cards(seat, "Sharp", Some(CardType::Attack));
-                let skill = self.enchantable_event_cards(seat, "Nimble", Some(CardType::Skill));
-                let power = self.enchantable_event_cards(seat, "Swift", Some(CardType::Power));
-                if attack.is_empty() && skill.is_empty() && power.is_empty() {
-                    event.options.clear();
-                    event.options.push(EventOption::new("skip_book", "Skip", ""));
-                } else {
-                    for option in &mut event.options {
-                        option.enabled = match option.option_id.id {
-                            EventOptionId::SelfHelpBookInitialReadTheBack => !attack.is_empty(),
-                            EventOptionId::SelfHelpBookInitialReadPassage => !skill.is_empty(),
-                            EventOptionId::SelfHelpBookInitialReadEntireBook => !power.is_empty(),
-                            _ => option.enabled,
-                        };
-                    }
-                }
-            } else if id == EventId::GraveOfTheForgotten {
-                let confront = !self.enchantable_event_cards(seat, "SoulsPower", None).is_empty();
-                for option in &mut event.options {
-                    if option.option_id.is(EventOptionId::GraveOfTheForgottenInitialConfront) { option.enabled = confront; }
-                }
-            } else if id == EventId::WoodCarvings {
-                let snake = !self.enchantable_event_cards(seat, "Slither", None).is_empty();
-                for option in &mut event.options {
-                    if option.option_id.is(EventOptionId::WoodCarvingsInitialSnake) { option.enabled = snake; }
-                }
-            }
+            let initialized = self.initialize_seat_event(id, seat, &mut event);
             self.events[seat] = Some(event);
+            // EventModel.BeginEvent (0.114.0) finishes a seat's event after an initialization
+            // fault and rethrows; EventSynchronizer still begins the other seats' events.
+            if let Err(error) = initialized {
+                self.retire_event(seat);
+                fault.get_or_insert(error);
+            }
+        }
+        match fault {
+            Some(error) => {
+                self.end_event_if_done();
+                Err(error)
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn initialize_seat_event(&mut self, id: EventId, seat: usize, event: &mut EventState)
+        -> Result<(), &'static str> {
+        if id == EventId::WelcomeToWongos {
+            self.initialize_wongo_event(seat, event)?;
+        } else if id == EventId::ColorfulPhilosophers {
+            self.initialize_philosophers(seat, event);
+        } else if id == EventId::TheFutureOfPotions {
+            self.initialize_future_potions_event(seat, event)?;
+        } else if id == EventId::RelicTrader {
+            self.initialize_relic_trader_event(seat, event)?;
+        } else if id == EventId::RanwidTheElder {
+            let p = self.roster.player(seat).unwrap();
+            let potions: Vec<_> = p.potions.iter().enumerate()
+                .filter_map(|(i, p)| p.map(|_| i)).collect();
+            let relics: Vec<_> = p.relics.iter().enumerate()
+                .filter_map(|(i, r)| Self::tradable_relic(r).then_some(i)).collect();
+            event.ints[0] = if potions.is_empty() { -1 }
+                else { potions[event.rng.choice_index(potions.len())] as i32 };
+            event.ints[1] = if relics.is_empty() { -1 }
+                else { relics[event.rng.choice_index(relics.len())] as i32 };
+            event.options.replace([
+                EventOption { enabled: !potions.is_empty(),
+                    ..EventOption::new("potion", "Give a Potion", "Lose a potion, gain a relic") },
+                EventOption::new("gold", "Give 100 Gold", "Lose 100g, gain a relic"),
+                EventOption { enabled: !relics.is_empty(),
+                    ..EventOption::new("relic", "Give a Relic", "Lose a relic, gain 2 relics") },
+            ]);
+        } else if id == EventId::StoneOfAllTime {
+            self.initialize_stone_event(seat, event);
+        } else if id==EventId::Darv{
+            let p=self.roster.player_mut(seat).unwrap();
+            let missing=p.max_hp-p.hp;p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
+            super::super::manager::RunManager::populate_darv_options(event,p.character,
+                self.world.run.act_index as usize,true,&mut p.rngs.rewards)?;
+        } else if id==EventId::Orobas{
+            let p=self.roster.player_mut(seat).unwrap();
+            let missing=p.max_hp-p.hp;p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
+            super::super::manager::RunManager::populate_orobas_options(event,p.character,&p.deck,&p.relics);
+        } else if id==EventId::Tezcatara{
+            let p=self.roster.player_mut(seat).unwrap();
+            let missing=p.max_hp-p.hp;p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
+            let soup=p.deck.iter().any(|c|c.rarity==CardRarity::Basic&&c.has_tag(CardTag::Strike));
+            super::super::manager::RunManager::populate_tezcatara_options(event,soup);
+        } else if id==EventId::Nonupeipe{
+            let allowed=self.enchantable_event_cards(seat,"Swift",None).len()>=4;
+            let p=self.roster.player_mut(seat).unwrap();
+            let missing=p.max_hp-p.hp;
+            p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
+            super::super::manager::RunManager::populate_nonupeipe_options(event,allowed);
+        } else if id==EventId::Vakuu{
+            let p=self.roster.player_mut(seat).unwrap();
+            let missing=p.max_hp-p.hp;
+            p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
+        } else if id==EventId::Pael{
+            let removable=self.removable_event_cards(seat).len();
+            let p=self.roster.player_mut(seat).unwrap();
+            let missing=p.max_hp-p.hp;
+            p.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
+            let pet=super::super::events::content_0113::has_event_pet(&p.relics,&p.deck);
+            super::super::manager::RunManager::populate_pael_options(event,&p.deck,removable,pet);
+        } else if id==EventId::Tanx {
+            let player=self.roster.player_mut(seat).unwrap();
+            let missing=player.max_hp-player.hp;
+            player.hp+=if self.world.run.ascension>=2{missing*4/5}else{missing};
+            super::super::tanx::options(event,&player.deck);
+        } else if id == EventId::EndlessConveyor {
+            self.resume_mp_conveyor(seat, event);
+        }
+        // C# locked EventOptions have null actions. Preserve that by
+        // exposing only the choices the owner can actually take.
+        if id == EventId::SelfHelpBook {
+            let attack = self.enchantable_event_cards(seat, "Sharp", Some(CardType::Attack));
+            let skill = self.enchantable_event_cards(seat, "Nimble", Some(CardType::Skill));
+            let power = self.enchantable_event_cards(seat, "Swift", Some(CardType::Power));
+            if attack.is_empty() && skill.is_empty() && power.is_empty() {
+                event.options.clear();
+                event.options.push(EventOption::new("skip_book", "Skip", ""));
+            } else {
+                for option in &mut event.options {
+                    option.enabled = match option.option_id.id {
+                        EventOptionId::SelfHelpBookInitialReadTheBack => !attack.is_empty(),
+                        EventOptionId::SelfHelpBookInitialReadPassage => !skill.is_empty(),
+                        EventOptionId::SelfHelpBookInitialReadEntireBook => !power.is_empty(),
+                        _ => option.enabled,
+                    };
+                }
+            }
+        } else if id == EventId::GraveOfTheForgotten {
+            let confront = !self.enchantable_event_cards(seat, "SoulsPower", None).is_empty();
+            for option in &mut event.options {
+                if option.option_id.is(EventOptionId::GraveOfTheForgottenInitialConfront) { option.enabled = confront; }
+            }
+        } else if id == EventId::WoodCarvings {
+            let snake = !self.enchantable_event_cards(seat, "Slither", None).is_empty();
+            for option in &mut event.options {
+                if option.option_id.is(EventOptionId::WoodCarvingsInitialSnake) { option.enabled = snake; }
+            }
         }
         Ok(())
     }
@@ -948,9 +1020,50 @@ impl MpRun {
             .map(|option| option.option_id.legacy_id()).collect())
     }
 
-    pub(super) fn finish_event_seat(&mut self, seat: usize) {
-        self.events[seat] = None;
+    /// The seat's finished event as EventModel.SetEventFinished leaves it in the
+    /// EventRoom: its Rng, with no options, until the next room.
+    pub(crate) fn finished_event(&self, seat: usize) -> Option<&super::super::events::EventState> {
+        self.finished_events.get(seat).and_then(Option::as_ref)
+    }
+
+    /// Finishes the seat with the handler's own (taken) event instance.
+    pub(super) fn finish_event(&mut self, seat: usize, event: super::super::events::EventState) {
+        self.events[seat] = Some(event);
+        self.finish_event_seat(seat);
+    }
+
+    /// Marks the seat done and keeps its event without options (SetEventFinished).
+    pub(super) fn retire_event(&mut self, seat: usize) {
+        self.finished_events[seat] = self.events[seat].take().map(|mut event| {
+            event.options.clear();
+            event
+        });
         self.event_done[seat] = true;
+    }
+
+    /// Finishes the seat's event held in `events[seat]` (SetEventFinished).
+    pub(super) fn finish_event_seat(&mut self, seat: usize) {
+        self.retire_event(seat);
+        self.end_event_if_done();
+    }
+
+    /// EventModel.FinishAfterFault (0.114.0): the seat's event ends without
+    /// options, and the selections its faulted option was awaiting close.
+    pub(super) fn finish_faulted_event(&mut self, seat: usize,
+        event: Option<super::super::events::EventState>) {
+        self.event_card_modals[seat] = None;
+        self.event_potion_rewards[seat] = None;
+        self.event_card_reward_queues[seat].clear();
+        self.sphere_loot[seat].clear();
+        if self.phase != MpPhase::Event { return; }
+        if !self.event_done[seat] {
+            if self.events[seat].is_none() { self.events[seat] = event; }
+            self.retire_event(seat);
+        }
+        self.end_event_if_done();
+    }
+
+    fn end_event_if_done(&mut self) {
         if self.roster.players().iter().all(|p| p.hp <= 0) {
             self.phase = MpPhase::RunOver;
         } else if self.event_done.iter().all(|done| *done) {
@@ -981,6 +1094,9 @@ impl MpRun {
                 let Some(event)=self.events[seat].as_ref() else {return false};
                 self.roster.player(seat).unwrap().hp<=3+event.bridge.hold_ons
             },
+            EventOptionId::TrialRejectDoubleDown => true,
+            EventOptionId::TabletOfTruthInitialDecipher1 | EventOptionId::TabletOfTruthDecipherDecipherCountDecipher =>
+                self.events[seat].as_ref().is_some_and(|event| self.roster.players()[seat].max_hp <= event.ints[1]),
             _=>false,
         }
     }
@@ -1029,8 +1145,9 @@ impl MpRun {
                         let mut candidates: Vec<crate::card::KRef> = (0..run.deck.len())
                             .filter(|index| run.is_deck_card_upgradable(*index))
                             .map(|index| index as crate::card::KRef).collect();
+                        // FragrantMushroom.cs:31: StableShuffle on the owner's NonCombatGeneration.
                         crate::flow::dotnet_sort_cards(&mut candidates, &run.deck);
-                        event.rng.shuffle(&mut candidates);
+                        run.rngs.non_combat_generation.shuffle(&mut candidates);
                         for index in candidates.into_iter().take(2) { run.upgrade_deck_card(index as usize); }
                     }
                     self.carry_rest_context(seat, run);
@@ -1045,11 +1162,10 @@ impl MpRun {
                 let mut candidates: Vec<crate::card::KRef> = (0..run.deck.len())
                     .filter(|index| run.is_deck_card_upgradable(*index))
                     .map(|index| index as crate::card::KRef).collect();
+                // SandCastle.cs:24: StableShuffle on the owner's NonCombatGeneration.
                 crate::flow::dotnet_sort_cards(&mut candidates, &run.deck);
-                let mut rng = self.world.run.rngs.niche.clone();
-                rng.shuffle(&mut candidates);
+                run.rngs.non_combat_generation.shuffle(&mut candidates);
                 for index in candidates.into_iter().take(count) { run.upgrade_deck_card(index as usize); }
-                self.world.run.rngs.niche = rng;
                 self.carry_rest_context(seat, run);
             }
         }
@@ -1073,64 +1189,110 @@ impl MpRun {
         -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Event { return Err("not at event"); }
+        let event = self.events[seat].as_ref().ok_or("event already finished")?;
+        let option_id = event.options.iter().filter(|candidate| candidate.enabled)
+            .nth(option).ok_or("invalid event option")?.option_id;
+        if event.id == EventId::WelcomeToWongos && !option_id.is(EventOptionId::WelcomeToWongosInitialLeave)
+            && !self.saved_wongo_points[seat].is_some_and(|points| points >= 0) {
+            return Err("Wongo saved progress input missing");
+        }
+        if matches!(event.id, EventId::FieldOfManSizedHoles | EventId::Amalgamator | EventId::InfestedAutomaton)
+            && self.event_card_modals[seat].is_some() {
+            return Err("event card selector already open");
+        }
+        self.resolve_or_finish_event(seat, |next| next.resolve_event_option(net_id, seat, option_id))
+    }
+
+    /// EventSynchronizer.ChooseOrFinish (0.114.0): a fault inside the awaited option,
+    /// its selections included, finishes this seat's event, keeps the mutations made
+    /// before it, and rethrows.
+    fn resolve_or_finish_event(&mut self, seat: usize,
+        resolve: impl FnOnce(&mut Self) -> Result<(), &'static str>) -> Result<(), &'static str> {
         let mut next = self.clone();
-        let mut event = next.events[seat].take().ok_or("event already finished")?;
-        let enabled: Vec<_> = event.options.iter().filter(|candidate| candidate.enabled)
-            .map(|candidate| candidate.option_id).collect();
-        let option_id = *enabled.get(option).ok_or("invalid event option")?;
+        let result = resolve(&mut next);
+        if result.is_err() {
+            next.finish_faulted_event(seat, self.events[seat].clone());
+        }
+        *self = next;
+        result
+    }
+
+    fn resolve_event_option(&mut self, net_id: u64, seat: usize, option_id: EventOptionIdentity)
+        -> Result<(), &'static str> {
+        let next = self;
+        let mut event = next.events[seat].take().unwrap();
 
         match event.id {
+            id if super::super::events::content_0113::owns(id) => {
+                next.choose_content_0113(seat, event, option_id)?;
+                return Ok(());
+            }
+            EventId::RanwidTheElder => {
+                let count = match option_id.id {
+                    EventOptionId::RanwidTheElderInitialPotion => {
+                        next.roster.player_mut(seat).unwrap().potions[event.ints[0] as usize] = None;
+                        1
+                    }
+                    EventOptionId::RanwidTheElderInitialGold => {
+                        next.apply_event_effect(seat, EventEffect::LoseGold(crate::run::event_vars::ranwid_the_elder::GOLD), &mut event)?;
+                        1
+                    }
+                    EventOptionId::RanwidTheElderInitialRelic => {
+                        next.roster.player_mut(seat).unwrap().relics.remove(event.ints[1] as usize);
+                        2
+                    }
+                    _ => return Err("invalid Ranwid option"),
+                };
+                for _ in 0..count {
+                    let relic = next.pull_relic_with_event_rng(seat, &mut event);
+                    next.attach_event_relic(seat, relic)?;
+                }
+                next.finish_event(seat, event);
+                return Ok(());
+            }
+            EventId::Symbiote => {
+                next.choose_symbiote(seat, event, option_id)?;
+                return Ok(());
+            }
             EventId::WelcomeToWongos => {
                 next.choose_wongo_option(seat, event, option_id)?;
-                *self=next;
                 return Ok(());
             }
             EventId::ColorfulPhilosophers => {
                 next.offer_philosopher_rewards(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::TinkerTime => {
                 next.choose_tinker_time(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::Trial => {
                 next.choose_trial(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::BattlewornDummy => {
                 next.start_battleworn_dummy(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::Reflections => {
                 next.resolve_reflections(seat, &mut event, option_id)?;
-                next.finish_event_seat(seat);
-                *self = next;
+                next.finish_event(seat, event);
                 return Ok(());
             }
             EventId::DollRoom => {
                 next.choose_doll_room(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::SpiritGrafter => {
                 next.choose_spirit_grafter(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::TheLanternKey => {
                 next.events[seat] = Some(event);
                 next.choose_lantern_key(option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::FieldOfManSizedHoles | EventId::Amalgamator | EventId::InfestedAutomaton => {
-                if next.event_card_modals[seat].is_some() {
-                    return Err("event card selector already open");
-                }
                 let id = event.id;
                 next.events[seat] = Some(event);
                 match id {
@@ -1138,60 +1300,51 @@ impl MpRun {
                     EventId::Amalgamator => next.choose_amalgamator(net_id, seat, option_id)?,
                     _ => next.choose_infested_automaton(seat, option_id)?,
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::CrystalSphere => {
                 next.choose_crystal_sphere(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::PotionCourier => {
                 next.choose_potion_courier(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::RoundTeaParty => {
                 next.choose_round_tea_party(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::GraveOfTheForgotten if option_id.is(EventOptionId::GraveOfTheForgottenInitialConfront) => {
                 next.confront_forgotten_grave(seat, event)?;
-                *self = next;
                 return Ok(());
             }
             EventId::RelicTrader => {
                 next.choose_relic_trader_event(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::ZenWeaver if matches!(option_id.id,
                 EventOptionId::ZenWeaverInitialEmotionalAwareness |
                 EventOptionId::ZenWeaverInitialArachnidAcupuncture) => {
                 next.choose_zen_weaver(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::StoneOfAllTime => {
                 next.choose_stone_event(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::TheArchitect=>{
                 next.choose_architect(seat,event);
-                *self=next;
                 return Ok(());
             }
             EventId::Darv=>{
                 let index=event.options.iter().position(|o|o.option_id==option_id).ok_or("Darv option missing")?;
                 if event.ints[0]==1{
-                    if option_id.offer_index(EventOptionId::DarvPageNameRelicIdEntry)==Some(6){next.finish_event_seat(seat);}else{
+                    if option_id.offer_index(EventOptionId::DarvPageNameRelicIdEntry)==Some(6){next.finish_event(seat, event);}else{
                         let id=event.relics[index];next.attach_event_relic(seat,id)?;next.record_relic_seen(seat,id);
                         event.relics.remove(index);event.options.remove(index);
-                        if event.relics.is_empty(){next.finish_event_seat(seat);}else{next.events[seat]=Some(event);}
+                        if event.relics.is_empty(){next.finish_event(seat, event);}else{next.events[seat]=Some(event);}
                     }
-                    *self=next;return Ok(());
+                    return Ok(());
                 }
                 let id=event.relics[index];let obtained=next.attach_event_relic(seat,id)?;
                 next.record_relic_seen(seat,id);
@@ -1205,7 +1358,7 @@ impl MpRun {
                             let all=count==cards.len();next.events[seat]=Some(event);
                             next.begin_event_card_modal(seat,cards,count,count,false,action)?;
                             if all{next.select_event_cards(net_id,seat,&(0..count).collect::<Vec<_>>())?;}
-                            *self=next;return Ok(());
+                            return Ok(());
                         }
                     }
                     RelicId::PandorasBox=>{
@@ -1219,7 +1372,7 @@ impl MpRun {
                             event.relics.push(id);event.options.push(EventOption::new(option,id.name(),"Gain a relic"));
                         }
                         event.options.push(EventOption::new("skip_bell","Proceed","Skip remaining rewards"));
-                        next.events[seat]=Some(event);*self=next;return Ok(());
+                        next.events[seat]=Some(event);return Ok(());
                     }
                     RelicId::DustyTome=>{
                         let id=*event.cards.first().ok_or("Darv configured card missing")?;
@@ -1232,7 +1385,7 @@ impl MpRun {
                     }
                     _=>{}
                 }
-                next.finish_event_seat(seat);*self=next;return Ok(());
+                next.finish_event(seat, event);return Ok(());
             }
             EventId::Orobas=>{
                 let index=event.options.iter().position(|o|o.option_id==option_id).ok_or("Orobas option missing")?;
@@ -1245,7 +1398,7 @@ impl MpRun {
                             let all=cards.len()==1;next.events[seat]=Some(event);
                             next.begin_event_card_modal(seat,cards,1,1,false,EventCardAction::Enchant(crate::identity::EnchantmentId::Imbued,1))?;
                             if all{next.select_event_cards(net_id,seat,&[0])?;}
-                            *self=next;return Ok(());
+                            return Ok(());
                         }
                     }
                     RelicId::GlassEye=>{
@@ -1257,27 +1410,31 @@ impl MpRun {
                         next.events[seat]=Some(event);
                         next.event_card_reward_queues[seat]=bundles.into_iter().map(|cards|
                             super::PlayerRewards{cards,..Default::default()}).collect();
-                        *self=next;return Ok(());
+                        return Ok(());
                     }
                     RelicId::SeaGlass=>{
                         let character=super::super::manager::orobas::CHARACTERS[event.ints[0] as usize];
+                        next.roster.player_mut(seat).unwrap().relics[obtained].set_sea_glass_character(character);
                         let mut cards=Vec::new();
                         for rarity in [CardRarity::Common,CardRarity::Uncommon,CardRarity::Rare]{
                             cards.extend(next.orobas_cards(seat,character.into(),rarity,5,false)?);
                         }
                         next.events[seat]=Some(event);
                         next.begin_event_card_modal(seat,cards,0,15,true,EventCardAction::AddGenerated)?;
-                        *self=next;return Ok(());
+                        return Ok(());
                     }
                     RelicId::AlchemicalCoffer=>{
                         let character=next.roster.player(seat).unwrap().character;
                         let mut pool=super::super::potion_pools::cards(character).ok_or("Coffer potion pool")?;
+                        // AlchemicalCoffer.cs:22-28: CreateRandomPotionsOutOfCombat on the
+                        // owner's NonCombatGeneration, procured into the four new slots.
                         let p=next.roster.player_mut(seat).unwrap();
                         let slots=p.max_potion_slots;p.max_potion_slots+=4;p.potions.resize(p.max_potion_slots,None);
                         for i in 0..4{
-                            let rarity=super::super::shop::roll_potion_rarity(&mut next.world.run.rngs.combat_potion_generation);
+                            let rarity=super::super::shop::roll_potion_rarity(&mut p.rngs.non_combat_generation);
                             let options:Vec<_>=pool.iter().copied().filter(|id|POTION_INFO[id.index()].rarity==rarity).collect();
-                            let potion=options[next.world.run.rngs.combat_potion_generation.choice_index(options.len())];
+                            if options.is_empty(){return Err("AlchemicalCoffer potion rarity empty");}
+                            let potion=options[p.rngs.non_combat_generation.choice_index(options.len())];
                             pool.retain(|id|*id!=potion);
                             if !p.relics.iter().any(|r|r.id==RelicId::Sozu){p.potions[slots+i]=Some(potion);}
                         }
@@ -1307,20 +1464,20 @@ impl MpRun {
                     }
                     _=>{}
                 }
-                next.finish_event_seat(seat);*self=next;return Ok(());
+                next.finish_event(seat, event);return Ok(());
             }
             EventId::Tezcatara=>{
                 let index=event.options.iter().position(|o|o.option_id==option_id).ok_or("Tezcatara option missing")?;
                 if event.ints[0]==1{
-                    if option_id.offer_index(EventOptionId::TezcataraPageNameRelicIdEntry)==Some(8){next.finish_event_seat(seat);}else{
+                    if option_id.offer_index(EventOptionId::TezcataraPageNameRelicIdEntry)==Some(8){next.finish_event(seat, event);}else{
                         let id=event.relics[index];
                         let obtained=next.attach_event_relic(seat,id)?;
                         next.roster.player_mut(seat).unwrap().relics[obtained].is_wax=true;
                         next.record_relic_seen(seat,id);
                         event.relics.remove(index);event.options.remove(index);
-                        if event.relics.is_empty(){next.finish_event_seat(seat);}else{next.events[seat]=Some(event);}
+                        if event.relics.is_empty(){next.finish_event(seat, event);}else{next.events[seat]=Some(event);}
                     }
-                    *self=next;return Ok(());
+                    return Ok(());
                 }
                 let id=event.relics[index];
                 let obtained=next.attach_event_relic(seat,id)?;next.record_relic_seen(seat,id);
@@ -1344,7 +1501,7 @@ impl MpRun {
                             let all=count==cards.len();next.events[seat]=Some(event);
                             next.begin_event_card_modal(seat,cards,count,count,false,action)?;
                             if all{next.select_event_cards(net_id,seat,&(0..count).collect::<Vec<_>>())?;}
-                            *self=next;return Ok(());
+                            return Ok(());
                         }
                     }
                     RelicId::ToyBox=>{
@@ -1355,16 +1512,17 @@ impl MpRun {
                             event.options.push(super::super::events::EventOption::new(option,id.name(),"Gain a wax relic"));
                         }
                         event.options.push(super::super::events::EventOption::new("skip_wax","Proceed","Skip remaining rewards"));
-                        next.events[seat]=Some(event);*self=next;return Ok(());
+                        next.events[seat]=Some(event);return Ok(());
                     }
                     RelicId::GoldenCompass=>next.tezcatara_golden_map(seat,obtained)?,
                     _=>{}
                 }
-                next.finish_event_seat(seat);*self=next;return Ok(());
+                next.finish_event(seat, event);return Ok(());
             }
             EventId::Nonupeipe=>{
                 // Nonupeipe.cs OptionPool and the selected relic's AfterObtained;
-                // BeautifulBracelet consumes shared Niche, FurCoat a private RNG.
+                // BeautifulBracelet.cs:33 TakeRandom (UnstableShuffle) on the owner's
+                // NonCombatGeneration (0.113.0); FurCoat a private RNG.
                 let index=event.options.iter().position(|o|o.option_id==option_id).ok_or("Nonupeipe option missing")?;
                 let id=event.relics[index];
                 let coords=if id==RelicId::FurCoat{
@@ -1383,7 +1541,7 @@ impl MpRun {
                     RelicId::SignetRing=>next.apply_event_effect(seat,EventEffect::GainGold(888),&mut event)?,
                     RelicId::BeautifulBracelet=>{
                         let mut ids:Vec<_>=next.enchantable_event_cards(seat,"Swift",None).iter().map(|c|c.instance_id).collect();
-                        next.world.run.rngs.niche.shuffle(&mut ids);
+                        next.roster.player_mut(seat).unwrap().rngs.non_combat_generation.shuffle(&mut ids);
                         for id in ids.into_iter().take(4){
                             let c=next.roster.player_mut(seat).unwrap().deck.iter_mut().find(|c|c.instance_id==id).unwrap();
                             if !crate::card::enchant::apply_static_enchantment(c,"Swift",2){return Err("Beautiful Bracelet enchantment capacity");}
@@ -1391,11 +1549,12 @@ impl MpRun {
                     }
                     _=>{}
                 }
-                next.finish_event_seat(seat);*self=next;return Ok(());
+                next.finish_event(seat, event);return Ok(());
             }
             EventId::Vakuu=>{
                 // Models/Relics/{BloodSoakedRose,SereTalon,DistinguishedCape,
-                // PreservedFog}.cs AfterObtained. Niche is the shared run stream.
+                // PreservedFog}.cs AfterObtained; Distinguished Cape draws its curses
+                // on the owner's NonCombatGeneration (0.113.0).
                 let index=event.options.iter().position(|o|o.option_id==option_id).ok_or("Vakuu option missing")?;
                 let id=event.relics[index];
                 next.attach_event_relic(seat,id)?;next.record_relic_seen(seat,id);
@@ -1414,7 +1573,7 @@ impl MpRun {
                             .filter(|&id|crate::tables::card_info(id,false).is_some_and(|c|c.gen_modifiers)).collect();
                         curses.sort_by_key(|id|id.name());
                         for _ in 0..2{
-                            let index=next.world.run.rngs.niche.choice_index(curses.len());
+                            let index=next.roster.player_mut(seat).unwrap().rngs.non_combat_generation.choice_index(curses.len());
                             next.add_event_card(seat,curses.remove(index))?;
                         }
                         for _ in 0..3{next.add_event_card(seat,CardId::Apparition)?;}
@@ -1426,20 +1585,20 @@ impl MpRun {
                             next.events[seat]=Some(event);
                             next.begin_event_card_modal(seat,cards,count,count,false,EventCardAction::RemoveAndAdd(CardId::Folly))?;
                             if all{next.select_event_cards(net_id,seat,&(0..count).collect::<Vec<_>>())?;}
-                            *self=next;return Ok(());
+                            return Ok(());
                         }
                     }
                     _=>{}
                 }
-                next.finish_event_seat(seat);
-                *self=next;return Ok(());
+                next.finish_event(seat, event);
+                return Ok(());
             }
             EventId::Pael=>{
                 let index=event.options.iter().position(|o|o.option_id==option_id).ok_or("Pael option missing")?;
                 let id=event.relics[index];
                 next.attach_event_relic(seat,id)?;next.record_relic_seen(seat,id);
                 match id {
-                    RelicId::PaelsHorn=>{for _ in 0..2{next.add_event_card(seat,CardId::Relax)?;}next.finish_event_seat(seat);}
+                    RelicId::PaelsHorn=>{for _ in 0..2{next.add_event_card(seat,CardId::Relax)?;}next.finish_event(seat, event);}
                     RelicId::PaelsClaw=>{
                         let ids:Vec<_>=next.enchantable_event_cards(seat,"Goopy",None).iter().map(|c|c.instance_id).collect();
                         for c in &mut next.roster.player_mut(seat).unwrap().deck{
@@ -1447,7 +1606,7 @@ impl MpRun {
                                 return Err("PaelsClaw enchantment capacity exceeded");
                             }
                         }
-                        next.finish_event_seat(seat);
+                        next.finish_event(seat, event);
                     }
                     RelicId::PaelsGrowth|RelicId::PaelsTooth=>{
                         let (cards,action,count)=if id==RelicId::PaelsGrowth{
@@ -1461,7 +1620,7 @@ impl MpRun {
                         };
                         if count==0{
                             if id==RelicId::PaelsTooth{next.roster.player_mut(seat).unwrap().relics.last_mut().unwrap().enabled=false;}
-                            next.finish_event_seat(seat);
+                            next.finish_event(seat, event);
                         }else{
                             let all=cards.len()<=count;
                             next.events[seat]=Some(event);
@@ -1472,31 +1631,31 @@ impl MpRun {
                             }
                         }
                     }
-                    _=>next.finish_event_seat(seat),
+                    _=>next.finish_event(seat, event),
                 }
-                *self=next;return Ok(());
+                return Ok(());
             }
             EventId::Tanx=>{
                 let index=event.options.iter().position(|o|o.option_id==option_id).ok_or("Tanx option missing")?;
                 let id=event.relics[index];next.attach_event_relic(seat,id)?;next.record_relic_seen(seat,id);
                 match id {
-                    RelicId::TanxsWhistle=>{next.add_event_card(seat,CardId::Whistle)?;next.finish_event_seat(seat);}
+                    RelicId::TanxsWhistle=>{next.add_event_card(seat,CardId::Whistle)?;next.finish_event(seat, event);}
                     RelicId::Claws=>{
                         let cards=next.transformable_event_cards(seat);let max=cards.len().min(6);
-                        if max==0{next.finish_event_seat(seat);}else{
+                        if max==0{next.finish_event(seat, event);}else{
                             next.events[seat]=Some(event);next.begin_event_card_modal(seat,cards,0,max,true,EventCardAction::TransformMaul)?;
                         }
                     }
                     RelicId::TriBoomerang=>{
                         let cards=next.enchantable_event_cards(seat,"Instinct",None);let count=cards.len().min(3);
-                        if count==0{next.finish_event_seat(seat);}else{
+                        if count==0{next.finish_event(seat, event);}else{
                             next.events[seat]=Some(event);
                             next.begin_event_card_modal(seat,cards,count,count,false,EventCardAction::Enchant(crate::identity::EnchantmentId::Instinct,1))?;
                         }
                     }
-                    _=>next.finish_event_seat(seat),
+                    _=>next.finish_event(seat, event),
                 }
-                *self=next;return Ok(());
+                return Ok(());
             }
             EventId::WhisperingHollow => {
                 if option_id.is(EventOptionId::WhisperingHollowInitialGold) {
@@ -1505,64 +1664,59 @@ impl MpRun {
                 } else {
                     let cards=next.transformable_event_cards(seat);
                     if cards.is_empty() {
-                        next.apply_event_effect(seat,EventEffect::LoseHp(9),&mut event)?;
-                        next.finish_event_seat(seat);
+                        next.apply_event_effect(seat,EventEffect::LoseHp(crate::run::event_vars::whispering_hollow::HP_LOSS),&mut event)?;
+                        next.finish_event(seat, event);
                     } else {
                         next.events[seat]=Some(event);
                         next.begin_event_card_modal(seat,cards,1,1,false,EventCardAction::TransformAndHollow)?;
                     }
                 }
-                *self=next;return Ok(());
+                return Ok(());
             }
             EventId::TheFutureOfPotions => {
                 next.trade_future_potion(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::EndlessConveyor => {
                 next.choose_mp_conveyor(seat, event, option_id)?;
-                *self = next;
                 return Ok(());
             }
             EventId::JungleMazeAdventure => {
                 if option_id.is(EventOptionId::JungleMazeAdventureInitialSoloQuest) {
                     let mut fx = [0, 1, 2];
                     event.rng.shuffle(&mut fx);
-                    next.apply_event_effect(seat, EventEffect::LoseHp(18), &mut event)?;
+                    next.apply_event_effect(seat, EventEffect::LoseHp(crate::run::event_vars::jungle_maze_adventure::SOLO_HP), &mut event)?;
                     if next.roster.player(seat).unwrap().hp > 0 {
                         next.apply_event_effect(seat, EventEffect::GainGold(event.ints[0]), &mut event)?;
                     }
                 } else {
                     next.apply_event_effect(seat, EventEffect::GainGold(event.ints[1]), &mut event)?;
                 }
-                next.finish_event_seat(seat);
-                *self = next;
+                next.finish_event(seat, event);
                 return Ok(());
             }
             EventId::SapphireSeed => {
                 let (cards, action) = if option_id.is(EventOptionId::SapphireSeedInitialEat) {
-                    next.apply_event_effect(seat, EventEffect::Heal(9), &mut event)?;
+                    next.apply_event_effect(seat, EventEffect::Heal(crate::run::event_vars::sapphire_seed::HEAL), &mut event)?;
                     (next.upgradable_event_cards(seat), EventCardAction::Upgrade)
                 } else {
                     (next.enchantable_event_cards(seat, "Sown", None), EventCardAction::Enchant(crate::identity::EnchantmentId::Sown, 1))
                 };
                 if cards.is_empty() {
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 } else {
                     next.events[seat] = Some(event);
                     next.begin_event_card_modal(seat, cards, 1, 1, false, action)?;
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::TabletOfTruth => {
                 if option_id.is(EventOptionId::TabletOfTruthInitialSmash)
                     || option_id.is(EventOptionId::TabletOfTruthDecipherGiveUp) {
                     if option_id.is(EventOptionId::TabletOfTruthInitialSmash) {
-                        next.apply_event_effect(seat, EventEffect::Heal(20), &mut event)?;
+                        next.apply_event_effect(seat, EventEffect::Heal(crate::run::event_vars::tablet_of_truth::SMASH_HP_GAIN), &mut event)?;
                     }
-                    next.finish_event_seat(seat);
-                    *self = next;
+                    next.finish_event(seat, event);
                     return Ok(());
                 }
                 let cost = event.ints[1];
@@ -1571,8 +1725,7 @@ impl MpRun {
                     let p = next.roster.player_mut(seat).unwrap();
                     p.max_hp = 1;
                     p.hp = 0;
-                    next.finish_event_seat(seat);
-                    *self = next;
+                    next.finish_event(seat, event);
                     return Ok(());
                 }
                 next.apply_event_effect(seat, EventEffect::LoseMaxHp(cost), &mut event)?;
@@ -1591,7 +1744,7 @@ impl MpRun {
                 next.carry_rest_context(seat, owner_run);
                 event.ints[0] += 1;
                 if event.ints[0] == 5 {
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 } else {
                     event.ints[1] = match event.ints[0] {
                         1 => 6, 2 => 12, 3 => 24,
@@ -1601,17 +1754,16 @@ impl MpRun {
                     event.options.clear();
                     event.options.set_page(crate::identity::EventPageId::TabletOfTruthDecipherDecipherCount,
                         super::super::EventParameter::Counter(event.ints[0]));
-                    event.options.push(EventOption::new("decipher", "Decipher", ""));
+                    event.options.push(EventOption::new("decipher", "Decipher", "")
+                        .with_dynamic_description(super::super::events::EventDescription::TabletDecipherCost(event.ints[1])));
                     event.options.push(EventOption::new("give_up", "Give Up", ""));
                     next.events[seat] = Some(event);
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::SelfHelpBook => {
                 if option_id.is(EventOptionId::SelfHelpBookInitialNoOptions) {
-                    next.finish_event_seat(seat);
-                    *self = next;
+                    next.finish_event(seat, event);
                     return Ok(());
                 }
                 let (ty, enchantment) = match option_id.id {
@@ -1622,36 +1774,35 @@ impl MpRun {
                 };
                 let cards = next.enchantable_event_cards(seat, enchantment, Some(ty));
                 if cards.is_empty() {
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 } else {
                     next.events[seat] = Some(event);
                     next.begin_event_card_modal(seat, cards, 1, 1, false,
-                        EventCardAction::Enchant(crate::identity::EnchantmentId::from_name(enchantment).expect("book enchantment"), 2))?;
+                        EventCardAction::Enchant(crate::identity::EnchantmentId::from_name(enchantment).expect("book enchantment"),
+                            crate::run::event_vars::self_help_book::ENCHANTMENT_AMOUNT))?;
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::BrainLeech => {
                 let character = next.roster.player(seat).unwrap().character;
                 let rip = option_id.is(EventOptionId::BrainLeechInitialRip);
                 let pool = if rip {
-                    next.apply_event_effect(seat, EventEffect::LoseHp(5), &mut event)?;
+                    next.apply_event_effect(seat, EventEffect::LoseHp(crate::run::event_vars::brain_leech::RIP_HP_LOSS), &mut event)?;
                     if next.roster.player(seat).unwrap().hp <= 0 {
-                        next.finish_event_seat(seat);
-                        *self = next;
+                        next.finish_event(seat, event);
                         return Ok(());
                     }
                     super::super::card_pools::cards(CardPool::Colorless, true)?
                 } else {
                     super::super::card_pools::cards(character.into(), true)?
                 };
-                let count = if rip { 3 } else { 5 };
+                use crate::run::event_vars::brain_leech as b;
+                let count = if rip { b::RIP_CARD_CHOICES } else { b::FROM_CARD_CHOICE_COUNT };
                 // BrainLeech uses ForNonCombatWithDefaultOdds: NoUpgradeRoll.
                 let cards = next.make_other_regular_reward_cards_with_upgrade_roll(seat, &pool, count, true, false)?;
                 next.events[seat] = Some(event);
                 next.begin_event_card_modal(seat, cards, 1, 1, rip,
                     EventCardAction::AddGenerated)?;
-                *self = next;
                 return Ok(());
             }
             EventId::LuminousChoir => {
@@ -1660,7 +1811,7 @@ impl MpRun {
                     let count = cards.len().min(2);
                     if count == 0 {
                         next.add_event_card(seat, CardId::SporeMind)?;
-                        next.finish_event_seat(seat);
+                        next.finish_event(seat, event);
                     } else {
                         next.events[seat] = Some(event);
                         next.begin_event_card_modal(seat, cards, count, count, false,
@@ -1668,11 +1819,35 @@ impl MpRun {
                     }
                 } else {
                     next.apply_event_effect(seat, EventEffect::LoseGold(event.ints[0]), &mut event)?;
-                    let relic = next.pull_event_relic_from_front(seat)?;
+                    let relic = next.pull_relic_with_event_rng(seat, &mut event);
                     next.attach_event_relic(seat, relic)?;
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 }
-                *self = next;
+                return Ok(());
+            }
+            // WarHistorianRepy.cs: in multiplayer every owner removes all of
+            // its Lantern Keys and there is no second unlock.
+            EventId::WarHistorianRepy => {
+                next.roster.player_mut(seat).unwrap().retain_deck_cards(|card| card.id != CardId::LanternKey);
+                if option_id.is(EventOptionId::WarHistorianRepyInitialUnlockCage) {
+                    next.attach_event_relic(seat, RelicId::HistoryCourse)?;
+                } else {
+                    // UnlockChest: OfferCustom [PotionReward, PotionReward, RelicReward, RelicReward].
+                    let mut chest = super::rewards::PlayerRewards::default();
+                    for _ in 0..2 {
+                        let potion = super::rewards::generate_potions(next.roster.player_mut(seat).unwrap(), 1)?
+                            .into_iter().next().ok_or("Repy potion reward missing")?;
+                        chest.extra_potions.push(Some(potion));
+                    }
+                    for _ in 0..2 {
+                        chest.extra_relics.push(Some(next.pull_event_relic_from_front(seat)?));
+                    }
+                    let seats = next.roster.players().len();
+                    next.rewards.get_or_insert_with(|| vec![super::rewards::PlayerRewards {
+                        completed: true, ..Default::default() }; seats])[seat] = chest;
+                }
+                next.finish_event(seat, event);
+                if next.phase == MpPhase::Map && next.rewards.is_some() { next.phase = MpPhase::Rewards; }
                 return Ok(());
             }
             EventId::PunchOff => {
@@ -1707,15 +1882,20 @@ impl MpRun {
                     }
                     _ => return Err("invalid Punch Off option"),
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::ThisOrThat if option_id.is(EventOptionId::ThisOrThatInitialOrnate) => {
-                let relic = next.pull_event_relic_from_front(seat)?;
+                let relic = next.pull_relic_with_event_rng(seat, &mut event);
                 next.attach_event_relic(seat, relic)?;
                 next.add_event_card(seat, CardId::Clumsy)?;
-                next.finish_event_seat(seat);
-                *self = next;
+                next.finish_event(seat, event);
+                return Ok(());
+            }
+            EventId::UnrestSite if option_id.is(EventOptionId::UnrestSiteInitialKill) => {
+                next.apply_event_effect(seat, EventEffect::LoseMaxHp(crate::run::event_vars::unrest_site::MAX_HP_LOSS), &mut event)?;
+                let relic = next.pull_relic_with_event_rng(seat, &mut event);
+                next.attach_event_relic(seat, relic)?;
+                next.finish_event(seat, event);
                 return Ok(());
             }
             EventId::AromaOfChaos => {
@@ -1725,89 +1905,91 @@ impl MpRun {
                     (next.upgradable_event_cards(seat), EventCardAction::Upgrade)
                 };
                 if cards.is_empty() {
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 } else {
                     next.events[seat] = Some(event);
                     next.begin_event_card_modal(seat, cards, 1, 1, false, action)?;
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::DoorsOfLightAndDark => {
                 if option_id.is(EventOptionId::DoorsOfLightAndDarkInitialLight) {
-                    next.upgrade_random_event_cards(seat, &mut event, 2);
-                    next.finish_event_seat(seat);
+                    let cards = next.upgradable_event_cards(seat);
+                    if cards.is_empty() {
+                        next.finish_event(seat, event);
+                    } else {
+                        next.events[seat] = Some(event);
+                        next.begin_event_card_modal(seat, cards, 1, 1, false, EventCardAction::Upgrade)?;
+                    }
                 } else {
                     let cards = next.removable_event_cards(seat);
                     if cards.is_empty() {
-                        next.finish_event_seat(seat);
+                        next.finish_event(seat, event);
                     } else {
                         next.events[seat] = Some(event);
                         next.begin_event_card_modal(seat, cards, 1, 1, false, EventCardAction::Remove)?;
                     }
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::DrowningBeacon if option_id.is(EventOptionId::DrowningBeaconInitialBottle) => {
                 next.events[seat] = Some(event);
                 next.begin_event_potion_reward(seat, PotionId::Glowwaterpotion)?;
-                *self = next;
                 return Ok(());
             }
             EventId::MorphicGrove if option_id.is(EventOptionId::MorphicGroveInitialGroup) => {
                 next.roster.player_mut(seat).unwrap().gold = 0;
                 let cards = next.transformable_event_cards(seat);
                 if cards.is_empty() {
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 } else {
                     let count = cards.len().min(2);
                     next.events[seat] = Some(event);
                     next.begin_event_card_modal(seat, cards, count, count, false, EventCardAction::Transform)?;
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::SpiralingWhirlpool if option_id.is(EventOptionId::SpiralingWhirlpoolInitialObserve) => {
                 let cards = next.enchantable_event_cards(seat, "Spiral", None);
                 if cards.is_empty() {
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 } else {
                     next.events[seat] = Some(event);
                     next.begin_event_card_modal(seat, cards, 1, 1, false,
                         EventCardAction::Enchant(crate::identity::EnchantmentId::Spiral, 1))?;
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::WaterloggedScriptorium if matches!(option_id.id,
                 EventOptionId::WaterloggedScriptoriumInitialTentacleQuill |
                 EventOptionId::WaterloggedScriptoriumInitialPricklySponge) => {
-                let (cost, wanted) = if option_id.is(EventOptionId::WaterloggedScriptoriumInitialTentacleQuill) { (55, 1) } else { (99, 2) };
+                use crate::run::event_vars::waterlogged_scriptorium as w;
+                let (cost, wanted) = if option_id.is(EventOptionId::WaterloggedScriptoriumInitialTentacleQuill) { (w::GOLD, 1) }
+                    else { (w::PRICKLY_SPONGE_GOLD, w::CARDS) };
                 next.apply_event_effect(seat, EventEffect::LoseGold(cost), &mut event)?;
                 let cards = next.enchantable_event_cards(seat, "Steady", None);
                 let count = wanted.min(cards.len());
                 if count == 0 {
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 } else {
                     next.events[seat] = Some(event);
                     next.begin_event_card_modal(seat, cards, count, count, false,
                         EventCardAction::Enchant(crate::identity::EnchantmentId::Steady, 1))?;
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::Wellspring if option_id.is(EventOptionId::WellspringInitialBathe) => {
+                // RemoveAndAdd adds exactly one card: Wellspring's BatheCurses.
+                const _: () = assert!(crate::run::event_vars::wellspring::BATHE_CURSES == 1);
                 let cards = next.removable_event_cards(seat);
                 if cards.is_empty() {
                     next.add_event_card(seat, CardId::Guilty)?;
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 } else {
                     next.events[seat] = Some(event);
                     next.begin_event_card_modal(seat, cards, 1, 1, false,
                         EventCardAction::RemoveAndAdd(CardId::Guilty))?;
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::Wellspring if option_id.is(EventOptionId::WellspringInitialBottle) => {
@@ -1817,7 +1999,6 @@ impl MpRun {
                 let index = next.roster.player_mut(seat).unwrap().rngs.rewards.choice_index(pool.len());
                 next.events[seat] = Some(event);
                 next.begin_event_potion_reward(seat, pool[index])?;
-                *self = next;
                 return Ok(());
             }
             EventId::WoodCarvings => {
@@ -1831,12 +2012,11 @@ impl MpRun {
                     _ => return Err("invalid Wood Carvings option"),
                 };
                 if cards.is_empty() {
-                    next.finish_event_seat(seat);
+                    next.finish_event(seat, event);
                 } else {
                     next.events[seat] = Some(event);
                     next.begin_event_card_modal(seat, cards, 1, 1, false, action)?;
                 }
-                *self = next;
                 return Ok(());
             }
             EventId::DenseVegetation if option_id.is(EventOptionId::DenseVegetationRestFight) => {
@@ -1851,7 +2031,6 @@ impl MpRun {
                 next.world.current_room = Some(encounter.name());
                 next.world.run.room_type = crate::tables::RoomType::Monster;
                 next.phase = MpPhase::Combat;
-                *self = next;
                 return Ok(());
             }
             _ => {}
@@ -1864,13 +2043,71 @@ impl MpRun {
             next.apply_event_effect(seat, effect, &mut event)?;
         }
         if next.roster.player(seat).unwrap().hp <= 0 || resolution.finished {
-            next.finish_event_seat(seat);
+            next.finish_event(seat, event);
         } else {
             event.refresh_public_page(next.roster.player(seat).unwrap().hp);
             event.options.replace(resolution.next_options);
             next.events[seat] = Some(event);
         }
-        *self = next;
+        Ok(())
+    }
+
+    fn choose_content_0113(&mut self, seat: usize, mut event: EventState,
+        option: EventOptionIdentity) -> Result<(), &'static str> {
+        use super::super::events::content_0113::{self, Outcome};
+        let gold = self.roster.player(seat).unwrap().gold;
+        match content_0113::choose(&mut event, option, gold)? {
+            Outcome::Continue => { self.events[seat] = Some(event); return Ok(()); }
+            Outcome::Effects(effects) => for effect in effects {
+                self.apply_event_effect(seat, effect, &mut event)?;
+            },
+            Outcome::WaterfallRelic => {
+                let relic = self.pull_relic_with_event_rng(seat, &mut event);
+                self.attach_event_relic(seat, relic)?;
+                for _ in 0..crate::run::event_vars::waterfall_of_obvious_secrets::BEAT_UP_CURSE_COUNT {
+                    self.add_event_card(seat, CardId::Guilty)?;
+                }
+            }
+            Outcome::WaterfallRare => {
+                self.apply_event_effect(seat, EventEffect::LoseGold(crate::run::event_vars::waterfall_of_obvious_secrets::NEGOTIATE_COST), &mut event)?;
+                let character = self.roster.player(seat).unwrap().character;
+                let cards = self.uniform_event_cards(seat, character.into(), CardRarity::Rare,
+                    1, true, false, false)?;
+                for card in cards { super::cards::add(&mut self.roster, &mut self.world.run, seat, card)?; }
+            }
+            Outcome::MuseumTake(relic) => {
+                // MuseumOfTorture.TakeRelic: obtain the retained offer, then one
+                // owner NonCombatGeneration draw from the Id-sorted modifier curses.
+                self.attach_event_relic(seat, relic)?;
+                let pool = super::super::card_pools::cards(CardPool::Curse, true)?;
+                let curse = content_0113::museum_curse(pool,
+                    &mut self.roster.player_mut(seat).unwrap().rngs.non_combat_generation)?;
+                self.add_event_card(seat, curse)?;
+            }
+            Outcome::Wuppy(max_hp) => {
+                if max_hp == 60 {
+                    self.add_event_card(seat, CardId::Injury)?;
+                } else {
+                    let loss = content_0113::wuppy_hp_loss(self.roster.player(seat).unwrap().hp);
+                    self.apply_event_effect(seat, EventEffect::LoseHp(loss), &mut event)?;
+                }
+                let id = RelicId::from_name("WUPPY").ok_or("0.113 Wuppy declaration pending")?;
+                let index = self.attach_event_relic(seat, id)?;
+                let relic = &mut self.roster.player_mut(seat).unwrap().relics[index];
+                relic.counter = max_hp;
+                relic.counter2 = max_hp;
+                relic.flag2 = true;
+            }
+            Outcome::Potion => {
+                let p = self.roster.player_mut(seat).unwrap();
+                let pool = super::super::potion_pools::cards(p.character).ok_or("Wuppy potion pool missing")?;
+                let potion = pool[p.rngs.rewards.choice_index(pool.len())];
+                self.events[seat] = Some(event);
+                self.begin_event_potion_reward(seat, potion)?;
+                return Ok(());
+            }
+        }
+        self.finish_event(seat, event);
         Ok(())
     }
 
@@ -1971,13 +2208,11 @@ impl MpRun {
         if self.phase != MpPhase::Event || self.world.current_room != Some("WHISPERING_HOLLOW") {
             return Err("not at Whispering Hollow");
         }
-        let rewards = self.event_potion_rewards[seat].as_ref()
-            .ok_or("Whispering Hollow rewards missing")?;
-        if rewards.iter().any(Option::is_some) { return Err("Whispering Hollow rewards remain"); }
+        // NRewardsScreen proceed is enabled while rewards remain; they are forfeited.
+        self.event_potion_rewards[seat].as_ref().ok_or("Whispering Hollow rewards missing")?;
         let mut next = self.clone();
         next.event_potion_rewards[seat] = None;
-        next.events[seat] = None;
-        next.event_done[seat] = true;
+        next.retire_event(seat);
         if next.event_done.iter().all(|done| *done) { next.finish_noncombat(); }
         *self = next;
         Ok(())
@@ -2016,18 +2251,24 @@ impl MpRun {
         if self.phase != MpPhase::Event || self.world.current_room != Some("SLIPPERY_BRIDGE") {
             return Err("not at Slippery Bridge");
         }
-        let mut next = self.clone();
-        let mut event = next.events[seat].take().ok_or("event already finished")?;
-        let option = event.options.get(option).ok_or("invalid event option")?.option_id;
-        let mut run = next.rest_context(seat);
-        run.potions = next.roster.player(seat).unwrap().potions.clone();
-        let finished = slippery_bridge::choose_bridge(&mut run, &mut event, option, next.roster.players().len() > 1)?;
-        next.carry_rest_context(seat, run);
-        next.event_done[seat] = finished;
-        if !finished { next.events[seat] = Some(event); }
-        if next.roster.players().iter().all(|p| p.hp <= 0) { next.phase = MpPhase::RunOver; }
-        else if next.event_done.iter().all(|done| *done) { next.finish_noncombat(); }
-        *self = next;
+        let option = self.events[seat].as_ref().ok_or("event already finished")?
+            .options.get(option).ok_or("invalid event option")?.option_id;
+        self.resolve_or_finish_event(seat, |next| next.resolve_bridge_option(seat, option))
+    }
+
+    fn resolve_bridge_option(&mut self, seat: usize, option: EventOptionIdentity)
+        -> Result<(), &'static str> {
+        let mut event = self.events[seat].take().unwrap();
+        let mut run = self.rest_context(seat);
+        run.potions = self.roster.player(seat).unwrap().potions.clone();
+        let finished = slippery_bridge::choose_bridge(&mut run, &mut event, option, self.roster.players().len() > 1);
+        // SlipperyBridge.HoldOn damages before rerolling, so a reroll fault keeps the damage.
+        self.carry_rest_context(seat, run);
+        let finished = finished?;
+        self.event_done[seat] = finished;
+        if !finished { self.events[seat] = Some(event); }
+        if self.roster.players().iter().all(|p| p.hp <= 0) { self.phase = MpPhase::RunOver; }
+        else if self.event_done.iter().all(|done| *done) { self.finish_noncombat(); }
         Ok(())
     }
 }
@@ -2035,8 +2276,41 @@ impl MpRun {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn event_potion_lock_tracks_each_owners_original_finish_callback() {
-        for id in [crate::identity::EventId::TheFutureOfPotions,crate::identity::EventId::StoneOfAllTime] {
+    fn initialization_fault_finishes_only_the_affected_seat() {
+        let mut run = event_party(EventId::DrowningBeacon);
+        let id = EventId::TheFutureOfPotions;
+        run.world.current_room = Some(id.name());
+        run.roster.player_mut(0).unwrap().potions.fill(None);
+        run.roster.player_mut(1).unwrap().potions.fill(Some(PotionId::Firepotion));
+        assert!(run.begin_generic_event(id).is_err());
+        assert_eq!(run.phase, MpPhase::Event);
+        assert_eq!(run.event_done, vec![true, false]);
+        assert!(run.events[0].is_none() && run.events[1].is_some());
+    }
+
+    #[test]
+    fn specialized_option_fault_finishes_only_the_affected_seat() {
+        let mut run = event_party(EventId::DrowningBeacon);
+        let id = EventId::TheFutureOfPotions;
+        run.world.current_room = Some(id.name());
+        for seat in 0..2 {
+            run.roster.player_mut(seat).unwrap().potions.fill(Some(PotionId::Firepotion));
+        }
+        run.begin_generic_event(id).unwrap();
+        let owner = run.roster.player(1).unwrap().net_id;
+        run.roster.player_mut(1).unwrap().potions.fill(None);
+        assert!(run.choose_event_option(owner, 1, usize::MAX).is_err());
+        assert!(!run.event_done[1]);
+        assert!(run.choose_event_option(owner, 1, 0).is_err());
+        assert_eq!(run.phase, MpPhase::Event);
+        assert_eq!(run.event_done, vec![false, true]);
+        assert!(run.events[1].is_none());
+    }
+
+    #[test]
+    fn audit_mp_event_potion_lock_tracks_each_owners_original_finish_callback() {
+        for id in [crate::identity::EventId::TheFutureOfPotions, crate::identity::EventId::StoneOfAllTime,
+            crate::identity::EventId::RanwidTheElder] {
             let specs=[PlayerSpec{net_id:7,character:Character::Ironclad},
                 PlayerSpec{net_id:42,character:Character::Silent}];
             let mut run=MpRun::new("73003",&specs,0).unwrap();
@@ -2198,8 +2472,16 @@ mod tests {
                 RelicId::AlchemicalCoffer=>{
                     assert_eq!(run.roster.player(1).unwrap().max_potion_slots,before.max_potion_slots+4);
                     assert_eq!(run.roster.player(1).unwrap().potions.iter().flatten().count(),4);
+                    // PotionFactory.CreateRandomPotions: NextFloat + NextItem per potion.
+                    assert_eq!(run.roster.player(1).unwrap().rngs.non_combat_generation.counter,
+                        before.rngs.non_combat_generation.counter+8);
                 }
-                RelicId::SandCastle=>assert_eq!(run.roster.player(1).unwrap().deck.iter().filter(|c|c.upgraded).count(),6),
+                RelicId::SandCastle=>{
+                    assert_eq!(run.roster.player(1).unwrap().deck.iter().filter(|c|c.upgraded).count(),6);
+                    // StableShuffle: one parent NextUnsignedLong seeds the child shuffle.
+                    assert_eq!(run.roster.player(1).unwrap().rngs.non_combat_generation.counter,
+                        before.rngs.non_combat_generation.counter+1);
+                }
                 RelicId::TouchOfOrobas=>assert_eq!(run.roster.player(1).unwrap().relics[0].id,RelicId::RingOfTheDrake),
                 RelicId::ArchaicTooth=>{
                     assert!(run.roster.player(1).unwrap().deck.iter().any(|c|c.id==CardId::Suppress));
@@ -2405,8 +2687,9 @@ mod tests {
                     assert_eq!(run.world.run.rngs.niche.counter,niche);
                 }
                 RelicId::BeautifulBracelet=>{
-                    let eligible=before.deck.iter().filter(|c|super::super::super::manager::RunManager::event_can_enchant(c,"Swift")).count();
-                    assert_eq!(run.world.run.rngs.niche.counter,niche+eligible.saturating_sub(1) as u64);
+                    // One UnstableShuffle parent draw on the owner's own stream only.
+                    assert_eq!(run.world.run.rngs.niche.counter,niche);
+                    assert_eq!(p.rngs.non_combat_generation.counter,before.rngs.non_combat_generation.counter+1);
                     assert_eq!(p.deck.iter().filter(|c|c.enchantments.contains(&(crate::identity::EnchantmentId::Swift,2))).count(),4);
                 }
                 RelicId::LoomingFruit=>assert_eq!((p.max_hp,p.hp),(before.max_hp+31,before.hp+31)),
@@ -2443,7 +2726,9 @@ mod tests {
                 RelicId::DistinguishedCape=>{
                     assert_eq!(after.deck.len(),owner.deck.len()+5);
                     assert_eq!(after.deck.iter().filter(|c|c.id==CardId::Apparition).count(),3);
-                    assert_eq!(run.world.run.rngs.niche.counter,niche+2);
+                    // DistinguishedCape.cs:36: two NextItem draws on the owner's NonCombatGeneration.
+                    assert_eq!(run.world.run.rngs.niche.counter,niche);
+                    assert_eq!(after.rngs.non_combat_generation.counter,owner.rngs.non_combat_generation.counter+2);
                     assert_ne!(after.deck[owner.deck.len()].id,after.deck[owner.deck.len()+1].id);
                 }
                 RelicId::PreservedFog=>{
@@ -2513,12 +2798,61 @@ mod tests {
         run
     }
 
+    #[test]
+    fn museum_take_obtains_retained_relic_then_draws_curse_from_owner_noncombat_stream() {
+        // MuseumOfTorture.cs:73-109. Engine IDs for the three Museum relics are
+        // pending (D), so the retained offer is set directly; the pages and the
+        // Take continuation are the production reducer/driver.
+        use crate::identity::EventOptionId as O;
+        let mut run = MpRun::new("73003", &[PlayerSpec { net_id: 7, character: Character::Ironclad },
+            PlayerSpec { net_id: 42, character: Character::Silent }], 0).unwrap();
+        run.phase = MpPhase::Event;
+        run.world.current_room = Some("MUSEUM_OF_TORTURE");
+        run.event_done.fill(false);
+        let mut event = EventState::new(EventId::MuseumOfTorture, Rng::new(9));
+        event.relics.push(RelicId::Anchor);
+        event.options.replace_ids([(O::MuseumOfTortureInitialContinue, "CONTINUE", "")]);
+        run.events[1] = Some(event);
+        let other = format!("{:?}", run.roster.player(0).unwrap());
+        let rngs = run.roster.player(1).unwrap().rngs.clone();
+        let (deck, relics) = (run.roster.player(1).unwrap().deck.len(), run.roster.player(1).unwrap().relics.len());
+        run.choose_event_option(42, 1, 0).unwrap();
+        assert_eq!(run.events[1].as_ref().unwrap().options.page.id, crate::identity::EventPageId::MuseumOfTortureLocked);
+        run.choose_event_option(42, 1, 0).unwrap();
+        assert_eq!(run.events[1].as_ref().unwrap().options.page.id, crate::identity::EventPageId::MuseumOfTortureDisplay);
+        assert!(run.choose_event_option(7, 1, 0).is_err());
+        run.choose_event_option(42, 1, 0).unwrap();
+        let p = run.roster.player(1).unwrap();
+        assert_eq!(p.relics.len(), relics + 1);
+        assert_eq!(p.relics.last().map(|r| (r.id, r.owner)), Some((RelicId::Anchor, 1)));
+        assert_eq!(p.deck.len(), deck + 1);
+        let curse = p.deck.last().unwrap();
+        assert_eq!((curse.card_type, curse.owner), (CardType::Curse, 1));
+        assert!(crate::tables::card_info(curse.id, false).unwrap().gen_modifiers);
+        assert_eq!(p.rngs.non_combat_generation.counter, rngs.non_combat_generation.counter + 1);
+        assert_eq!((&p.rngs.rewards, &p.rngs.shops, &p.rngs.transformations),
+            (&rngs.rewards, &rngs.shops, &rngs.transformations));
+        assert_eq!(format!("{:?}", run.roster.player(0).unwrap()), other);
+        assert!(run.event_done[1]);
+    }
+
     fn choose_id(run: &mut MpRun, seat: usize, id: &str) {
         let net = run.roster.player(seat).unwrap().net_id;
         let enabled: Vec<_> = run.events[seat].as_ref().unwrap().options.iter()
             .filter(|option| option.enabled).map(|option| option.option_id).collect();
         let index = enabled.iter().position(|option| *option == id).unwrap();
         run.choose_event_option(net, seat, index).unwrap();
+    }
+
+    #[test]
+    fn custom_potion_rewards_can_be_left_on_the_rewards_screen() {
+        let mut run = event_party(EventId::WhisperingHollow);
+        let potions = run.roster.player(1).unwrap().potions.clone();
+        run.offer_whispering_hollow_rewards(42, 1).unwrap();
+        assert!(run.whispering_hollow_rewards(42, 1).unwrap().iter().any(Option::is_some));
+        run.finish_whispering_hollow_option(42, 1).unwrap();
+        assert!(run.event_done[1] && run.events[1].is_none());
+        assert_eq!(run.roster.player(1).unwrap().potions, potions);
     }
 
     #[test]
@@ -2732,8 +3066,20 @@ mod tests {
         // DoorsOfLightAndDark.cs:25-42, WaterloggedScriptorium.cs,
         // WoodCarvings.cs:44-85, DenseVegetation.cs:88-103.
         let mut run = event_party(EventId::DoorsOfLightAndDark);
-        choose_id(&mut run, 0, "light");
-        assert_eq!(run.roster.player(0).unwrap().deck.iter().filter(|c| c.upgraded).count(), 2);
+        let other = format!("{:?}", run.roster.player(0).unwrap());
+        let rng = run.events[1].as_ref().unwrap().rng.counter;
+        choose_id(&mut run, 1, "light");
+        let (cards, min, max, skip) = run.event_card_modal(42, 1).unwrap();
+        assert_eq!((min, max, skip), (1, 1, false));
+        let selected = cards[0].instance_id;
+        assert!(run.select_event_cards(7, 1, &[0]).is_err());
+        run.select_event_cards(42, 1, &[0]).unwrap();
+        assert!(run.roster.player(1).unwrap().deck.iter()
+            .filter(|c| c.upgraded).all(|c| c.instance_id == selected));
+        assert_eq!(run.roster.player(1).unwrap().deck.iter().filter(|c| c.upgraded).count(), 1);
+        assert_eq!(format!("{:?}", run.roster.player(0).unwrap()), other);
+        // Light has no random selection and does not touch either owner's RNGs.
+        assert_eq!(run.events[1].as_ref().map_or(rng, |e| e.rng.counter), rng);
 
         let mut run = event_party(EventId::WaterloggedScriptorium);
         run.roster.player_mut(0).unwrap().gold = 200;
@@ -2793,6 +3139,15 @@ mod tests {
             assert_eq!(run.roster.player(seat).unwrap().max_hp, 1);
             assert_eq!(format!("{:?}", run.roster.player(1 - seat).unwrap().deck), other);
         }
+    }
+
+    #[test]
+    fn tablet_decipher_page_displays_the_next_max_hp_cost() {
+        let mut run = event_party(EventId::TabletOfTruth);
+        choose_id(&mut run, 0, "decipher");
+        let event = run.events[0].as_ref().unwrap();
+        assert_eq!(event.options[0].dynamic_description,
+            Some(crate::run::events::EventDescription::TabletDecipherCost(6)));
     }
 
     #[test]

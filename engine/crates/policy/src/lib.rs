@@ -6,6 +6,7 @@ pub mod obs;
 pub mod packed;
 pub mod native;
 pub mod native_batch;
+pub mod deterministic_math;
 
 // Flex device seeding is global: RNG-consuming unit tests must not interleave
 // with the exact seeded-initialization assertion.

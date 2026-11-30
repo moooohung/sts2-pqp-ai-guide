@@ -20,13 +20,13 @@ impl MpRun {
                 self.apply_event_effect(seat, EventEffect::Heal(max_hp), &mut event)?;
             }
             EventOptionId::RoundTeaPartyPickFightContinueFight if event.ints[0] == 1 => {
-                self.apply_event_effect(seat, EventEffect::LoseHp(11), &mut event)?;
-                let relic = self.pull_event_relic_from_front(seat)?;
+                self.apply_event_effect(seat, EventEffect::LoseHp(crate::run::event_vars::round_tea_party::DAMAGE), &mut event)?;
+                let relic = self.pull_relic_with_event_rng(seat, &mut event);
                 self.attach_event_relic(seat, relic)?;
             }
             _ => return Err("invalid Round Tea Party option"),
         }
-        self.finish_event_seat(seat);
+        self.finish_event(seat, event);
         Ok(())
     }
 }
@@ -41,6 +41,7 @@ mod tests {
             PlayerSpec { net_id: 7, character: Character::Ironclad },
             PlayerSpec { net_id: 42, character: Character::Silent },
         ], 0).unwrap();
+        run.local_net_id = 42;
         run.phase = MpPhase::Event;
         run.begin_generic_event(crate::identity::EventId::RoundTeaParty).unwrap();
         run.roster.player_mut(0).unwrap().hp = 20;
@@ -54,10 +55,16 @@ mod tests {
         run.choose_event_option(42, 1, 0).unwrap();
         assert_eq!(run.roster.player(1).unwrap().hp, 19);
         assert_eq!(run.roster.player(1).unwrap().relics.len(), 2);
+        let fought_relic = run.roster.player(1).unwrap().relics[1].id;
+        assert!(run.roster.player(1).unwrap().discovered_relics
+            .contains(&("RELIC".to_owned(), fought_relic.name().to_owned())));
         assert!(!run.event_done[0]);
+        run.local_net_id = 7;
         run.choose_event_option(7, 0, 0).unwrap();
         assert_eq!(run.roster.player(0).unwrap().hp, 80);
         assert!(run.roster.player(0).unwrap().relics.iter().any(|r| r.id == RelicId::RoyalPoison));
+        assert!(run.roster.player(0).unwrap().discovered_relics
+            .contains(&("RELIC".to_owned(), RelicId::RoyalPoison.name().to_owned())));
         assert_eq!(run.roster.player(1).unwrap().hp, 19);
     }
 }

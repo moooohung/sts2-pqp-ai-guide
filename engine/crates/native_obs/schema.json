@@ -5,7 +5,7 @@
   "edge_capacity": 16384,
   "selection_capacity": 1024,
   "numeric_lanes": 16,
-  "id_lanes": 4,
+  "id_lanes": 6,
   "max_seats": 4,
   "public_modal_kinds": ["AbandonRunConfirmation", "CrystalSphereRewards"],
   "public_modal_actions": ["Confirm", "Cancel", "Take", "Skip", "Reroll", "Sacrifice"],
@@ -106,7 +106,10 @@
     "Eternal",
     "Locked",
     "Consumed",
-    "SkipCompletes"
+    "SkipCompletes",
+    "TurnEndInHand",
+    "Unplayable",
+    "RetainKeyword"
   ],
   "rows": [
     {
@@ -115,6 +118,8 @@
         "phase",
         "room_type",
         "public_boss",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -164,6 +169,8 @@
       "name": "Seat",
       "ids": [
         "character",
+        "",
+        "",
         "",
         "",
         ""
@@ -228,6 +235,11 @@
         {
           "name": "readiness_generation",
           "type": "i32"
+        },
+        {
+          "name": "orb_slots",
+          "type": "i32",
+          "since": 7
         }
       ]
     },
@@ -236,6 +248,8 @@
       "ids": [
         "side",
         "intent",
+        "",
+        "",
         "",
         ""
       ],
@@ -254,25 +268,33 @@
         },
         {
           "name": "creature_index",
-          "type": "i32"
+          "type": "i32",
+          "since": 7
         },
         {
           "name": "owner_seat",
           "type": "i32"
         },
         {
-          "name": "displayed_damage",
-          "type": "i32"
+          "name": "incoming_damage",
+          "type": "i32",
+          "since": 7
         },
         {
-          "name": "displayed_hits",
-          "type": "i32"
+          "name": "incoming_hits",
+          "type": "i32",
+          "since": 7
+        },
+        {
+          "name": "max_energy",
+          "type": "i32",
+          "since": 7
         }
       ]
     },
     {
       "name": "Intent",
-      "ids": ["intent_type", "", "", ""],
+      "ids": ["intent_type", "", "", "", "", ""],
       "numeric": [
         {"name": "displayed_damage", "type": "i32"},
         {"name": "displayed_hits", "type": "i32"},
@@ -286,7 +308,9 @@
         "card_type",
         "rarity",
         "target_type",
-        "pile"
+        "pile",
+        "card_pool",
+        ""
       ],
       "numeric": [
         {
@@ -329,6 +353,8 @@
         "power_type",
         "stack_type",
         "",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -347,6 +373,8 @@
       "ids": [
         "rarity",
         "pool",
+        "",
+        "",
         "",
         ""
       ],
@@ -367,6 +395,8 @@
         "rarity",
         "usage",
         "target_type",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -387,6 +417,8 @@
     {
       "name": "Orb",
       "ids": [
+        "",
+        "",
         "",
         "",
         "",
@@ -413,6 +445,8 @@
         "",
         "",
         "",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -431,6 +465,8 @@
       "ids": [
         "variable",
         "effect",
+        "",
+        "",
         "",
         ""
       ],
@@ -483,6 +519,8 @@
         "room_type",
         "point_type",
         "",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -510,6 +548,8 @@
         "",
         "",
         "",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -525,6 +565,8 @@
         "purpose",
         "effect",
         "source_pile",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -556,6 +598,8 @@
         "",
         "",
         "",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -577,6 +621,8 @@
       "name": "Reward",
       "ids": [
         "reward_kind",
+        "",
+        "",
         "",
         "",
         ""
@@ -614,6 +660,8 @@
         "reward_kind",
         "",
         "",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -641,6 +689,8 @@
         "event",
         "",
         "",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -654,6 +704,8 @@
       "name": "EventPage",
       "ids": [
         "page",
+        "",
+        "",
         "",
         "",
         ""
@@ -678,6 +730,8 @@
       "ids": [
         "option",
         "effect",
+        "",
+        "",
         "",
         ""
       ],
@@ -738,6 +792,8 @@
         "service",
         "",
         "",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -765,6 +821,8 @@
         "",
         "",
         "",
+        "",
+        "",
         ""
       ],
       "numeric": [
@@ -788,7 +846,7 @@
     },
     {
       "name": "CardPreview",
-      "ids": ["variable", "", "", ""],
+      "ids": ["variable", "", "", "", "", "target_model"],
       "numeric": [
         {"name":"display_value","type":"i32"},
         {"name":"enchanted_base","type":"i32"},
@@ -799,12 +857,12 @@
     },
     {
       "name": "UpgradePreview",
-      "ids": ["purpose", "", "", ""],
+      "ids": ["purpose", "", "", "", "", ""],
       "numeric": []
     },
     {
       "name": "PileSummary",
-      "ids": ["pile", "", "", ""],
+      "ids": ["pile", "", "", "", "", ""],
       "numeric": [
         {"name":"total","type":"i32"},
         {"name":"attacks","type":"i32"},
@@ -826,7 +884,7 @@
     },
     {
       "name": "RouteSummary",
-      "ids": ["point_type", "", "", ""],
+      "ids": ["point_type", "", "", "", "", ""],
       "numeric": [
         {"name":"count","type":"i32"},
         {"name":"nearest","type":"i32"},
@@ -835,7 +893,7 @@
     },
     {
       "name": "Boss",
-      "ids": ["", "", "", ""],
+      "ids": ["", "", "", "", "", ""],
       "numeric": [
         {"name":"order","type":"i32"},
         {"name":"act","type":"i32"}
@@ -843,7 +901,7 @@
     },
     {
       "name": "EffectParameter",
-      "ids": ["effect", "timing", "subject", ""],
+      "ids": ["effect", "timing", "subject", "", "", ""],
       "numeric": [
         {"name":"amount","type":"number"},
         {"name":"fraction","type":"f32"},
@@ -852,15 +910,35 @@
     },
     {
       "name": "Modal",
-      "ids": ["backdrop_page", "", "", ""],
+      "ids": ["backdrop_page", "", "", "", "", ""],
       "numeric": []
     },
     {
       "name": "ModalOption",
-      "ids": ["", "", "", ""],
+      "ids": ["", "", "", "", "", ""],
       "numeric": [{"name":"display_order","type":"i32"}]
+    },
+    {
+      "name": "Concept",
+      "since": 7,
+      "ids": ["concept_kind", "", "", "", "", ""],
+      "numeric": [
+        {"name":"opponent_total","type":"i32","since":7},
+        {"name":"own_side_total","type":"i32","since":7},
+        {"name":"appliers","type":"i32","since":7},
+        {"name":"readers","type":"i32","since":7}
+      ]
+    },
+    {
+      "name": "Arrow",
+      "ids": ["arrow_status", "", "", "", "", ""],
+      "numeric": [
+        {"name": "order", "type": "i32"}
+      ]
     }
   ],
+  "arrow_statuses": ["Retrieved", "Away"],
+  "arrow_contract": "One Arrow row per PlayerCombatState.Arrows slot of its owning Seat (parent and owner), in slot order. Each Impaled Power row links to every arrow in its ImpaledPower.Arrows with relation Impales (arrow to power); the power's display_counter is HitCounter. Source (0.114.0) Entities/FoolArrows/{ArrowSlot,ArrowStatus}.cs, Entities/Players/PlayerCombatState.cs, Models/Powers/ImpaledPower.cs.",
   "candidate_numeric": [
     {
       "name": "energy_cost",
@@ -918,7 +996,7 @@
   "candidate_contract": [
     "action:u16",
     "model:ContentId",
-    "detail:ContentId[4]",
+    "detail:ContentId[6]",
     "source:RowHandle",
     "target:RowHandle",
     "actor:u8",
@@ -938,8 +1016,14 @@
     "Target",
     "MapConnection",
     "Member",
-    "SelectedBefore"
+    "SelectedBefore",
+    "Applies",
+    "Reads",
+    "Modifies",
+    "Selects",
+    "Impales"
   ],
+  "link_relations": "Applies, Reads, Modifies and Selects come from the descriptor links (OBS_FINAL_DESIGN.md §2.3) and every edge touching a Concept row; Impales links an Arrow to the Impaled power holding it. The policy aggregates them in a separate, gated block.",
   "binding_contract": "DecisionId + authenticated net_id + typed Command + optional exact source/target/offer instance IDs; multi-selection spans reference the same decision's caller-owned selection sidecar.",
   "visibility": "Never encode seeds, RNG state, hidden draw order, unrevealed offers/rooms, hidden monster moves or private teammate hands. Known bits distinguish unknown from zero.",
   "scalar_limit": 16,

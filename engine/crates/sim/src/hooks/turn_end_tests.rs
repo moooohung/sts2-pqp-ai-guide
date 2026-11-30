@@ -49,7 +49,9 @@ fn stampede_finishes_remaining_shuffle_samples_after_over_or_ending() {
         let card = c.new_card(0, CardId::StrikeIronclad, false).unwrap();
         c.players[0].hand.push(card);
         let p = c.apply_power_to(0, PowerId::Stampede, 3, Some(0)).unwrap();
-        let mut expected = c.run.rngs.shuffle.clone();
+        // StampedePower.cs:25 (0.113.0): CombatCardSelection, not Shuffle.
+        let mut expected = c.run.rngs.combat_card_selection.clone();
+        let shuffle = c.run.rngs.shuffle.counter;
         for _ in 1..3 { expected.choice_index(1); }
         // The first autoplay has completed. Its callback still has two iterations,
         // even though CardCmd.AutoPlay now refuses every subsequent attempt.
@@ -61,7 +63,8 @@ fn stampede_finishes_remaining_shuffle_samples_after_over_or_ending() {
         });
         let targets_before = c.run.rngs.combat_targets.counter;
         c.resume_turn_end_hooks();
-        assert_eq!(c.run.rngs.shuffle.counter, expected.counter);
+        assert_eq!(c.run.rngs.combat_card_selection.counter, expected.counter);
+        assert_eq!(c.run.rngs.shuffle.counter, shuffle);
         assert_eq!(c.run.rngs.combat_targets.counter, targets_before);
         assert_eq!(c.players[0].hand.as_slice(), &[card]);
         assert!(c.players[0].play.is_empty());

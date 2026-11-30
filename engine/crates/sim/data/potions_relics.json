@@ -865,7 +865,8 @@
    "class": "HappyFlower",
    "hooks": [
     "after_combat_end",
-    "after_side_turn_start"
+    "after_player_turn_start_early",
+    "before_side_turn_start"
    ]
   },
   "JUZU_BRACELET": {
@@ -2461,7 +2462,7 @@
    "shops": true,
    "class": "RingingTriangle",
    "hooks": [
-    "should_flush"
+    "before_combat_start"
    ]
   },
   "ROYAL_STAMP": {
@@ -2761,7 +2762,8 @@
    "class": "Byrdpip",
    "hooks": [
     "after_obtained",
-    "before_combat_start"
+    "before_combat_start",
+    "after_card_played"
    ]
   },
   "CALLING_BELL": {
@@ -3016,7 +3018,8 @@
    "shops": true,
    "class": "FakeHappyFlower",
    "hooks": [
-    "after_side_turn_start"
+    "after_player_turn_start_early",
+    "before_side_turn_start"
    ]
   },
   "FAKE_LEES_WAFFLE": {
@@ -4340,6 +4343,215 @@
    "hooks": [
     "after_room_entered",
     "is_allowed"
+   ]
+  },
+  "BATH_ROBES": {
+   "rarity": "EVENT",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "BathRobes",
+   "hooks": [
+    "after_room_entered",
+    "before_combat_start"
+   ]
+  },
+  "BATH_TOWEL": {
+   "rarity": "EVENT",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "BathTowel",
+   "hooks": [
+    "after_player_turn_start_late"
+   ]
+  },
+  "BYRDINE": {
+   "rarity": "EVENT",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": true,
+   "spawns_pets": true,
+   "shops": true,
+   "class": "Byrdine",
+   "hooks": [
+    "after_obtained",
+    "before_combat_start"
+   ]
+  },
+  "MIGHTY_WINGS": {
+   "rarity": "EVENT",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "MightyWings",
+   "hooks": [
+    "after_damage_given"
+   ]
+  },
+  "OBSIDIAN_VICE": {
+   "rarity": "EVENT",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "ObsidianVice",
+   "hooks": [
+    "before_turn_end"
+   ]
+  },
+  "THUMBSCREW": {
+   "rarity": "EVENT",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "Thumbscrew",
+   "hooks": [
+    "modify_attack_hit_count"
+   ]
+  },
+  "TORMENTOUS_COLLAR": {
+   "rarity": "EVENT",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "TormentousCollar",
+   "hooks": [
+    "before_side_turn_start"
+   ]
+  },
+  "WUPPY": {
+   "rarity": "EVENT",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "Wuppy",
+   "hooks": [
+    "after_obtained",
+    "before_combat_start",
+    "after_current_hp_changed",
+    "modify_rest_site_options"
+   ]
+  },
+  "BIZARRE_LAMP": {
+   "rarity": "SHOP",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "BizarreLamp",
+   "hooks": [
+    "before_hand_draw"
+   ]
+  },
+  "CONDUCTORS_BATON": {
+   "rarity": "RARE",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "ConductorsBaton",
+   "hooks": [
+    "before_side_turn_start",
+    "after_card_played"
+   ]
+  },
+  "EXERCISE_MAT": {
+   "rarity": "COMMON",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "ExerciseMat",
+   "hooks": [
+    "after_side_turn_start"
+   ]
+  },
+  "FERTILIZER": {
+   "rarity": "RARE",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "Fertilizer",
+   "hooks": [
+    "after_card_generated_for_combat"
+   ]
+  },
+  "OCARINA": {
+   "rarity": "UNCOMMON",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "Ocarina",
+   "hooks": [
+    "before_hand_draw"
+   ]
+  },
+  "SONG_BOW": {
+   "rarity": "STARTER",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "SongBow",
+   "hooks": [
+    "before_combat_start"
+   ]
+  },
+  "STORYTELLER": {
+   "rarity": "STARTER",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "Storyteller",
+   "hooks": [
+    "before_combat_start",
+    "before_turn_end"
+   ]
+  },
+  "TWINE": {
+   "rarity": "RARE",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "Twine",
+   "hooks": []
+  },
+  "WHITTLING_KNIFE": {
+   "rarity": "UNCOMMON",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "class": "WhittlingKnife",
+   "hooks": [
+    "after_shuffle"
    ]
   }
  },

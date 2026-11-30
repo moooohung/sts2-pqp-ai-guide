@@ -1,0 +1,400 @@
+[
+  {
+    "file": "Entities/CardRewardAlternatives/CardRewardAlternative.cs",
+    "id": "CardRewardAlternative:REROLL",
+    "reaches": []
+  },
+  {
+    "file": "Models/Relics/PaelsWing.cs",
+    "id": "CardRewardAlternative:SACRIFICE",
+    "reaches": []
+  },
+  {
+    "file": "Entities/CardRewardAlternatives/CardRewardAlternative.cs",
+    "id": "CardRewardAlternative:Skip",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/DiscardPotionGameAction.cs",
+    "id": "GameAction:DiscardPotionGameAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/EndPlayerTurnAction.cs",
+    "id": "GameAction:EndPlayerTurnAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/GenericHookGameAction.cs",
+    "id": "GameAction:GenericHookGameAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/MoveToMapCoordAction.cs",
+    "id": "GameAction:MoveToMapCoordAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/PickRelicAction.cs",
+    "id": "GameAction:PickRelicAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/PlayCardAction.cs",
+    "id": "GameAction:PlayCardAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/ReadyToBeginEnemyTurnAction.cs",
+    "id": "GameAction:ReadyToBeginEnemyTurnAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/UndoEndPlayerTurnAction.cs",
+    "id": "GameAction:UndoEndPlayerTurnAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/UsePotionAction.cs",
+    "id": "GameAction:UsePotionAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/VoteForMapCoordAction.cs",
+    "id": "GameAction:VoteForMapCoordAction",
+    "reaches": []
+  },
+  {
+    "file": "GameActions/VoteToMoveToNextActAction.cs",
+    "id": "GameAction:VoteToMoveToNextActAction",
+    "reaches": []
+  },
+  {
+    "file": "Entities/RestSite/CloneRestSiteOption.cs",
+    "id": "RestSiteOption:CloneRestSiteOption",
+    "reaches": []
+  },
+  {
+    "file": "Entities/RestSite/CookRestSiteOption.cs",
+    "id": "RestSiteOption:CookRestSiteOption",
+    "reaches": []
+  },
+  {
+    "file": "Entities/RestSite/DigRestSiteOption.cs",
+    "id": "RestSiteOption:DigRestSiteOption",
+    "reaches": []
+  },
+  {
+    "file": "Entities/RestSite/HatchRestSiteOption.cs",
+    "id": "RestSiteOption:HatchRestSiteOption",
+    "reaches": []
+  },
+  {
+    "file": "Entities/RestSite/HealRestSiteOption.cs",
+    "id": "RestSiteOption:HealRestSiteOption",
+    "reaches": []
+  },
+  {
+    "file": "Entities/RestSite/KindleRestSiteOption.cs",
+    "id": "RestSiteOption:KindleRestSiteOption",
+    "reaches": []
+  },
+  {
+    "file": "Entities/RestSite/LiftRestSiteOption.cs",
+    "id": "RestSiteOption:LiftRestSiteOption",
+    "reaches": []
+  },
+  {
+    "file": "Entities/RestSite/MendRestSiteOption.cs",
+    "id": "RestSiteOption:MendRestSiteOption",
+    "reaches": []
+  },
+  {
+    "file": "Entities/RestSite/SmithRestSiteOption.cs",
+    "id": "RestSiteOption:SmithRestSiteOption",
+    "reaches": []
+  },
+  {
+    "file": "Rewards/CardRemovalReward.cs",
+    "id": "Reward:CardRemovalReward",
+    "reaches": []
+  },
+  {
+    "file": "Rewards/CardReward.cs",
+    "id": "Reward:CardReward",
+    "reaches": []
+  },
+  {
+    "file": "Rewards/GoldReward.cs",
+    "id": "Reward:GoldReward",
+    "reaches": []
+  },
+  {
+    "file": "Rewards/LinkedRewardSet.cs",
+    "id": "Reward:LinkedRewardSet",
+    "reaches": []
+  },
+  {
+    "file": "Rewards/PotionReward.cs",
+    "id": "Reward:PotionReward",
+    "reaches": []
+  },
+  {
+    "file": "Rewards/RelicReward.cs",
+    "id": "Reward:RelicReward",
+    "reaches": []
+  },
+  {
+    "file": "Rewards/SpecialCardReward.cs",
+    "id": "Reward:SpecialCardReward",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromChooseABundleScreen",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromChooseACardScreen",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromCombatPile",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromDeckForEnchantment",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromDeckForRemoval",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromDeckForTransformation",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromDeckForUpgrade",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromDeckGeneric",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromHand",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromHandForDiscard",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromHandForUpgrade",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromSimpleGrid",
+    "reaches": []
+  },
+  {
+    "file": "Commands/CardSelectCmd.cs",
+    "id": "Selection:CardSelectCmd.FromSimpleGridForRewards",
+    "reaches": []
+  },
+  {
+    "file": "Commands/RelicSelectCmd.cs",
+    "id": "Selection:RelicSelectCmd.FromChooseARelicScreen",
+    "reaches": []
+  },
+  {
+    "file": "Nodes/Combat/NCardPlay.cs",
+    "id": "UiHandler:NCardPlay.TryPlayCard",
+    "reaches": [
+      "TryManualPlay"
+    ]
+  },
+  {
+    "file": "Nodes/Combat/NCombatUi.cs",
+    "id": "UiHandler:NCombatUi.ProceedWithoutRewards",
+    "reaches": [
+      "ProceedFromTerminalRewardsScreen"
+    ]
+  },
+  {
+    "file": "Nodes/Events/Custom/CrystalSphere/NCrystalSphereScreen.cs",
+    "id": "UiHandler:NCrystalSphereScreen.OnCellClicked",
+    "reaches": [
+      "CellClicked"
+    ]
+  },
+  {
+    "file": "Nodes/Events/Custom/CrystalSphere/NCrystalSphereScreen.cs",
+    "id": "UiHandler:NCrystalSphereScreen.OnProceedButtonPressed",
+    "reaches": [
+      "ProceedFromTerminalRewardsScreen"
+    ]
+  },
+  {
+    "file": "Nodes/Events/Custom/CrystalSphere/NCrystalSphereScreen.cs",
+    "id": "UiHandler:NCrystalSphereScreen.SetBigDivination",
+    "reaches": [
+      "SetTool"
+    ]
+  },
+  {
+    "file": "Nodes/Events/Custom/CrystalSphere/NCrystalSphereScreen.cs",
+    "id": "UiHandler:NCrystalSphereScreen.SetSmallDivination",
+    "reaches": [
+      "SetTool"
+    ]
+  },
+  {
+    "file": "Nodes/Debug/NDevConsole.cs",
+    "id": "UiHandler:NDevConsole.ProcessCommand",
+    "reaches": [
+      "ProcessCommand"
+    ]
+  },
+  {
+    "file": "Nodes/Debug/NDevConsole.cs",
+    "id": "UiHandler:NDevConsole.ProcessNetCommand",
+    "reaches": [
+      "ProcessNetCommand"
+    ]
+  },
+  {
+    "file": "Nodes/Debug/NDevConsole.cs",
+    "id": "UiHandler:NDevConsole._Input",
+    "reaches": [
+      "ProcessCommand"
+    ]
+  },
+  {
+    "file": "Nodes/Combat/NEndTurnButton.cs",
+    "id": "UiHandler:NEndTurnButton.CallReleaseLogic",
+    "reaches": [
+      "RequestEnqueue"
+    ]
+  },
+  {
+    "file": "Nodes/Combat/NEndTurnButton.cs",
+    "id": "UiHandler:NEndTurnButton.SecretEndTurnLogicViaFtue",
+    "reaches": [
+      "RequestEnqueue"
+    ]
+  },
+  {
+    "file": "Nodes/Rooms/NEventRoom.cs",
+    "id": "UiHandler:NEventRoom.OptionButtonClicked",
+    "reaches": [
+      "ChooseLocalOption"
+    ]
+  },
+  {
+    "file": "Nodes/Screens/Map/NMapScreen.cs",
+    "id": "UiHandler:NMapScreen.OnMapPointSelectedLocally",
+    "reaches": [
+      "RequestEnqueue"
+    ]
+  },
+  {
+    "file": "Nodes/Screens/Shops/NMerchantCard.cs",
+    "id": "UiHandler:NMerchantCard.OnTryPurchase",
+    "reaches": [
+      "OnTryPurchaseWrapper"
+    ]
+  },
+  {
+    "file": "Nodes/Screens/Shops/NMerchantCardRemoval.cs",
+    "id": "UiHandler:NMerchantCardRemoval.OnTryPurchase",
+    "reaches": [
+      "OnTryPurchaseWrapper"
+    ]
+  },
+  {
+    "file": "Nodes/Screens/Shops/NMerchantPotion.cs",
+    "id": "UiHandler:NMerchantPotion.OnTryPurchase",
+    "reaches": [
+      "OnTryPurchaseWrapper"
+    ]
+  },
+  {
+    "file": "Nodes/Screens/Shops/NMerchantRelic.cs",
+    "id": "UiHandler:NMerchantRelic.OnTryPurchase",
+    "reaches": [
+      "OnTryPurchaseWrapper"
+    ]
+  },
+  {
+    "file": "Nodes/Potions/NPotionHolder.cs",
+    "id": "UiHandler:NPotionHolder.TargetNode",
+    "reaches": [
+      "EnqueueManualUse"
+    ]
+  },
+  {
+    "file": "Nodes/Potions/NPotionHolder.cs",
+    "id": "UiHandler:NPotionHolder.UsePotion",
+    "reaches": [
+      "EnqueueManualUse"
+    ]
+  },
+  {
+    "file": "Nodes/Potions/NPotionPopup.cs",
+    "id": "UiHandler:NPotionPopup.OnDiscardButtonPressed",
+    "reaches": [
+      "RequestEnqueue"
+    ]
+  },
+  {
+    "file": "Nodes/RestSite/NRestSiteButton.cs",
+    "id": "UiHandler:NRestSiteButton.SelectOption",
+    "reaches": [
+      "ChooseLocalOption"
+    ]
+  },
+  {
+    "file": "Nodes/Rewards/NRewardButton.cs",
+    "id": "UiHandler:NRewardButton.GetReward",
+    "reaches": [
+      "SelectLocalReward"
+    ]
+  },
+  {
+    "file": "Nodes/Screens/NRewardsScreen.cs",
+    "id": "UiHandler:NRewardsScreen.OnProceedButtonPressed",
+    "reaches": [
+      "ProceedFromTerminalRewardsScreen",
+      "SetLocalPlayerReady",
+      "SkipLocalRewardsSet"
+    ]
+  },
+  {
+    "file": "Nodes/Rooms/NTreasureRoom.cs",
+    "id": "UiHandler:NTreasureRoom.OnProceedButtonPressed",
+    "reaches": [
+      "ProceedFromTerminalRewardsScreen",
+      "SkipRelicLocally"
+    ]
+  },
+  {
+    "file": "Nodes/Screens/TreasureRoomRelic/NTreasureRoomRelicCollection.cs",
+    "id": "UiHandler:NTreasureRoomRelicCollection.PickRelic",
+    "reaches": [
+      "PickRelicLocally"
+    ]
+  }
+]

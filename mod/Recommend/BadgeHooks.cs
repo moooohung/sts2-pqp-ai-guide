@@ -35,7 +35,7 @@ static class BadgeHooks
     static readonly AccessTools.FieldRef<NCardRewardSelectionScreen, IReadOnlyList<CardRewardAlternative>> extraOptions =
         AccessTools.FieldRefAccess<NCardRewardSelectionScreen, IReadOnlyList<CardRewardAlternative>>("_extraOptions");
 
-    internal static void Install(Harmony harmony)
+    internal static void Install(GamePatcher harmony)
     {
         // Each screen's hook stands alone: a game update that renames one method costs only that badge.
         void Post(Type type, string method, string postfix) => UiGuard.Run($"badge hook {type.Name}.{method}", () =>

@@ -41,7 +41,7 @@ impl NativeEncoder {
                     _ => return Err(EncodeError::InvalidState("unsupported sphere reward")),
                 };
                 let mut row = Row { kind: RowKind::Reward, model, owner, parent,
-                    detail: [kind.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], ..Row::default() };
+                    detail: [kind.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], ..Row::default() };
                 row.flags.set(Flag::Skippable, true);
                 ints(&mut row.numbers, &[(1, i32::from(offer))])?;
                 let source = Self::row(obs, row)?;
@@ -72,7 +72,7 @@ impl NativeEncoder {
                 _ => return Err(EncodeError::InvalidState("invalid visible sphere action")),
             };
             self.action(obs, Candidate { source: *source, target, model,
-                detail: [id(Namespace::PublicModalAction, modal_action), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+                detail: [id(Namespace::PublicModalAction, modal_action), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
                 legal: legal && option.enabled, ..Candidate::default() },
                 Command::MpSphereReward { option: enabled_index, choice }, instance, None, Some(index as u64))?;
             enabled_index += u32::from(option.enabled);

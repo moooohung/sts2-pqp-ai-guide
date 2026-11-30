@@ -25,14 +25,17 @@ fn b7_abacus_blocks_for_owners_real_shuffle_only() {
     }
 }
 #[test]
-fn b7_triangle_uses_owner_turn_and_toybox_melts_only_owners_first_wax() {
+fn b7_triangle_retains_owner_hand_from_combat_entry_and_toybox_melts_only_owners_first_wax() {
     for owner in 0..4 {
         let mut c = setup(owner, RelicId::RingingTriangle);
-        c.round = 8; c.players[owner].turn_number = 1;
-        assert!(!c.should_flush(owner));
-        assert!(c.should_flush((owner + 1) % 4));
-        c.round = 1; c.players[owner].turn_number = 2;
+        // RingingTriangle.cs:16 (0.113.0): RetainHandPower on Owner at combat entry,
+        // no ShouldFlush veto.
+        c.players[owner].turn_number = 1;
         assert!(c.should_flush(owner));
+        c.fire_relics(Hook::BeforeCombatStart, Ev::None);
+        for seat in 0..4 {
+            assert_eq!(c.power_amount(seat, PowerId::RetainHand), i32::from(seat == owner));
+        }
         assert!(c.fault.is_none());
         let mut c = setup(owner, RelicId::ToyBox);
         for seat in [(owner + 1) % 4, owner, owner] {
@@ -69,13 +72,17 @@ fn b7_war_hammer_upgrades_four_owner_deck_cards_only_on_elite_victory() {
         let card = c.cards[k as usize].clone();
         c.relic_owner_deck_mut(other).push(card);
         let count = |c: &Combat| c.relic_owner_deck(owner).iter().filter(|c| c.upgraded).count();
+        for seat in 1..4 { c.players[seat].non_combat_generation_rng = Some(Rng::new(200 + seat as u64)); }
+        let stream = |c: &mut Combat| c.non_combat_generation_rng(owner).unwrap().counter;
         c.fire_relics(Hook::AfterCombatVictory, Ev::None);
         assert_eq!(count(&c), 0);
         c.run.room_type = RoomType::Elite;
-        let counter = c.run.rngs.niche.counter;
+        let (counter, niche) = (stream(&mut c), c.run.rngs.niche.counter);
         c.fire_relics(Hook::AfterCombatVictory, Ev::None);
         assert_eq!(count(&c), 4);
-        assert_eq!(c.run.rngs.niche.counter - counter, 5);
+        // WarHammer.cs:23 (0.113.0): owner NonCombatGeneration, UnstableShuffle's one parent draw.
+        assert_eq!(stream(&mut c) - counter, 1);
+        assert_eq!(c.run.rngs.niche.counter, niche);
         assert!(c.relic_owner_deck(other).iter().all(|c| !c.upgraded));
         assert!(c.fault.is_none());
     }

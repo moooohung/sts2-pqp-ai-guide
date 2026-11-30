@@ -24,6 +24,7 @@ public static class ReplayCheckpoints
         }
         return result;
     }
+    public static SortedDictionary<string,RngCheckpoint> RunRngs(RunState run)=>Rngs(run.Rng);
     static CreatureCheckpoint Creature(Creature c,string id)
     {
         Ai.FrameCaptureBudget.Check();
@@ -56,7 +57,12 @@ public static class ReplayCheckpoints
             run.CurrentMapPoint is {} map?[map.coord.col,map.coord.row]:null,
             run.CurrentMapPoint?.Children.OrderBy(p=>p.coord.col).Select(p=>new[]{p.coord.col,p.coord.row}).ToArray()??[],
             rewards.Select(r=>new OfferCheckpoint(r.GetType().Name,r.SuccessfullySelected,
-                r is CardReward card?card.Cards.Select(c=>new CardRef(c.Id.Entry,c.CurrentUpgradeLevel)).ToArray():[],
+                r switch {
+                    CardReward card => card.Cards.Select(c=>new CardRef(c.Id.Entry,c.CurrentUpgradeLevel)).ToArray(),
+                    SpecialCardReward special => new[] { RecorderMod.SpecialCard(special) }
+                        .Select(c=>new CardRef(c.Id.Entry,c.CurrentUpgradeLevel)).ToArray(),
+                    _ => []
+                },
                 r is RelicReward relic?relic.Relic?.Id.Entry:r is PotionReward potion?potion.Potion?.Id.Entry:null,
                 r is GoldReward gold?gold.Amount:null)).ToArray()) {
                     shared_relic_bag=Bag(run.SharedRelicGrabBag),

@@ -27,8 +27,9 @@ impl RunManager {
         }
         event.options.clear();
         event.relics.clear();
-        for (option, pool) in [("comfort_1", first.as_slice()), ("comfort_2", SECOND), ("comfort_3", THIRD)] {
-            let (id, label) = pool[event.rng.choice_index(pool.len())];
+        let selected = crate::run::events::ancients_0113::three_pools(
+            &mut event.rng, [first.as_slice(), SECOND, THIRD], |_| true);
+        for (option, (id, label)) in ["comfort_1", "comfort_2", "comfort_3"].into_iter().zip(selected) {
             event.relics.push(id);
             // Frozen shared.py Tezcatara uses these exact public menu strings.
             event.options.push(EventOption::new(option, label, "Gain a comfort relic"));

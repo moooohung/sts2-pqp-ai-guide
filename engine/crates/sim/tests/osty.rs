@@ -16,7 +16,7 @@ fn combat() -> Combat {
             combat_energy_costs: rng.clone(), combat_targets: rng.clone(),
             monster_ai: rng.clone(), niche: rng.clone(), combat_orbs: rng.clone(),
             treasure_room: rng.clone(), rewards: rng.clone(), shops: rng.clone(),
-            transformations: rng,
+            transformations: rng.clone(), non_combat_generation: rng,
         },
         ascension: 0, act_index: 0, total_floor: 1, coord: None,
         room_type: RoomType::Monster, gold: 0, extra_gold_reward: 0,
@@ -219,9 +219,9 @@ fn lethal_drain_power_still_shuffles_discard_candidates_without_upgrading_them()
     assert!(c.play_card(0, 0, Some(e as usize)));
     assert_eq!(c.cr(e).hp, 0);
     assert!(c.is_over);
-    // TakeRandom uses UnstableShuffle: a three-card list consumes two draws even
+    // TakeRandom uses UnstableShuffle (0.113.0: one parent draw seeds the swaps) even
     // though CardCmd.Upgrade refuses changes after the attack ended combat.
-    assert_eq!(c.run.rngs.combat_card_selection.counter, before + 2);
+    assert_eq!(c.run.rngs.combat_card_selection.counter, before + 1);
     assert!(candidates.iter().all(|&q| !c.cards[q as usize].upgraded));
     assert!(!c.cards[k as usize].upgraded);
     assert_eq!(c.fault, None);
@@ -273,6 +273,26 @@ fn calcify_buffs_only_owners_osty_powered_attacks() {
     assert_eq!(c.fault, None);
 }
 
+#[test]
+fn invoke_waits_for_turn_start_snapshot_then_summons_and_grants_upgraded_energy() {
+    use sts2_sim::{hooks::Ev, tables::{CardId, Hook}};
+    let mut c = combat();
+    // StartTurn rolls every enemy's next move (Creature.PrepareForNextTurn), so the
+    // enemy needs a real monster AI, not the bare `enemy` helper.
+    c.setup_encounter("SLUDGE_SPINNER_WEAK", &mut Rng::new(1));
+    let k = c.new_card(0, CardId::Invoke, true).unwrap();
+    c.play_card_effect(k, None);
+    assert_eq!(c.osty(0), None);
+    c.fire(Hook::AfterPlayerTurnStart, Ev::Creature(0), None);
+    assert_eq!(c.osty(0), None);
+    assert_eq!(c.power_amount(0, PowerId::SummonNextTurn), 3);
+    c.start_player_turn();
+    assert_eq!(c.cr(c.osty(0).unwrap()).hp, 3);
+    assert_eq!(c.players[0].energy, 6);
+    assert_eq!(c.power_amount(0, PowerId::SummonNextTurn), 0);
+    assert_eq!(c.power_amount(0, PowerId::EnergyNextTurn), 0);
+    assert_eq!(c.fault, None);
+}
 
 #[test]
 fn danse_macabre_checks_resolved_energy_including_captured_x_and_ignores_dexterity() {
@@ -1186,6 +1206,26 @@ fn dredge_skips_empty_or_full_cases_and_caps_selection_at_remaining_hand_space()
 }
 
 #[test]
+fn genetic_algorithm_growth_reaches_its_deck_version() {
+    // GeneticAlgorithm.OnPlay: BuffFromPlay on the combat copy and on its DeckVersion, so the
+    // next combat's copy gains 1 + 3 (gate seed 33634286198667: 9 block, not 6).
+    use sts2_sim::{card::Card, tables::CardId};
+    let mut c = combat();
+    let p = c.add_player(50, 50, 3, 0, &[Card::from_factory(CardId::GeneticAlgorithm, false, 100).unwrap()]);
+    let k = c.players[p].starting_deck[0];
+    c.play_card_effect(k, None);
+    assert_eq!(c.cr(p).block, 1);
+    assert_eq!(c.cards[k as usize].block, Some(4));
+    assert_eq!(c.player_deck(p)[0].block, Some(4));
+    let mut next = combat();
+    let q = next.add_player(50, 50, 3, 0, c.player_deck(p));
+    let k = next.players[q].starting_deck[0];
+    next.play_card_effect(k, None);
+    assert_eq!(next.cr(q).block, 4);
+    assert_eq!((c.fault, next.fault), (None, None));
+}
+
+#[test]
 fn scythe_preserves_saved_growth_and_updates_only_owners_persistent_deck() {
     use sts2_sim::{card::Card, tables::CardId};
     let mut c = combat();
@@ -1627,7 +1667,7 @@ fn high_five_is_one_pet_attack_then_vulnerable_and_only_owners_flatten_is_free()
     assert_eq!(c.power_amount(dead, PowerId::Vulnerable), 0);
     assert_eq!(c.hist.attacked_this_turn, vec![o]);
     assert_eq!((c.cards[f0 as usize].cost, c.cards[fp as usize].cost), (2, 0));
-    assert!(c.attack_stack.is_empty() && !c.pending_auto_attack);
+    assert!(c.attack_stack.is_empty());
     assert_eq!(c.fault, None);
 }
 
@@ -1709,8 +1749,9 @@ fn owner_block_then_osty_then_overkill() {
     c.apply_damage(0, 11, Props::MOVE, None);
     assert_eq!((c.cr(0).hp, c.cr(0).block, c.cr(o).hp), (48, 0, 0));
     assert!(c.cr(o).death_processed);
+    // DamageResults.AllResults (0.114.0): the original target before the Osty redirect.
     assert_eq!(c.hist.damage.iter().map(|d| (d.target, d.unblocked)).collect::<Vec<_>>(),
-               vec![(o, 6), (0, 2)]);
+               vec![(0, 2), (o, 6)]);
     assert_eq!(c.fault, None);
 }
 
@@ -1770,7 +1811,6 @@ fn osty_attack_uses_pet_strength_and_missing_pet_does_nothing() {
     c.creature_apply_power(0, PowerId::Strength, 10, None, None, false, false);
     assert_eq!(c.osty_card_hit(0, e, 5), 7);
     assert!(c.attack_stack.is_empty());
-    assert!(!c.pending_auto_attack);
     c.flush_pending_attack();
     assert_eq!(c.hist.damage.last().unwrap().dealer, Some(o));
     assert_eq!(c.fault, None);
@@ -1849,28 +1889,24 @@ fn turn_cost_cleanup_preserves_unplayable_negative_base_cost() {
 
 #[test]
 fn right_hand_returns_only_from_discard_after_owners_two_energy_play() {
-    use sts2_sim::card::Card;
-    use sts2_sim::tables::{CardId, CARD_HOOKS};
+    use sts2_sim::tables::CardId;
     let mut c = combat();
     let p = c.add_player(50, 50, 3, 0, &[]);
-    let mut right = Card::from_factory(CardId::RightHandHand, false, 1).unwrap();
-    right.owner = p;
-    c.cards.push(right);
-    c.players[p].discard.push(0);
-    c.card_hook_mask |= CARD_HOOKS[CardId::RightHandHand.index()];
-    let mut played = Card::from_factory(CardId::StrikeIronclad, false, 2).unwrap();
-    played.energy_spent = 2;
-    c.cards.push(played);
-    c.fire_card_late_effects(1);
-    assert_eq!(&c.players[p].discard[..], &[0]);
-    c.cards[1].owner = p;
-    c.cards[1].energy_spent = 1;
-    c.fire_card_late_effects(1);
-    assert_eq!(&c.players[p].discard[..], &[0]);
-    c.cards[1].energy_spent = 2;
-    c.fire_card_late_effects(1);
-    assert!(c.players[p].discard.is_empty());
-    assert_eq!(&c.players[p].hand[..], &[0]);
+    enemy(&mut c, 100);
+    let right = c.new_card(p, CardId::RightHandHand, false).unwrap();
+    c.players[p].discard.push(right);
+    c.players[0].energy = 3;
+    c.players[p].energy = 3;
+    hand_card(&mut c, 0, CardId::Bash);
+    assert!(c.play_card(0, 0, Some(0)));
+    assert!(c.players[p].discard.contains(&right));
+    hand_card(&mut c, p, CardId::StrikeIronclad);
+    assert!(c.play_card(p, 0, Some(0)));
+    assert!(c.players[p].discard.contains(&right));
+    hand_card(&mut c, p, CardId::Bash);
+    assert!(c.play_card(p, 0, Some(0)));
+    assert!(!c.players[p].discard.contains(&right));
+    assert_eq!(&c.players[p].hand[..], &[right]);
     assert_eq!(c.fault, None);
 }
 

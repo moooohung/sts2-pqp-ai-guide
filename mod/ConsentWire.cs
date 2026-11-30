@@ -25,7 +25,7 @@ static class ConsentWire
     static readonly ConditionalWeakTable<object, StrongBox<bool>> hostRunsMod = new();
     static readonly MethodInfo sendAs = AccessTools.Method(typeof(NetHostGameService), "SendMessageToClientInternal");
 
-    internal static void Install(Harmony harmony)
+    internal static void Install(GamePatcher harmony)
     {
         foreach (var type in new[] { typeof(NetHostGameService), typeof(NetClientGameService) })
             harmony.Patch(AccessTools.Method(type, "OnPacketReceived"),

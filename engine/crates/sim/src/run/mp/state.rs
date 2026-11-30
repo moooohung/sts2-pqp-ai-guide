@@ -6,6 +6,16 @@ pub use crate::character::Character;
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerSpec { pub net_id: u64, pub character: Character }
 
+/// Basic Defends in CharacterModel.StartingDeck: Silent has five; Ironclad,
+/// Defect, Necrobinder, Regent and the Fool have four
+/// (`Models/Characters/{Silent.cs:51-55,Ironclad.cs:50-53,Fool.cs:63-66}`).
+pub(in crate::run) fn starting_defends(character: Character) -> usize {
+    match character {
+        Character::Silent => 5,
+        _ => 4,
+    }
+}
+
 /// ExtraPlayerFields / SerializableExtraPlayerFields (default-valued members
 /// are omitted by the C# JSON serializer, but remain independent player state).
 #[derive(Clone, Debug, Default)]
@@ -92,7 +102,7 @@ impl MpRoster {
         let mut players = Vec::new();
         for (slot, spec) in specs.iter().enumerate() {
             let (hp, strikes, strike, defend, extra, relic) = spec.character.starting();
-            let defends = if spec.character == Character::Ironclad { 4 } else { strikes };
+            let defends = starting_defends(spec.character);
             let mut deck = Vec::new();
             for id in std::iter::repeat_n(strike, strikes)
                 .chain(std::iter::repeat_n(defend, defends)).chain(extra.iter().copied()) {
@@ -134,5 +144,33 @@ impl MpRoster {
     /// Bind an incoming action before its subsystem may mutate the roster.
     pub fn actor(&self, net_id: u64, seat: usize) -> Result<&MpPlayer, &'static str> {
         self.player(seat).filter(|p| p.net_id == net_id).ok_or("multiplayer action actor mismatch")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tables::CardTag;
+
+    /// CharacterModel.StartingDeck Strike/Defend counts (`Models/Characters/*.cs`); the
+    /// Fool's 5/4 (`Fool.cs:58-66`) is also the a6cc282c original seat-2 deck in
+    /// `targeted/mp_segments/mp3-ironclad-silent-fool-a10-seed73005` row 0.
+    #[test]
+    fn solo_and_every_seat_start_with_the_source_basic_defend_count() {
+        for (character, strikes, defends) in [(Character::Ironclad, 5, 4), (Character::Silent, 5, 5),
+            (Character::Defect, 4, 4), (Character::Necrobinder, 4, 4), (Character::Regent, 4, 4),
+            (Character::Fool, 5, 4)] {
+            let count = |deck: &[Card], tag| deck.iter().filter(|c| c.has_tag(tag)
+                && c.rarity == crate::tables::CardRarity::Basic).count();
+            let specs = [PlayerSpec { net_id: 1, character: Character::Ironclad },
+                PlayerSpec { net_id: 2, character }];
+            let roster = MpRoster::new("73001", &specs).unwrap();
+            let deck = &roster.player(1).unwrap().deck;
+            assert_eq!((count(deck, CardTag::Strike), count(deck, CardTag::Defend)), (strikes, defends), "{character}");
+            let solo = crate::run::RunManager::new_for_character(1, crate::run::RunOptions {
+                ascension: 0, ..Default::default() }, character);
+            let deck = &solo.run_ctx().deck;
+            assert_eq!((count(deck, CardTag::Strike), count(deck, CardTag::Defend)), (strikes, defends), "solo {character}");
+        }
     }
 }

@@ -32,6 +32,46 @@ fn debug_act_begins_with_unvisited_ancient_and_no_boss_or_inventory_grants(){
     }
 }
 #[test]
+fn debug_win_uses_real_combat_end_and_owned_boss_rewards(){
+    for act in 1..=2 {
+        let mut solo=RunManager::new_debug_late_boss(51,RunOptions::default(),Character::Silent,act).unwrap();
+        let before=solo.run_ctx().deck.len();
+        solo.debug_win_combat().unwrap();
+        assert_eq!(solo.run_ctx().deck.len(),before);
+        assert!(solo.combat().is_none_or(|c|c.is_over&&c.won));
+        assert_ne!(solo.phase(),sts2_sim::run::RunPhase::Combat);
+        let specs=[PlayerSpec{net_id:100,character:Character::Silent},PlayerSpec{net_id:101,character:Character::Regent}];
+        let mut mp=MpRun::new_debug_late_boss("51",&specs,10,act).unwrap();
+        assert_eq!(mp.world.room_id,Some(1));
+        let decks:Vec<_>=mp.roster.players().iter().map(|p|p.deck.len()).collect();
+        mp.debug_win_combat().unwrap();
+        assert!(mp.combat().unwrap().won);
+        mp.offer_rewards().unwrap();
+        assert_eq!(mp.rewards.as_ref().unwrap().len(),2);
+        for rewards in mp.rewards.as_ref().unwrap() {
+            if act==2 {
+                assert!(rewards.cards.is_empty()&&rewards.gold.is_empty()&&rewards.potion.is_none());
+            }else{assert_eq!(rewards.cards.len(),3);assert_eq!(rewards.gold.len(),1);}
+        }
+        for seat in 0..2 {
+            assert_eq!(mp.roster.player(seat).unwrap().deck.len(),decks[seat]);
+            mp.take_gold_skip_remaining_rewards(100+seat as u64,seat).unwrap();
+        }
+        assert_eq!(mp.world.run.coord,None);
+        if act==1 {
+            mp.advance_act().unwrap();assert_eq!(mp.world.run.act_index,2);
+            assert_eq!(mp.world.run.coord,None);assert_eq!(mp.world.room_id,Some(0));
+        }
+        else {
+            // C's mp/architect.rs ports the finale: RunManager.EnterNextAct after
+            // the last act enters every seat's TheArchitect event.
+            mp.proceed_after_debug_boss_rewards().unwrap();
+            assert_eq!(mp.world.current_room,Some("THE_ARCHITECT"));
+            assert_eq!(mp.phase,sts2_sim::run::mp::MpPhase::Event);
+        }
+    }
+}
+#[test]
 fn solo_debug_act_and_boss_do_not_grant_inventory_or_skip_combat() {
     for character in [Character::Ironclad,Character::Silent,Character::Defect,Character::Regent,Character::Necrobinder] {
         for act in 1..=2 {

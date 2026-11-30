@@ -2405,6 +2405,498 @@
    [
     "UNDERWORLD",
     601
+   ],
+   [
+    "MY_SHINIES",
+    602
+   ],
+   [
+    "DINGY_DAGGER",
+    603
+   ],
+   [
+    "MIGHTY_WEAPON",
+    604
+   ],
+   [
+    "MIGHTY_SHIELD",
+    605
+   ],
+   [
+    "GOD_BYRD_CARD",
+    606
+   ],
+   [
+    "ALL_IS_WELL_CARD",
+    607
+   ],
+   [
+    "ANGUISH",
+    608
+   ],
+   [
+    "ARCHERY_CARD",
+    609
+   ],
+   [
+    "ARROW_STAB",
+    610
+   ],
+   [
+    "BLOSSOM_SHOT",
+    611
+   ],
+   [
+    "BLOT_OUT_THE_SKY",
+    612
+   ],
+   [
+    "BOUNCE",
+    613
+   ],
+   [
+    "BOW_SMACK",
+    614
+   ],
+   [
+    "BRACE",
+    615
+   ],
+   [
+    "BRIGHTEN_UP",
+    616
+   ],
+   [
+    "CHO_BARBS_CARD",
+    617
+   ],
+   [
+    "CHO_CHORUS",
+    618
+   ],
+   [
+    "CHO_FIRM",
+    619
+   ],
+   [
+    "CHO_KI",
+    620
+   ],
+   [
+    "CHO_LIMBS",
+    621
+   ],
+   [
+    "CHO_READY",
+    622
+   ],
+   [
+    "CODA",
+    623
+   ],
+   [
+    "COMPOST_CARD",
+    624
+   ],
+   [
+    "COVERING_FIRE_CARD",
+    625
+   ],
+   [
+    "DEEP_STRETCH",
+    626
+   ],
+   [
+    "DEFEND_FOOL",
+    627
+   ],
+   [
+    "DISLIKE_YOU_CARD",
+    628
+   ],
+   [
+    "DIVINE_SHOT",
+    629
+   ],
+   [
+    "ECSTASY_CARD",
+    630
+   ],
+   [
+    "ENCORE_CARD",
+    631
+   ],
+   [
+    "ENNUI_CARD",
+    632
+   ],
+   [
+    "ENRAPTURE",
+    633
+   ],
+   [
+    "ENSEMBLE_CARD",
+    634
+   ],
+   [
+    "EPIC_RETRIEVAL",
+    635
+   ],
+   [
+    "EXPLOSIVE_ARROWS_CARD",
+    636
+   ],
+   [
+    "FLORESCENCE",
+    637
+   ],
+   [
+    "GROWTH",
+    638
+   ],
+   [
+    "HARMONIC_SHIELD",
+    639
+   ],
+   [
+    "HEAVY_SHOT",
+    640
+   ],
+   [
+    "HIDDEN_ROOTS_CARD",
+    641
+   ],
+   [
+    "HOBBLING_SHOT",
+    642
+   ],
+   [
+    "HONING_CARD",
+    643
+   ],
+   [
+    "JEST",
+    644
+   ],
+   [
+    "KI_CHANT",
+    645
+   ],
+   [
+    "KI_HOP",
+    646
+   ],
+   [
+    "KI_REST",
+    647
+   ],
+   [
+    "KI_VERSE_CARD",
+    648
+   ],
+   [
+    "KI_WHIP",
+    649
+   ],
+   [
+    "LOCKED_IN",
+    650
+   ],
+   [
+    "FOOLISH_SHOT",
+    651
+   ],
+   [
+    "LOST_LUTE_CARD",
+    652
+   ],
+   [
+    "LULLABY_CARD",
+    653
+   ],
+   [
+    "MELODIC_SHOT",
+    654
+   ],
+   [
+    "MOTIF_CARD",
+    655
+   ],
+   [
+    "MOURNING_BLOW",
+    656
+   ],
+   [
+    "MYTHIC_FORM_CARD",
+    657
+   ],
+   [
+    "NAIL",
+    658
+   ],
+   [
+    "NOCK",
+    659
+   ],
+   [
+    "PUNCH_OF_JOY",
+    660
+   ],
+   [
+    "QUICK_SHOT",
+    661
+   ],
+   [
+    "QUIETUS_CARD",
+    662
+   ],
+   [
+    "QUIVER",
+    663
+   ],
+   [
+    "RAIN_SHOT",
+    664
+   ],
+   [
+    "RAPID_SHOT",
+    665
+   ],
+   [
+    "RECALL",
+    666
+   ],
+   [
+    "REPEAT_SHOT",
+    667
+   ],
+   [
+    "RHYTHM_STRIKE",
+    668
+   ],
+   [
+    "RUMMAGE",
+    669
+   ],
+   [
+    "SELF_DEPRECATE",
+    670
+   ],
+   [
+    "SERRATED_ARROWS_CARD",
+    671
+   ],
+   [
+    "SHOW_OFF_CARD",
+    672
+   ],
+   [
+    "SIMPLETON_CARD",
+    673
+   ],
+   [
+    "SKY_SHOT",
+    674
+   ],
+   [
+    "SONG_PATH_CARD",
+    675
+   ],
+   [
+    "SORROWFUL_STRIKE",
+    676
+   ],
+   [
+    "STEADY_CADENCE",
+    677
+   ],
+   [
+    "STRIKE_FOOL",
+    678
+   ],
+   [
+    "TIMBER",
+    679
+   ],
+   [
+    "TRICK_SHOT",
+    680
+   ],
+   [
+    "TUNE_CARD",
+    681
+   ],
+   [
+    "UPROOT",
+    682
+   ],
+   [
+    "VIOLENT_CHORD_CARD",
+    683
+   ],
+   [
+    "VITRIOL",
+    684
+   ],
+   [
+    "WAH_BLAST",
+    685
+   ],
+   [
+    "WAH_CHO",
+    686
+   ],
+   [
+    "WAH_CHO_KI",
+    687
+   ],
+   [
+    "WAH_HAMMER",
+    688
+   ],
+   [
+    "WAH_KI",
+    689
+   ],
+   [
+    "WAH_SYMPHONY",
+    690
+   ],
+   [
+    "WAH_SWEEP",
+    691
+   ],
+   [
+    "WAH_TOUCH",
+    692
+   ],
+   [
+    "WHISTLING_ARROWS",
+    693
+   ],
+   [
+    "WREST",
+    694
+   ],
+   [
+    "YAH_CARD",
+    695
+   ],
+   [
+    "YOGA",
+    696
+   ],
+   [
+    "AMNESIA_CARD",
+    697
+   ],
+   [
+    "DEATH",
+    698
+   ],
+   [
+    "JOY",
+    699
+   ],
+   [
+    "JUDGEMENT",
+    700
+   ],
+   [
+    "JUSTICE",
+    701
+   ],
+   [
+    "STRENGTH_CARD",
+    702
+   ],
+   [
+    "TEMPERANCE",
+    703
+   ],
+   [
+    "THE_CHARIOT",
+    704
+   ],
+   [
+    "THE_DEVIL",
+    705
+   ],
+   [
+    "THE_FOOL",
+    706
+   ],
+   [
+    "THE_LOVERS",
+    707
+   ],
+   [
+    "THE_EMPEROR",
+    708
+   ],
+   [
+    "THE_EMPRESS",
+    709
+   ],
+   [
+    "THE_HANGED_MAN",
+    710
+   ],
+   [
+    "THE_HERMIT",
+    711
+   ],
+   [
+    "THE_HIEROPHANT",
+    712
+   ],
+   [
+    "THE_HIGH_PRIESTESS",
+    713
+   ],
+   [
+    "THE_MAGICIAN",
+    714
+   ],
+   [
+    "THE_MOON",
+    715
+   ],
+   [
+    "THE_SHOT",
+    716
+   ],
+   [
+    "THE_STAR",
+    717
+   ],
+   [
+    "THE_SUN",
+    718
+   ],
+   [
+    "THE_TOWER",
+    719
+   ],
+   [
+    "THE_WORLD",
+    720
+   ],
+   [
+    "WHEEL_OF_FORTUNE",
+    721
+   ],
+   [
+    "SADNESS",
+    722
+   ],
+   [
+    "OPTIMISM",
+    723
+   ],
+   [
+    "TWIN_SHOT",
+    724
    ]
   ]
  },
@@ -2521,6 +3013,22 @@
    [
     "SHIV",
     5
+   ],
+   [
+    "WAH",
+    6
+   ],
+   [
+    "CHO",
+    7
+   ],
+   [
+    "KI",
+    8
+   ],
+   [
+    "SHOOT",
+    9
    ]
   ]
  },
@@ -3961,6 +4469,138 @@
    [
     "HYPERBEAM_FOCUS_DOWN",
     280
+   ],
+   [
+    "GOD_BYRD",
+    281
+   ],
+   [
+    "WUPPYS_LOYALTY",
+    282
+   ],
+   [
+    "AIM",
+    283
+   ],
+   [
+    "ALL_IS_WELL",
+    284
+   ],
+   [
+    "AMNESIA",
+    285
+   ],
+   [
+    "ARCHERY",
+    286
+   ],
+   [
+    "CHO_BARBS",
+    287
+   ],
+   [
+    "COMPOST",
+    288
+   ],
+   [
+    "CONDUCTORS_BATON",
+    289
+   ],
+   [
+    "COVERING_FIRE",
+    290
+   ],
+   [
+    "DISLIKE_YOU",
+    291
+   ],
+   [
+    "ECSTASY",
+    292
+   ],
+   [
+    "ENCORE",
+    293
+   ],
+   [
+    "ENNUI",
+    294
+   ],
+   [
+    "ENSEMBLE",
+    295
+   ],
+   [
+    "EXPLOSIVE_ARROWS",
+    296
+   ],
+   [
+    "HIDDEN_ROOTS",
+    298
+   ],
+   [
+    "HONING",
+    299
+   ],
+   [
+    "IMPALED",
+    300
+   ],
+   [
+    "KI_VERSE",
+    301
+   ],
+   [
+    "LOST_LUTE",
+    302
+   ],
+   [
+    "LULLABY",
+    303
+   ],
+   [
+    "MOTIF",
+    304
+   ],
+   [
+    "MYTHIC_FORM",
+    305
+   ],
+   [
+    "QUIETUS",
+    306
+   ],
+   [
+    "SERRATED_ARROWS",
+    307
+   ],
+   [
+    "SHOW_OFF",
+    308
+   ],
+   [
+    "SIMPLETON",
+    309
+   ],
+   [
+    "SONG_PATH",
+    310
+   ],
+   [
+    "STRETCH",
+    311
+   ],
+   [
+    "TUNE",
+    312
+   ],
+   [
+    "VIOLENT_CHORD",
+    313
+   ],
+   [
+    "YAH",
+    314
    ]
   ]
  },
@@ -4119,6 +4759,10 @@
    [
     "SKIP_HURT_ANIM",
     16
+   ],
+   [
+    "FROM_ARROW",
+    32
    ]
   ]
  },
@@ -5324,6 +5968,74 @@
    [
     "WINGED_BOOTS",
     300
+   ],
+   [
+    "BATH_ROBES",
+    301
+   ],
+   [
+    "BATH_TOWEL",
+    302
+   ],
+   [
+    "BYRDINE",
+    303
+   ],
+   [
+    "MIGHTY_WINGS",
+    304
+   ],
+   [
+    "OBSIDIAN_VICE",
+    305
+   ],
+   [
+    "THUMBSCREW",
+    306
+   ],
+   [
+    "TORMENTOUS_COLLAR",
+    307
+   ],
+   [
+    "WUPPY",
+    308
+   ],
+   [
+    "BIZARRE_LAMP",
+    309
+   ],
+   [
+    "CONDUCTORS_BATON",
+    310
+   ],
+   [
+    "EXERCISE_MAT",
+    311
+   ],
+   [
+    "FERTILIZER",
+    312
+   ],
+   [
+    "OCARINA",
+    313
+   ],
+   [
+    "SONG_BOW",
+    314
+   ],
+   [
+    "TWINE",
+    315
+   ],
+   [
+    "WHITTLING_KNIFE",
+    316
+   ],
+   [
+    "STORYTELLER",
+    317
    ]
   ]
  },
@@ -5365,7 +6077,128 @@
    [
     "DEPRECATED",
     9
+   ],
+   [
+    "FOOL",
+    10
    ]
   ]
+ },
+ "_unevaluated_relics": {
+  "_doc": "0.113.0 relic identities declared before B's evaluated potions_relics.json entry exists. Source facts only (RelicModel property overrides, RelicPool membership); no evaluated combat hooks. An evaluated entry always wins and must agree on rarity/pool.",
+  "BIZARRE_LAMP": {
+   "rarity": "SHOP",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "evidence": "Models/Relics/BizarreLamp.cs:16; Models/RelicPools/FoolRelicPool.cs:21"
+  },
+  "CONDUCTORS_BATON": {
+   "rarity": "RARE",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "evidence": "Models/Relics/ConductorsBaton.cs:19; Models/RelicPools/FoolRelicPool.cs:22"
+  },
+  "EXERCISE_MAT": {
+   "rarity": "COMMON",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "evidence": "Models/Relics/ExerciseMat.cs:17; Models/RelicPools/FoolRelicPool.cs:23"
+  },
+  "FERTILIZER": {
+   "rarity": "RARE",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "evidence": "Models/Relics/Fertilizer.cs:16; Models/RelicPools/FoolRelicPool.cs:24"
+  },
+  "OCARINA": {
+   "rarity": "UNCOMMON",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "evidence": "Models/Relics/Ocarina.cs:24; Models/RelicPools/FoolRelicPool.cs:25"
+  },
+  "SONG_BOW": {
+   "rarity": "STARTER",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "evidence": "Models/Relics/SongBow.cs:15; Models/RelicPools/FoolRelicPool.cs:26"
+  },
+  "TWINE": {
+   "rarity": "RARE",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "evidence": "Models/Relics/Twine.cs:16; Models/RelicPools/FoolRelicPool.cs:27"
+  },
+  "WHITTLING_KNIFE": {
+   "rarity": "UNCOMMON",
+   "pool": "FOOL",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "evidence": "Models/Relics/WhittlingKnife.cs:15; Models/RelicPools/FoolRelicPool.cs:28"
+  },
+  "STORYTELLER": {
+   "rarity": "STARTER",
+   "pool": "EVENT",
+   "stackable": false,
+   "upon_pickup": false,
+   "spawns_pets": false,
+   "shops": true,
+   "evidence": "Models/Relics/Storyteller.cs:20; Models/RelicPools/EventRelicPool.cs:144"
+  }
+ },
+ "_unevaluated_potions": {
+  "_doc": "0.113.0 Fool potions declared before an evaluated potions_relics.json entry exists: PotionModel overrides (Models/Potions/<Name>.cs) and FoolPotionPool -> Timeline/Epochs/Fool4Epoch.cs order.",
+  "PrecisionPotion": {
+   "id": "PrecisionPotion",
+   "rarity": "COMMON",
+   "usage": "COMBAT_ONLY",
+   "target": "ANY_PLAYER",
+   "character_specific": true,
+   "character_pool": "Fool",
+   "gen_combat": true,
+   "evidence": "Models/Potions/PrecisionPotion.cs"
+  },
+  "BottledSong": {
+   "id": "BottledSong",
+   "rarity": "UNCOMMON",
+   "usage": "COMBAT_ONLY",
+   "target": "ANY_PLAYER",
+   "character_specific": true,
+   "character_pool": "Fool",
+   "gen_combat": true,
+   "evidence": "Models/Potions/BottledSong.cs"
+  },
+  "CrystallineEuphoria": {
+   "id": "CrystallineEuphoria",
+   "rarity": "RARE",
+   "usage": "COMBAT_ONLY",
+   "target": "ANY_PLAYER",
+   "character_specific": true,
+   "character_pool": "Fool",
+   "gen_combat": true,
+   "evidence": "Models/Potions/CrystallineEuphoria.cs"
+  }
  }
 }

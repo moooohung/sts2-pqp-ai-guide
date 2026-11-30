@@ -336,6 +336,8 @@ fn philosopher_rows_proven(pools: &[sts2_sim::character::Character], actions: &[
             sts2_sim::character::Character::Regent => ("Regent Philosopher", "Card rewards from Regent pool"),
             sts2_sim::character::Character::Silent => ("Silent Philosopher", "Card rewards from Silent pool"),
             sts2_sim::character::Character::Defect => ("Defect Philosopher", "Card rewards from Defect pool"),
+            // The frozen r7 teacher has no Fool pool; refuse rather than invent its text.
+            sts2_sim::character::Character::Fool => return false,
         };
         if !metadata_row_proven(action, ["pool_1","pool_2","pool_3"][i], label, text) { return false; }
     }
@@ -601,6 +603,7 @@ fn write_inner(run:&RunManager, actions:&[RunAction], b:&mut ObsBuffers<'_>, pro
             let character=match run.observation_philosopher_pool(ordinal) {
                 Some(sts2_sim::character::Character::Ironclad)=>"Ironclad",Some(sts2_sim::character::Character::Silent)=>"Silent",Some(sts2_sim::character::Character::Defect)=>"Defect",
                 Some(sts2_sim::character::Character::Regent)=>"Regent",Some(sts2_sim::character::Character::Necrobinder)=>"Necrobinder",
+                Some(sts2_sim::character::Character::Fool)=>return Err(ObsError::UnsupportedState("frozen r7 vocabulary has no Fool philosopher pool")),
                 None=>return Err(ObsError::UnsupportedState("Philosopher retained character pool missing")),
             };
             b.candidate_token_named(slot,3,"character",character)?;

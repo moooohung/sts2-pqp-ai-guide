@@ -29,7 +29,12 @@ fn displayed_relic_counters_follow_original_public_values() {
         (RelicId::PaelsTooth, 4, Some(4), Some(4)),
         (RelicId::PaelsTooth, 0, None, None),
         (RelicId::BrilliantScarf, 4, None, Some(4)),
-        (RelicId::BrilliantScarf, 5, None, None),
+        (RelicId::BrilliantScarf, 5, None, Some(5)),
+        (RelicId::BrilliantScarf, 6, None, None),
+        (RelicId::Byrdpip, 4, Some(4), Some(4)),
+        (RelicId::Byrdpip, 6, Some(6), Some(6)),
+        (RelicId::Byrdpip, 9, Some(6), Some(6)),
+        (RelicId::Wuppy, 41, Some(41), Some(41)),
         (RelicId::Metronome, 6, None, Some(6)),
         (RelicId::Metronome, 7, None, None),
         (RelicId::PaelsLegion, 2, None, Some(2)),
@@ -46,4 +51,13 @@ fn displayed_relic_counters_follow_original_public_values() {
         assert_eq!(relic_counter(&relic, None), outside, "{id:?} outside");
         assert_eq!(relic_counter(&relic, Some(&c)), inside, "{id:?} combat");
     }
+}
+
+#[test]
+fn impaled_displays_its_hit_counter_not_its_amount() {
+    // 0.113.0 ImpaledPower.cs:33 DisplayAmount => HitCounter (E stores it in vars[0]).
+    let mut c = Combat::new(RunManager::new(7, sts2_sim::run::RunOptions::default()).run_ctx().clone(), 7);
+    c.powers.push(sts2_sim::creature::Power { id: PowerId::Impaled, amount: 1, payload: 0, skip_next_tick: false,
+        applier: Some(0), ignore_next_instance: false, owner: 1, vars: [2, 0, 0, 0], target: None });
+    assert_eq!(power_counter(&c, (c.powers.len() - 1) as sts2_sim::creature::PRef), 2);
 }

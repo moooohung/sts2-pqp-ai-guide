@@ -1,7 +1,7 @@
 //! Original C# reward flows → existing native actions, not a new action space.
 //! Audited game 0861bfa1: Rewards/CardReward.cs::OnSelect opens a selector and
 //! awaits its choice; Reward.cs::SelectUnsynchronized then removes the reward.
-//! GoldReward.cs::OnSelect calls GainGold once per reward. These rules identify
+//! These rules identify
 //! candidate folds only: callers must still replay and compare the resulting
 //! native-boundary checkpoint before admitting a sample.
 use sts2_native_obs::Command;
@@ -28,9 +28,6 @@ pub enum FoldError {
     SeatMismatch,
     ParentMismatch,
     OfferedIdentityMismatch,
-    PartialGoldCollection,
-    GoldOrderMismatch,
-    MissingLeaveBoundary,
     InvalidForcedSelector,
     UnknownCardIdentity,
 }
@@ -41,9 +38,6 @@ impl FoldError {
             Self::SeatMismatch => "FOLD_SEAT_MISMATCH",
             Self::ParentMismatch => "FOLD_PARENT_MISMATCH",
             Self::OfferedIdentityMismatch => "FOLD_OFFER_IDENTITY_MISMATCH",
-            Self::PartialGoldCollection => "FOLD_PARTIAL_GOLD_COLLECTION",
-            Self::GoldOrderMismatch => "FOLD_GOLD_ORDER_MISMATCH",
-            Self::MissingLeaveBoundary => "FOLD_MISSING_REWARD_LEAVE_BOUNDARY",
             Self::InvalidForcedSelector => "FOLD_NOT_FORCED_SELECTOR",
             Self::UnknownCardIdentity => "FOLD_UNKNOWN_CARD_IDENTITY",
         }
@@ -83,7 +77,8 @@ pub struct RewardFold {
     pub checkpoint_seq: u32,
 }
 
-/// OpenReward(card) + its authenticated PickCard child → MpTakeCard(index).
+/// OpenReward(card) + its authenticated PickCard child → the pick MpTakeCard(index),
+/// replayed after the MpOpenCardReward that opens the card screen.
 /// No mutable inventory, RNG, or other original input may be repaired here.
 pub fn fold_card_reward(open_seq: u32, seat: u8, choice: Option<&CardRewardChoice>)
     -> Result<RewardFold, FoldError>
@@ -100,48 +95,9 @@ pub fn fold_card_reward(open_seq: u32, seat: u8, choice: Option<&CardRewardChoic
         consumed_sequences: vec![open_seq, choice.seq], checkpoint_seq: open_seq })
 }
 
-pub struct GoldCollection {
-    pub seq: u32,
-    pub seat: u8,
-    pub amount: i32,
-}
-
-/// Individual GoldReward selections followed by leaving the reward screen →
-/// MpTakeGoldSkipRemaining. The native implementation applies GainGold once
-/// per entry in its stored order, then completes this seat's rewards.
-/// A prefix, reordered collection, or still-open menu has no exact fold.
-pub fn fold_gold_tail(seat: u8, offered: &[i32], collected: &[GoldCollection],
-    leave_seq: Option<u32>) -> Result<RewardFold, FoldError>
-{
-    let checkpoint_seq = leave_seq.ok_or(FoldError::MissingLeaveBoundary)?;
-    if offered.len() != collected.len() { return Err(FoldError::PartialGoldCollection); }
-    let mut consumed_sequences = Vec::with_capacity(collected.len());
-    for (index, (amount, input)) in offered.iter().zip(collected).enumerate() {
-        if input.seat != seat { return Err(FoldError::SeatMismatch); }
-        if amount != &input.amount { return Err(FoldError::GoldOrderMismatch); }
-        if input.seq > checkpoint_seq || index > 0 && input.seq <= collected[index-1].seq {
-            return Err(FoldError::GoldOrderMismatch);
-        }
-        consumed_sequences.push(input.seq);
-    }
-    Ok(RewardFold { seat, command: Command::MpTakeGoldSkipRemaining,
-        consumed_sequences, checkpoint_seq })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn gold_requires_complete_ordered_collections_and_a_leave_boundary() {
-        let inputs = [GoldCollection { seq: 4, seat: 1, amount: 13 },
-            GoldCollection { seq: 6, seat: 1, amount: 15 }];
-        assert_eq!(fold_gold_tail(1, &[13,15], &inputs, Some(7)).unwrap().command,
-            Command::MpTakeGoldSkipRemaining);
-        assert_eq!(fold_gold_tail(1, &[13,15], &inputs[..1], Some(7)), Err(FoldError::PartialGoldCollection));
-        assert_eq!(fold_gold_tail(1, &[15,13], &inputs, Some(7)), Err(FoldError::GoldOrderMismatch));
-        assert_eq!(fold_gold_tail(1, &[13,15], &inputs, None), Err(FoldError::MissingLeaveBoundary));
-        assert_eq!(fold_gold_tail(0, &[13,15], &inputs, Some(7)), Err(FoldError::SeatMismatch));
-    }
     #[test]
     fn forced_headbutt_does_not_suppress_a_real_selection() {
         assert_eq!(fold_forced_headbutt(&[],&[]),Ok(()));

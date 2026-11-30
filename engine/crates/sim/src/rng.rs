@@ -3,7 +3,7 @@
 //! for the few legacy call sites that use it.
 
 pub const INT_MAX: i64 = 2_147_483_647;
-pub const RNG_ALGORITHM: &str = "sts2-0861bfa1-xoshiro256ss-xxh64-v1";
+pub const RNG_ALGORITHM: &str = "sts2-a6cc282c-xoshiro256ss-xxh64-v1";
 
 const P1: u64 = 11400714785074694791;
 const P2: u64 = 14029467366897019727;
@@ -236,12 +236,20 @@ impl Rng {
         self.inner.next_u64()
     }
 
-    /// In-place Fisher-Yates from the end, as `Rng.shuffle`.
+    /// ListExtensions.UnstableShuffle (0.113.0): one parent draw, even for
+    /// empty/singleton lists; all swaps consume a private child stream.
     pub fn shuffle<T>(&mut self, items: &mut [T]) {
+        let mut child = Rng::new(self.next_unsigned_long_raw());
         for index in (1..items.len()).rev() {
-            let swap = self.next_int(0, index as i64) as usize;
+            let swap = child.next_int(0, index as i64) as usize;
             items.swap(index, swap);
         }
+    }
+
+    /// ListExtensions.StableShuffle sorts by the model's comparison first.
+    pub fn stable_shuffle<T: Ord>(&mut self, items: &mut [T]) {
+        items.sort();
+        self.shuffle(items);
     }
 
     pub fn choice_index(&mut self, len: usize) -> usize {
@@ -364,5 +372,37 @@ impl DotNetRandom {
 
     pub fn sample(&mut self) -> f64 {
         self.internal_sample() as f64 * (1.0 / INT_MAX as f64)
+    }
+}
+
+#[cfg(test)]
+mod shuffle_0113_tests {
+    use super::Rng;
+
+    #[test]
+    fn every_shuffle_consumes_one_parent_draw_and_preserves_the_population() {
+        // ListExtensions.cs:46-65, including lists with no possible swap.
+        for len in [0, 1, 2, 17] {
+            let mut rng = Rng::new(113);
+            let mut items: Vec<_> = (0..len).collect();
+            rng.shuffle(&mut items);
+            assert_eq!(rng.counter, 1, "length {len}");
+            assert_eq!(rng.inner.counter, 1, "length {len}");
+            items.sort();
+            assert_eq!(items, (0..len).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn stable_shuffle_is_independent_of_input_order() {
+        let mut forward = vec![1, 2, 3, 4, 5];
+        let mut reverse = vec![5, 4, 3, 2, 1];
+        let mut a = Rng::new(113);
+        let mut b = a.clone();
+        a.stable_shuffle(&mut forward);
+        b.stable_shuffle(&mut reverse);
+        assert_eq!(forward, reverse);
+        assert_eq!(a, b);
+        assert_eq!(a.counter, 1);
     }
 }

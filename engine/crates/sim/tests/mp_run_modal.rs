@@ -10,6 +10,31 @@ fn run(seats: usize) -> MpRun {
     run
 }
 
+#[test]
+fn paels_growth_modal_binds_card_identity_and_effect_to_each_owner() {
+    for seats in 2..=4 {
+        for owner in 0..seats {
+            let mut run = run(seats);
+            let rngs: Vec<_> = run.roster.players().iter().map(|p| p.rngs.clone()).collect();
+            assert!(run.obtain_paels_growth(999, owner).is_err());
+            run.obtain_paels_growth(100 + owner as u64, owner).unwrap();
+            let choices = run.paels_growth_choices[owner].clone().unwrap();
+            let ids: Vec<_> = run.roster.player(owner).unwrap().deck.iter().map(|c| c.instance_id).collect();
+            assert_eq!(choices, ids);
+            let other = (owner + 1) % seats;
+            let foreign = run.roster.player(other).unwrap().deck[0].instance_id;
+            assert!(run.select_paels_growth_card(100 + owner as u64, owner, foreign).is_err());
+            assert!(run.select_paels_growth_card(999, owner, choices[0]).is_err());
+            run.select_paels_growth_card(100 + owner as u64, owner, choices[0]).unwrap();
+            for (seat, player) in run.roster.players().iter().enumerate() {
+                assert_eq!(player.deck[0].enchantments.iter().any(|&(name, amount)| name == EnchantmentId::Clone && amount == 4),
+                    seat == owner);
+                assert_eq!(player.rngs, rngs[seat]);
+            }
+            assert!(run.paels_growth_choices[owner].is_none());
+        }
+    }
+}
 
 #[test]
 fn paels_growth_automatically_selects_only_eligible_card_and_handles_empty_deck() {
@@ -99,14 +124,14 @@ fn shears_removal_screen_is_mandatory_atomic_and_owned_by_each_remote_seat() {
 }
 
 #[test]
-fn shears_auto_selection_handles_small_decks_and_owner_death_without_party_loss() {
+fn shears_auto_selection_handles_small_decks_and_lethal_owner_damage() {
     let mut run = run(4);
     run.roster.player_mut(2).unwrap().deck.truncate(1);
     run.roster.player_mut(2).unwrap().hp = 9;
     run.obtain_precarious_shears(102, 2).unwrap();
     assert!(run.shears_choices[2].is_none());
     assert!(run.roster.player(2).unwrap().deck.is_empty());
-    assert_eq!(run.roster.player(2).unwrap().hp, 0);
+    assert_eq!(run.roster.player(2).unwrap().hp, 1);
     assert_eq!(run.roster.player(0).unwrap().hp, 80);
     assert_eq!(run.phase, MpPhase::Map);
 }
@@ -130,6 +155,43 @@ fn shears_uses_curse_first_deck_order_excludes_eternal_and_blocks_map_until_reso
     assert_eq!(run.vote(100, 0, dest), Err("owner pickup choice pending"));
 }
 
+#[test]
+fn pandoras_box_uses_owner_transformations_and_transforms_only_each_remote_owners_deck() {
+    use sts2_sim::tables::{CardId, CardRarity};
+    for owner in 1..4 {
+        let mut run = run(4);
+        let players: Vec<_> = run.roster.players().iter().map(|p| format!("{p:?}")).collect();
+        let rngs: Vec<_> = run.roster.players().iter().map(|p| p.rngs.clone()).collect();
+        let niche = run.world.run.rngs.niche.counter;
+        let originals: Vec<_> = run.roster.player(owner).unwrap().deck.iter().map(|c| c.instance_id).collect();
+        let preview = run.obtain_pandoras_box(100 + owner as u64, owner).unwrap();
+        assert_eq!(preview.len(), 9);
+        assert_eq!(run.world.run.rngs.niche.counter, niche);
+        for (seat, p) in run.roster.players().iter().enumerate() {
+            if seat != owner {
+                assert_eq!(p.rngs, rngs[seat]);
+                assert_eq!(format!("{p:?}"), players[seat]);
+            } else {
+                assert_eq!(p.rngs.transformations.counter, rngs[seat].transformations.counter + 9);
+                assert_eq!((&p.rngs.rewards, &p.rngs.shops, &p.rngs.non_combat_generation),
+                    (&rngs[seat].rewards, &rngs[seat].shops, &rngs[seat].non_combat_generation));
+                assert_eq!(p.deck.len(), 10);
+                assert_eq!(p.deck[0].id, CardId::Bash);
+                for card in &p.deck[1..] {
+                    assert!(!originals.contains(&card.instance_id));
+                    assert!(matches!(card.rarity, CardRarity::Common | CardRarity::Uncommon | CardRarity::Rare));
+                    assert_eq!(card.owner as usize, owner);
+                    assert_eq!(card.floor_added_to_deck, Some(1));
+                    assert!(!card.upgraded);
+                }
+            }
+        }
+        assert_eq!(run.phase, MpPhase::Map); // preview does not block progression
+        // RelicCmd.Obtain has no duplicate check; a second box finds no basic
+        // Strike/Defend left to transform (PandorasBox.cs:22-25).
+        assert!(run.obtain_pandoras_box(100 + owner as u64, owner).unwrap().is_empty());
+    }
+}
 
 #[test]
 fn pandoras_box_preserves_eternal_basics_and_bing_bong_clones_each_replacement_once() {
@@ -138,8 +200,10 @@ fn pandoras_box_preserves_eternal_basics_and_bing_bong_clones_each_replacement_o
     let preserved = run.roster.player(2).unwrap().deck[0].instance_id;
     run.roster.player_mut(2).unwrap().deck[0].keywords |= KW_ETERNAL;
     let niche = run.world.run.rngs.niche.counter;
+    let transforms = run.roster.player(2).unwrap().rngs.transformations.counter;
     assert_eq!(run.obtain_pandoras_box(102, 2).unwrap().len(), 8);
-    assert_eq!(run.world.run.rngs.niche.counter, niche + 8);
+    assert_eq!(run.world.run.rngs.niche.counter, niche);
+    assert_eq!(run.roster.player(2).unwrap().rngs.transformations.counter, transforms + 8);
     assert_eq!(run.roster.player(2).unwrap().deck[0].instance_id, preserved);
 
     // CardCmd.Transform fires AfterCardChangedPiles for every Deck replacement;
@@ -150,9 +214,11 @@ fn pandoras_box_preserves_eternal_basics_and_bing_bong_clones_each_replacement_o
     run.roster.player_mut(3).unwrap().relics.push(relic);
     let before_len = run.roster.player(3).unwrap().deck.len();
     let niche = run.world.run.rngs.niche.counter;
+    let transforms = run.roster.player(3).unwrap().rngs.transformations.counter;
     let preview = run.obtain_pandoras_box(103, 3).unwrap();
     assert!(!preview.is_empty());
-    assert_eq!(run.world.run.rngs.niche.counter, niche + preview.len() as u64);
+    assert_eq!(run.world.run.rngs.niche.counter, niche);
+    assert_eq!(run.roster.player(3).unwrap().rngs.transformations.counter, transforms + preview.len() as u64);
     let deck = &run.roster.player(3).unwrap().deck;
     assert_eq!(deck.len(), before_len + preview.len());
     for shown in &preview {
@@ -208,14 +274,16 @@ fn small_capsule_pauses_neow_at_the_real_retained_offer_instead_of_auto_obtainin
         .into_iter().enumerate().map(|(seat, character)| PlayerSpec {
             net_id: seat as u64 + 1, character,
         }).collect::<Vec<_>>();
-    // Original-DLL 024's fixture inputs produce SmallCapsule -> Tea Set.
+    // No 0.113 MP capture picks Small Capsule (solo rows: Ancient replay), so
+    // seat 0's Neow offer is set to it; the offered relic itself is not asserted.
     let mut run = MpRun::new("73003", &specs, 0).unwrap();
+    run.neow[0][1] = RelicId::SmallCapsule;
     run.choose_neow(1, 0, 1).unwrap();
-    assert_eq!(run.relic_rewards[0], Some(RelicId::VenerableTeaSet));
+    let offered = run.relic_rewards[0].expect("SmallCapsule retains its RelicReward");
     assert_eq!(run.neow_finished(0), Some(false));
     assert_eq!(run.roster.player(0).unwrap().relics.len(), 2);
     assert_eq!(run.roster.player(0).unwrap().rngs.rewards.counter, 1);
-    assert!(run.world.shared_bags.iter().all(|bag| !bag.contains(&RelicId::VenerableTeaSet)));
+    assert!(run.world.shared_bags.iter().all(|bag| !bag.contains(&offered)));
     run.select_relic_reward(1, 0, false).unwrap();
     assert_eq!(run.neow_finished(0), Some(true));
     assert_eq!(run.roster.player(0).unwrap().relics.len(), 2);

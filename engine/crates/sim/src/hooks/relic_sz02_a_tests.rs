@@ -10,22 +10,28 @@ fn sozu_energy_and_procurement_are_owner_only() {
         for seat in 0..4 { c.players[seat].character = Some(Character::Ironclad); }
         c.run.max_potion_slots = 3;
         c.run.potions = vec![None; 3];
-        for seat in 1..4 { c.players[seat].potions = Some(vec![None; 3]); }
+        for seat in 1..4 {
+            c.players[seat].potions = Some(vec![None; 3]);
+            c.players[seat].non_combat_generation_rng = Some(Rng::new(40 + seat as u64));
+        }
         for id in [RelicId::Sozu, RelicId::DelicateFrond] {
             let mut r = Relic::new(id); r.owner = owner; c.run.relics.push(r);
         }
         for seat in 0..4 { assert_eq!(c.max_energy(seat), if seat == owner { 4 } else { 3 }); }
         c.run.all_cards_unlocked = Some(true);
         // DelicateFrond generates one potion before Sozu vetoes procurement:
-        // PotionFactory rarity roll, then selection within that rarity.
-        let mut rng = c.run.rngs.combat_potion_generation.clone();
+        // PotionFactory rarity roll, then selection within that rarity, on the
+        // owner's NonCombatGeneration (DelicateFrond.cs:14, 0.113.0).
+        let mut rng = c.non_combat_generation_rng(owner).unwrap().clone();
+        let potion = c.run.rngs.combat_potion_generation.counter;
         let roll = rng.next_float(1.0);
         let rarity = if roll <= 0.1 { PotionRarity::Rare }
             else if roll <= 0.35 { PotionRarity::Uncommon } else { PotionRarity::Common };
         let pool = crate::run::potion_pools::cards(Character::Ironclad).unwrap();
         rng.choice_index(pool.iter().filter(|id| POTION_INFO[id.index()].rarity == rarity).count());
         c.fire_relics(Hook::BeforeCombatStart, Ev::None);
-        assert_eq!(c.run.rngs.combat_potion_generation.counter, rng.counter);
+        assert_eq!(c.non_combat_generation_rng(owner).unwrap().counter, rng.counter);
+        assert_eq!(c.run.rngs.combat_potion_generation.counter, potion);
         assert!(c.run.potions.iter().all(Option::is_none));
         for seat in 1..4 { assert!(c.players[seat].potions.as_ref().unwrap().iter().all(Option::is_none)); }
         assert!(c.fault.is_none(), "{:?}", c.fault);

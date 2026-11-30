@@ -13,7 +13,12 @@ impl ObservationView<'_> {
             match *self.rows.kind.get(index)? {
                 RowKind::Absent | RowKind::Global | RowKind::Seat => return None,
                 RowKind::MapNode | RowKind::MapEdge | RowKind::RouteSummary | RowKind::Boss => return Some(Map),
-                RowKind::Creature | RowKind::Intent | RowKind::Power | RowKind::Orb | RowKind::Rune => return Some(Combat),
+                // Concept hubs stay out of the pools: a pool is a mass-normalised mean, so an
+                // added member would move every migrated pool value. Hubs reach the pooled rows
+                // through their gated link messages instead.
+                RowKind::Concept => return None,
+                RowKind::Creature | RowKind::Intent | RowKind::Power | RowKind::Orb | RowKind::Rune
+                    | RowKind::Arrow => return Some(Combat),
                 RowKind::Card => return Some(if self.rows.detail[index][3]
                     == ContentId::from_index(Namespace::PileKind, sts2_sim::combat::PileKind::None as usize).unwrap() { Deck } else { Combat }),
                 RowKind::PileSummary => return Some(if self.rows.detail[index][0]

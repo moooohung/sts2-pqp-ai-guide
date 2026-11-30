@@ -5,11 +5,14 @@ use crate::identity::{ChoicePurpose, EffectId, RewardKind};
 
 #[derive(Clone, Copy, Debug)]
 pub enum NativeRewardContent<'a> {
+    /// GoldReward.Amount before ModifyGoldGained.
+    Gold(i32),
     Potion(PotionId),
     Relic(RelicId),
     SpecialCard { owner: u8, card: &'a Card },
     RemoveCard { owner: u8 },
-    Cards { cards: &'a [Card], closed: bool, reroll: bool, cards_picked: u32, rerolls_used: u32 },
+    /// `reopenable`: false once TRAINING_CARD_REWARD_REOPENS is used up.
+    Cards { cards: &'a [Card], closed: bool, reopenable: bool, reroll: bool, cards_picked: u32, rerolls_used: u32 },
     Bundles(&'a [ArrayVec<Card, 3>]),
 }
 #[derive(Clone, Copy, Debug)]
@@ -85,9 +88,9 @@ impl<'a> NativeRunChoice<'a> {
             let c = self.run.run_choice.as_ref()?;
             let deck_index = *c.candidates.get(index)?;
             let selected_order = c.selected.iter().position(|&i| i == deck_index);
+            // Cook's preview covers the grid at two picks (deck_choices.rs run_choice_actions).
             Some(NativeChoiceCard { card: self.run.run_ctx().deck.get(deck_index)?, selected_order,
-                offered: false, enabled: selected_order.is_some()
-                    || !matches!(c.kind, RunDeckChoiceKind::Cook { .. }) || c.selected.len() < 2 })
+                offered: false, enabled: !matches!(c.kind, RunDeckChoiceKind::Cook { .. }) || c.selected.len() < 2 })
         }
     }
 }
@@ -151,12 +154,14 @@ impl RunManager {
     pub fn native_reward(&self, backing_index: usize) -> Option<NativeReward<'_>> {
         let item = self.reward.items.get(backing_index)?;
         let content = match &item.kind {
+            RewardItemKind::Gold(amount) => NativeRewardContent::Gold(*amount),
             RewardItemKind::Potion(id) => NativeRewardContent::Potion(*id),
             RewardItemKind::Relic(id) => NativeRewardContent::Relic(*id),
             RewardItemKind::SpecialCard { owner, card } => NativeRewardContent::SpecialCard { owner: *owner, card },
             RewardItemKind::CardRemoval { owner } => NativeRewardContent::RemoveCard { owner: *owner },
             RewardItemKind::Card { cards, closed, reroll, progress } => NativeRewardContent::Cards {
-                cards, closed: *closed, reroll: reroll.is_some(), cards_picked: progress.cards_picked,
+                cards, closed: *closed, reopenable: self.card_reward_reopenable(progress),
+                reroll: reroll.is_some(), cards_picked: progress.cards_picked,
                 rerolls_used: progress.rerolls_used },
             RewardItemKind::CardBundles { bundles } => NativeRewardContent::Bundles(bundles),
         };
@@ -166,9 +171,10 @@ impl RunManager {
     }
     /// RewardsSet display order; stable among equal kinds. No temporary sorted vector.
     pub fn native_reward_indices(&self) -> impl Iterator<Item = usize> + '_ {
-        [2, 3, 4, 5, 7].into_iter().flat_map(move |rank| self.reward.items.iter().enumerate()
+        [1, 2, 3, 4, 5, 7].into_iter().flat_map(move |rank| self.reward.items.iter().enumerate()
             .filter_map(move |(index, item)| {
                 let order = match item.kind {
+                    RewardItemKind::Gold(_) => 1,
                     RewardItemKind::Potion(_) => 2,
                     RewardItemKind::Relic(_) => 3,
                     RewardItemKind::SpecialCard { .. } => 4,
@@ -187,6 +193,15 @@ impl RunManager {
     }
     pub fn native_treasure_relic(&self) -> Option<RelicId> {
         (self.phase == RunPhase::Treasure).then_some(self.treasure_relic).flatten()
+    }
+    /// The chest button is still the treasure room's only button (game flow only).
+    pub fn native_treasure_chest_closed(&self) -> bool {
+        self.phase == RunPhase::Treasure && !self.options.legacy_reward_modals && !self.treasure_opened
+    }
+    /// The open chest's relic was taken (or there was none): only the room's Proceed remains.
+    pub fn native_treasure_picking_finished(&self) -> bool {
+        self.phase == RunPhase::Treasure && !self.options.legacy_reward_modals && self.treasure_opened
+            && self.treasure_relic.is_none()
     }
     pub fn native_public_boss(&self) -> Option<crate::identity::PublicBossId> {
         self.visible_map().map(|_| self.acts[self.current_act].rooms.public_boss)
@@ -226,7 +241,7 @@ impl RunManager {
     }
     pub fn native_rest_offers(&self) -> impl Iterator<Item = NativeRestOffer> + '_ {
         self.rest.options.iter().enumerate().map(|(index, option)| NativeRestOffer {
-            index, kind: option.kind, enabled: option.enabled })
+            index, kind: option.kind, enabled: rest::is_enabled(option, self.run_ctx()) })
     }
     pub fn native_rest_heal_amount(&self) -> i32 {
         let run = self.run_ctx();

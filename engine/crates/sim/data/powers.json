@@ -81,7 +81,8 @@
   "after_osty_revived",
   "after_auto_pre_play_phase_entered",
   "after_card_changed_piles",
-  "after_card_changed_piles_late"
+  "after_card_changed_piles_late",
+  "after_auto_pre_play_phase_entered_early"
  ],
  "powers": {
   "ACCURACY": {
@@ -1675,6 +1676,7 @@
    "is_visible": true,
    "scale_mp": false,
    "hooks": [
+    "before_card_played",
     "after_card_played",
     "after_power_amount_changed",
     "after_turn_end"
@@ -1759,9 +1761,7 @@
    "is_visible": true,
    "scale_mp": false,
    "hooks": [
-    "after_attack",
-    "should_creature_be_removed_from_combat_after_death",
-    "should_power_be_removed_after_owner_death"
+    "after_attack"
    ],
    "extra_methods": []
   },
@@ -2657,7 +2657,6 @@
    "is_visible": true,
    "scale_mp": false,
    "hooks": [
-    "after_side_turn_start",
     "modify_hand_draw"
    ],
    "extra_methods": []
@@ -3592,7 +3591,7 @@
    "is_visible": true,
    "scale_mp": false,
    "hooks": [
-    "modify_damage_cap"
+    "modify_hp_lost_before_osty_late"
    ],
    "extra_methods": []
   },
@@ -3885,9 +3884,7 @@
    "is_temporary": false,
    "is_visible": true,
    "scale_mp": false,
-   "hooks": [
-    "after_card_played"
-   ],
+   "hooks": [],
    "extra_methods": []
   },
   "PIERCING_WAIL": {
@@ -4495,6 +4492,521 @@
    "hooks": [
     "modify_damage_additive",
     "after_turn_end"
+   ],
+   "extra_methods": []
+  },
+  "GOD_BYRD": {
+   "class": "GodByrdPower",
+   "module": "event_0113",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_player_turn_start"
+   ],
+   "extra_methods": []
+  },
+  "WUPPYS_LOYALTY": {
+   "class": "WuppysLoyaltyPower",
+   "module": "event_0113",
+   "power_type": "BUFF",
+   "stack_type": "SINGLE",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "should_allow_hitting",
+    "should_power_be_removed_after_owner_death",
+    "should_creature_be_removed_from_combat_after_death"
+   ],
+   "extra_methods": []
+  },
+  "AIM": {
+   "class": "AimPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_attack",
+    "modify_damage_additive",
+    "after_attack"
+   ],
+   "extra_methods": []
+  },
+  "ALL_IS_WELL": {
+   "class": "AllIsWellPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_card_generated_for_combat"
+   ],
+   "extra_methods": []
+  },
+  "AMNESIA": {
+   "class": "AmnesiaPower",
+   "module": "fool",
+   "power_type": "DEBUFF",
+   "stack_type": "SINGLE",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_player_turn_start",
+    "modify_hand_draw",
+    "after_turn_end"
+   ],
+   "extra_methods": []
+  },
+  "ARCHERY": {
+   "class": "ArcheryPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_side_turn_start"
+   ],
+   "extra_methods": []
+  },
+  "CHO_BARBS": {
+   "class": "ChoBarbsPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": true,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_power_amount_changed",
+    "after_turn_end"
+   ],
+   "extra_methods": []
+  },
+  "COMPOST": {
+   "class": "CompostPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [],
+   "extra_methods": [
+    "after_death"
+   ]
+  },
+  "CONDUCTORS_BATON": {
+   "class": "ConductorsBatonPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "SINGLE",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "modify_damage_multiplicative",
+    "after_side_turn_start"
+   ],
+   "extra_methods": []
+  },
+  "COVERING_FIRE": {
+   "class": "CoveringFirePower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [],
+   "extra_methods": []
+  },
+  "DISLIKE_YOU": {
+   "class": "DislikeYouPower",
+   "module": "fool",
+   "power_type": "DEBUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "modify_damage_multiplicative",
+    "after_turn_end"
+   ],
+   "extra_methods": []
+  },
+  "ECSTASY": {
+   "class": "EcstasyPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_player_turn_start"
+   ],
+   "extra_methods": []
+  },
+  "ENCORE": {
+   "class": "EncorePower",
+   "module": "fool",
+   "power_type": "DEBUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_card_played",
+    "after_card_played",
+    "after_turn_end"
+   ],
+   "extra_methods": []
+  },
+  "ENNUI": {
+   "class": "EnnuiPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_hand_draw",
+    "modify_hand_draw"
+   ],
+   "extra_methods": []
+  },
+  "ENSEMBLE": {
+   "class": "EnsemblePower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_card_played"
+   ],
+   "extra_methods": []
+  },
+  "EXPLOSIVE_ARROWS": {
+   "class": "ExplosiveArrowsPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [],
+   "extra_methods": []
+  },
+  "HIDDEN_ROOTS": {
+   "class": "HiddenRootsPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_side_turn_start"
+   ],
+   "extra_methods": []
+  },
+  "HONING": {
+   "class": "HoningPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "modify_damage_multiplicative"
+   ],
+   "extra_methods": []
+  },
+  "IMPALED": {
+   "class": "ImpaledPower",
+   "module": "fool",
+   "power_type": "NONE",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_damage_received"
+   ],
+   "extra_methods": [
+    "after_death"
+   ]
+  },
+  "KI_VERSE": {
+   "class": "KiVersePower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "modify_card_play_count",
+    "after_modifying_card_play_count",
+    "after_turn_end"
+   ],
+   "extra_methods": []
+  },
+  "LOST_LUTE": {
+   "class": "LostLutePower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_card_played"
+   ],
+   "extra_methods": []
+  },
+  "LULLABY": {
+   "class": "LullabyPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_side_turn_start",
+    "after_card_played"
+   ],
+   "extra_methods": []
+  },
+  "MOTIF": {
+   "class": "MotifPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_card_played"
+   ],
+   "extra_methods": []
+  },
+  "MYTHIC_FORM": {
+   "class": "MythicFormPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_hand_draw"
+   ],
+   "extra_methods": []
+  },
+  "QUIETUS": {
+   "class": "QuietusPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_attack",
+    "modify_damage_multiplicative",
+    "after_attack",
+    "after_turn_end"
+   ],
+   "extra_methods": []
+  },
+  "SERRATED_ARROWS": {
+   "class": "SerratedArrowsPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "modify_damage_multiplicative"
+   ],
+   "extra_methods": []
+  },
+  "SHOW_OFF": {
+   "class": "ShowOffPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": true,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_turn_end"
+   ],
+   "extra_methods": [
+    "after_death"
+   ]
+  },
+  "SIMPLETON": {
+   "class": "SimpletonPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_turn_end"
+   ],
+   "extra_methods": []
+  },
+  "SONG_PATH": {
+   "class": "SongPathPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_card_played"
+   ],
+   "extra_methods": []
+  },
+  "STRETCH": {
+   "class": "StretchPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_card_played",
+    "modify_block_additive",
+    "after_card_played"
+   ],
+   "extra_methods": []
+  },
+  "TUNE": {
+   "class": "TunePower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_card_played"
+   ],
+   "extra_methods": []
+  },
+  "VIOLENT_CHORD": {
+   "class": "ViolentChordPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_card_played"
+   ],
+   "extra_methods": []
+  },
+  "YAH": {
+   "class": "YahPower",
+   "module": "fool",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_side_turn_start"
    ],
    "extra_methods": []
   }

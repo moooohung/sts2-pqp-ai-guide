@@ -7,8 +7,10 @@ impl NativePolicy {
         // V1 is frozen from the compiled main observation manifest; the consumer
         // can be built against V2 without trusting a caller's column ordering.
         let v1:serde_json::Value=serde_json::from_str(include_str!("native_v1_schema.json"))?;
+        let v7_0111=manifest::pre_0113_v7_manifest();
+        let v7_01131=manifest::v7_01131_manifest();
         let hash=manifest["schema_hash"].as_str().ok_or("missing source schema hash")?;
-        for compiled in [&current,&v1] {
+        for compiled in [&current,v7_0111,v7_01131,&v1] {
             if manifest["schema_version"].as_u64()==compiled["schema_version"].as_u64()
                 && compiled["schema_hash"].as_str().is_some_and(|known|known.eq_ignore_ascii_case(hash)) {
                 if manifest["schema"]!=compiled["schema"] {
@@ -25,7 +27,8 @@ impl NativePolicy {
         joint:bool,device:&Device)->Result<Self,Box<dyn std::error::Error>> {
         let schema=Self::authenticated_source_schema(manifest)?;
         if schema["numeric_lanes"].as_u64()!=Some(NUMERIC_LANES as u64) ||
-            schema["id_lanes"].as_u64()!=Some(ID_LANES as u64) {
+            // ID lanes are appended (detail[4], detail[5]); a source's lanes keep their place.
+            schema["id_lanes"].as_u64().is_none_or(|lanes|lanes>ID_LANES as u64) {
             return Err("legacy numeric/ID layout cannot be transferred".into());
         }
         let registries=manifest["registries"].as_array().ok_or("missing source registries")?;
@@ -67,7 +70,8 @@ impl NativePolicy {
             old_offset+=ids.len();
         }
         let old_encoder=model.encoder.weight.val().into_data().try_to_vec::<f32>()?;
-        let mut encoder=vec![0.;(width+NUMBERS)*hidden];
+        let inputs=width+crate::native_batch::V1_NUMBERS;
+        let mut encoder=vec![0.;inputs*hidden];
         for i in 0..old_width {
             encoder[i*hidden..][..hidden].copy_from_slice(&old_encoder[i*hidden..][..hidden]);
         }
@@ -87,8 +91,26 @@ impl NativePolicy {
         model.embedding.weight=model.embedding.weight.map(|_|Tensor::from_data(
             TensorData::new(target,[rows,width]),device).set_require_grad(device.is_autodiff()));
         model.encoder.weight=model.encoder.weight.map(|_|Tensor::from_data(
-            TensorData::new(encoder,[width+NUMBERS,hidden]),device).set_require_grad(device.is_autodiff()));
+            TensorData::new(encoder,[inputs,hidden]),device).set_require_grad(device.is_autodiff()));
         Ok(model)
+    }
+    /// A plain policy as a frozen-V1-schema source: (reference, record). The V1 encoder input is
+    /// the prefix [embedding, lanes, V1 flags]; columns this build appended transfer as zero, so
+    /// the reference holds them at zero and the record drops them.
+    pub fn v1_schema_source(mut self,device:&Device)->(Self,Self) {
+        let v1_flags=v1_content_manifest()["schema"]["flags"].as_array().unwrap().len();
+        let inputs=crate::native_batch::embedding_width()+NUMERIC_LANES*4+2*v1_flags;
+        let mut weights=self.encoder.weight.val().into_data().try_to_vec::<f32>().unwrap();
+        weights[inputs*self.hidden..].fill(0.);
+        let dims=self.encoder.weight.val().dims();
+        self.encoder.weight=self.encoder.weight.map(|_|Tensor::from_data(TensorData::new(weights.clone(),dims),device)
+            .set_require_grad(device.is_autodiff()));
+        let mut source=self.clone();
+        source.encoder=LinearConfig::new(inputs,self.hidden).init(device);
+        source.encoder.weight=source.encoder.weight.map(|_|Tensor::from_data(
+            TensorData::new(weights[..inputs*self.hidden].to_vec(),[inputs,self.hidden]),device));
+        source.encoder.bias=self.encoder.bias.clone();
+        (self,source)
     }
 }
 
@@ -99,9 +121,8 @@ mod tests {
     fn transfer_matches_namespace_content_identity_after_source_id_reordering() {
         let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
         let device=Device::flex();
-        let baseline=NativePolicy::init(8,&device);
+        let (baseline,mut source)=NativePolicy::init(8,&device).v1_schema_source(&device);
         let expected=baseline.embedding.weight.val().into_data();
-        let mut source=baseline.clone();
         let mut manifest=v1_content_manifest().clone();
         let mut offset=0;
         for registry in manifest["registries"].as_array_mut().unwrap() {

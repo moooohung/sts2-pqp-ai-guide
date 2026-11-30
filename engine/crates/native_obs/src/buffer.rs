@@ -128,6 +128,8 @@ impl NativeObsV2 {
         if check.matched && check.status == Some(DecisionStatus::Actionable) { Ok(()) }
         else { Err(ContractError::StaleBinding) }
     }
+    /// Rows written so far (descriptor links read them before publication).
+    pub(crate) fn rows_written(&self) -> RowsView<'_> { self.rows.view(self.state_len as usize) }
     pub fn lengths(&self) -> (usize, usize, usize, usize) {
         (self.state_len as usize, self.candidate_len as usize, self.edge_len as usize, self.selection_len as usize)
     }
@@ -169,7 +171,8 @@ impl NativeObsV2 {
             return Ok(RowHandle(check.rows as u16));
         }
         if matches!(row.kind, RowKind::CardPreview | RowKind::UpgradePreview | RowKind::PileSummary
-            | RowKind::RouteSummary | RowKind::Boss | RowKind::EffectParameter | RowKind::Modal | RowKind::ModalOption)
+            | RowKind::RouteSummary | RowKind::Boss | RowKind::EffectParameter | RowKind::Modal | RowKind::ModalOption
+            | RowKind::Concept | RowKind::Arrow)
             || row.parent.index().is_some_and(|i| self.rows.legacy_role[i] == LegacyRowRole::V2Only) {
             row.legacy_role = LegacyRowRole::V2Only;
         }
@@ -341,6 +344,18 @@ impl NativeObsV2 {
         let binding = self.bindings[index];
         binding.validate_owner(current, net_id)?;
         Ok(binding)
+    }
+    /// Build-independent candidate identities (typed command and bound instances),
+    /// unique within the decision; slot numbers change when candidate layouts do.
+    pub fn candidate_keys(&self, slots: &[i32], current: DecisionId, net_id: u64) -> Result<Vec<String>, ContractError> {
+        let mut keys: Vec<String> = Vec::with_capacity(slots.len());
+        for &slot in slots {
+            let b = self.binding(usize::try_from(slot).map_err(|_| ContractError::InvalidBinding)?, current, net_id)?;
+            let key = format!("{:?}|{:?}|{:?}|{:?}", b.command, b.source_instance, b.target_instance, b.offer_instance);
+            let repeats = keys.iter().filter(|k| k.split('#').next() == Some(key.as_str())).count();
+            keys.push(if repeats > 0 { format!("{key}#{repeats}") } else { key });
+        }
+        Ok(keys)
     }
     pub fn selection(&self, span: SelectionSpan) -> Result<&[SelectionItem], ContractError> {
         self.view()?;

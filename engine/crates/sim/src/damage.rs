@@ -12,7 +12,9 @@ use crate::tables::*;
 #[derive(Clone, Debug)]
 pub(crate) struct MonsterAttackWalk {
     attacker: CId, base: i32, hits: i32,
-    card: Option<KRef>,
+    pub(crate) card: Option<KRef>,
+    /// Owner token of the walk's AttackCommand; a resumed walk hits under it.
+    pub(crate) scope: u32,
     targets: Vec<CId>, next: usize, started: bool,
     killed: Vec<CId>, suck: Option<PRef>,
     callbacks: Vec<DamageCallback>,
@@ -23,53 +25,177 @@ pub(crate) struct MonsterAttackWalk {
 #[derive(Clone, Debug)]
 enum MonsterAttackTail { None, Strength(i32), WaterfallStomp }
 
+pub(crate) type PostAttackFn = fn(&mut Combat, KRef, Option<CId>, &PostAttackArgs);
+
+/// Values a card OnPlay computed before its awaited attack.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PostAttackArgs {
+    pub(crate) n: i32,
+    pub(crate) creatures: Vec<CId>,
+    pub(crate) powers: Vec<crate::creature::Power>,
+    /// The awaited AttackCommand's Results, filled in once it has finished.
+    pub(crate) results: Vec<AttackHit>,
+    /// Where an awaited CreatureCmd.Damage's own results start in its command's Results.
+    pub(crate) results_from: usize,
+}
+
+impl PostAttackArgs {
+    /// `attackCommand.Results.SelectMany(r => r).Any(r => r.WasTargetKilled)`.
+    pub(crate) fn any_target_killed(&self) -> bool {
+        self.results.iter().any(|r| r.was_target_killed)
+    }
+}
+
+/// A card OnPlay continuation parked behind its unfinished awaited damage.
+#[derive(Clone, Debug)]
+pub(crate) struct PostAttack {
+    pub(crate) run: PostAttackFn,
+    pub(crate) card: KRef,
+    pub(crate) target: Option<CId>,
+    pub(crate) args: PostAttackArgs,
+    /// Awaited an AttackCommand: finish it (Hook.AfterAttack) before `run`. Otherwise the
+    /// await was a `CreatureCmd.Damage`, and any command it belongs to continues in `run`.
+    pub(crate) finish_attack: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct DamageCallback {
     target: CId, damage: i32, blocked: i32, hp_lost: i32,
-    props: Props, dealer: Option<CId>, was_block_broken: bool,
+    props: Props, dealer: Option<CId>, was_block_broken: bool, was_fully_blocked: bool,
     was_killed: bool, kill: bool, card_source: Option<KRef>,
 }
 
 impl Combat {
     // ───────────────────────────── attack contexts ─────────────────────────────
 
-    /// `_ensure_pending_attack_context`: returns the active attack index.
-    fn ensure_pending_attack(&mut self, attacker: Option<CId>, target: CId, props: Props) -> usize {
-        if !self.attack_stack.is_empty() {
-            return self.attack_stack.len() - 1;
-        }
-        if !self.pending_auto_attack {
-            self.pending_auto_attack = true;
-            self.attack_stack.push(AttackCtx { attacker, target: Some(target), props, base_damage: None, results: Vec::new() });
-            // fire: core/combat.py:712-716
-            self.fire(
-                Hook::BeforeAttack,
-                Ev::Attack {
-                    attacker,
-                    target: Some(target),
-                    props,
-                    card: self.active_card,
-                },
-                None,
-            );
-        }
-        self.attack_stack.len() - 1
+    /// A fresh owner token (`attack_scope`) for code about to run.
+    pub(crate) fn new_attack_scope(&mut self) -> u32 {
+        self.next_attack_scope += 1;
+        self.next_attack_scope
     }
 
-    /// `flush_pending_attack_context`.
-    pub fn flush_pending_attack(&mut self) {
-        if !self.pending_auto_attack || !self.pending_monster_attacks.is_empty() {
+    /// Runs `f` as the owner of its own AttackCommands: code nested in a hook or a damage
+    /// callback neither joins nor finishes the enclosing code's command, and a command `f`
+    /// issued is finished when `f` returns, as each C# caller awaits its own command.
+    pub(crate) fn in_attack_scope<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let scope = self.new_attack_scope();
+        let outer = std::mem::replace(&mut self.attack_scope, scope);
+        let out = f(self);
+        self.flush_pending_attack();
+        self.attack_scope = outer;
+        out
+    }
+
+    /// `flush_pending_attack` for the code that owns `scope` (a resumed play or walk).
+    pub(crate) fn flush_scope_attack(&mut self, scope: u32) -> Vec<AttackHit> {
+        let outer = std::mem::replace(&mut self.attack_scope, scope);
+        let results = self.flush_pending_attack();
+        self.attack_scope = outer;
+        results
+    }
+
+    /// The running code's own unfinished AttackCommand.
+    fn scope_attack(&self) -> Option<usize> {
+        self.attack_stack.iter().rposition(|a| a.scope == self.attack_scope)
+    }
+
+    /// The Results so far of the running code's own unfinished command (AttackContext).
+    pub(crate) fn scope_attack_results(&self) -> &[AttackHit] {
+        self.scope_attack().map_or(&[], |a| &self.attack_stack[a].results)
+    }
+
+    /// A new AttackCommand owned by the running code, then its Hook.BeforeAttack.
+    pub(crate) fn begin_attack(&mut self, attacker: Option<CId>, target: Option<CId>, props: Props, card: Option<KRef>) {
+        self.push_attack(attacker, target, props, card, true);
+    }
+
+    /// AttackContext.CreateAsync: a TargetingAllOpponents command from the card, then its
+    /// Hook.BeforeAttack. Its hits are plain CreatureCmd.Damage calls, so the owner is not
+    /// IsAttacking and disposing the context runs only Hook.AfterAttack.
+    pub(crate) fn begin_attack_context(&mut self, k: KRef) {
+        self.push_attack(Some(self.cards[k as usize].owner), None, Props::MOVE, Some(k), false);
+    }
+
+    fn push_attack(&mut self, attacker: Option<CId>, target: Option<CId>, props: Props, card: Option<KRef>, attacking: bool) {
+        self.next_attack_id += 1;
+        let attacker_was_dead = attacker.is_some_and(|a| self.cr(a).is_dead());
+        self.attack_stack.push(AttackCtx { id: self.next_attack_id, attacker, target, props, card,
+            scope: self.attack_scope, base_damage: None, results: Vec::new(), attacker_was_dead, attacking });
+        // fire: core/combat.py:712-716
+        self.fire(Hook::BeforeAttack, Ev::Attack { attacker, target, props, card }, None);
+    }
+
+    /// AttackCommand.Execute of a card whose hit count resolved to zero: Hook.BeforeAttack and
+    /// Hook.AfterAttack still run (a Vigor bound to the command is spent).
+    pub(crate) fn begin_card_attack_without_hits(&mut self, k: KRef) {
+        let owner = self.cards[k as usize].owner;
+        if self.is_over_or_ending() || self.cr(owner).is_dead() || self.scope_attack().is_some() { return; }
+        self.begin_attack(Some(owner), None, Props::MOVE, Some(k));
+    }
+
+    /// `_ensure_pending_attack_context`: the running code's command, begun on its first hit.
+    fn ensure_pending_attack(&mut self, attacker: Option<CId>, target: CId, props: Props) -> usize {
+        if let Some(a) = self.scope_attack() {
+            return a;
+        }
+        self.begin_attack(attacker, Some(target), props, self.active_card);
+        self.scope_attack().expect("begun AttackCommand")
+    }
+
+    /// `flush_pending_attack_context`: finishes the running code's own command and returns
+    /// its Results (empty when it has none, or while its parked walk still has hits left).
+    pub fn flush_pending_attack(&mut self) -> Vec<AttackHit> {
+        let scope = self.attack_scope;
+        if self.pending_monster_attacks.iter().any(|(_, walk)| walk.scope == scope) {
+            return Vec::new();
+        }
+        let Some(a) = self.scope_attack() else { return Vec::new() };
+        let attack = self.attack_stack.remove(a);
+        self.finish_attack_hooks(attack)
+    }
+
+    /// A card OnPlay's statements after `await AttackCommand.Execute`: they run once every
+    /// hit, its damage callbacks and Hook.AfterAttack have finished. When those callbacks
+    /// open a choice, the attack stays parked and the continuation waits on the card's
+    /// PendingPlay frame until `resume_pending_play` completes the attack.
+    pub(crate) fn after_card_attack(&mut self, k: KRef, target: impl Into<Option<CId>>, run: PostAttackFn) {
+        self.after_card_attack_with(k, target, PostAttackArgs::default(), run);
+    }
+
+    /// `after_card_attack` with values the OnPlay captured before the attack.
+    pub(crate) fn after_card_attack_with(&mut self, k: KRef, target: impl Into<Option<CId>>, args: PostAttackArgs, run: PostAttackFn) {
+        self.after_card_await(k, target.into(), args, run, true);
+    }
+
+    /// A card OnPlay's statements after `await CreatureCmd.Damage`: they run once that damage
+    /// and all its callbacks have finished, parked like `after_card_attack` when a callback
+    /// opens a choice. An AttackContext the damage was a hit of stays open for `run`.
+    pub(crate) fn after_card_damage(&mut self, k: KRef, target: impl Into<Option<CId>>, args: PostAttackArgs, run: PostAttackFn) {
+        self.after_card_await(k, target.into(), args, run, false);
+    }
+
+    fn after_card_await(&mut self, k: KRef, target: Option<CId>, mut args: PostAttackArgs, run: PostAttackFn, finish_attack: bool) {
+        if finish_attack && self.pending_choice.is_none() {
+            args.results = self.flush_pending_attack();
+        }
+        if self.fault.is_some() { return; }
+        if self.pending_choice.is_some() {
+            let frame = self.pending_play.iter_mut().rev().find(|f| f.card == k)
+                .expect("card damage suspended without PendingPlay");
+            debug_assert!(frame.post_attack.is_none());
+            frame.post_attack = Some(PostAttack { run, card: k, target, args, finish_attack });
             return;
         }
-        self.pending_auto_attack = false;
-        let attack = self.attack_stack.pop().unwrap();
-        self.finish_attack_hooks(attack);
+        run(self, k, target, &args);
     }
 
     /// AttackCommand.Results belongs to the command, not the attacker/power.
     /// Preserve an outer command's results while AfterAttack launches a nested one.
-    pub(crate) fn finish_attack_hooks(&mut self, attack: AttackCtx) {
+    /// Hook.AfterAttack's model source is the command's own card. Returns the Results.
+    pub(crate) fn finish_attack_hooks(&mut self, attack: AttackCtx) -> Vec<AttackHit> {
+        let results = attack.results.clone();
         let outer = std::mem::replace(&mut self.completed_attack_results, attack.results);
+        let outer_id = std::mem::replace(&mut self.completed_attack_id, attack.id);
         // fire: core/combat.py:728
         self.fire(
             Hook::AfterAttack,
@@ -77,11 +203,16 @@ impl Combat {
                 attacker: attack.attacker,
                 target: attack.target,
                 props: attack.props,
-                card: self.active_card,
+                card: attack.card,
             },
             None,
         );
+        self.completed_attack_id = outer_id;
         self.completed_attack_results = outer;
+        if let Some(attacker) = attack.attacker && attack.attacking && !attack.attacker_was_dead {
+            self.finish_attack_command_death(attacker);
+        }
+        results
     }
 
     /// `calculate_damage(base, dealer, target, props, combat)`.
@@ -121,6 +252,31 @@ impl Combat {
         healed
     }
 
+    /// CreatureCmd.Damage(..., ModifyDamageHookType.Cap) on an already-calculated amount
+    /// (RainShot.cs:75, Omnislice.cs:39): only damage caps apply, no second
+    /// additive/multiplicative pass.
+    pub fn deal_cap_only_damage(&mut self, dealer: CId, target: CId, amount: i32, props: Props,
+        source: Option<KRef>)
+    {
+        let damage = self.cap_damage(amount, Some(dealer), target, props);
+        self.apply_damage_with_card_source(target, damage, props, Some(dealer), source);
+    }
+
+    /// CreatureCmd.SetCurrentHp (Commands/CreatureCmd.cs:907-923): HP = min(amount, MaxHp),
+    /// AfterCurrentHpChanged(amount - old) when amount != old, then Kill (no card source)
+    /// if dead.
+    pub fn set_current_hp(&mut self, target: CId, amount: i32) {
+        let before = self.cr(target).hp;
+        let cr = &mut self.creatures[target as usize];
+        cr.hp = amount.min(cr.max_hp);
+        if amount != before {
+            self.after_hp_changed(target, amount - before);
+        }
+        if self.cr(target).is_dead() {
+            self.kill_creature(target);
+        }
+    }
+
     /// `apply_damage(target, damage, props, combat, dealer)`; returns hp lost.
     pub fn apply_damage(&mut self, target: CId, damage: i32, props: Props, dealer: Option<CId>) -> i32 {
         self.apply_damage_result(target, damage, props, dealer).hp_lost
@@ -140,7 +296,7 @@ impl Combat {
         self.apply_damage_result_with_source(target, damage, props, dealer, card_source).hp_lost
     }
 
-    fn apply_damage_result_with_source(&mut self, target: CId, damage: i32, props: Props,
+    pub(crate) fn apply_damage_result_with_source(&mut self, target: CId, damage: i32, props: Props,
         dealer: Option<CId>, card_source: Option<KRef>) -> DamageOut
     {
         let _damage = self.orb_trace("damage", Some(target));
@@ -152,93 +308,145 @@ impl Combat {
         // BeforeDamageReceived (Thorns) awaits a separate nested command,
         // including its AfterDamageReceived/Slippery callbacks.
         let callbacks = self.collect_damage_callbacks.take();
-        self.end_defer_depth += 1;
-        // fire: core/damage.py:220
-        self.fire(Hook::BeforeDamageReceived, Ev::Damage { target, dealer, card_source, amount: damage, total_damage: damage, blocked_damage: 0, props, was_block_broken: false }, None);
-        self.end_defer_depth -= 1;
         let unblockable = props.has(Props::UNBLOCKABLE);
-        // C# CreatureCmd.Damage: pets consume their owner's block, even when targeted directly.
+        // CreatureCmd.GetDamageResults (0.114.0) dry-runs every DamageResult before
+        // BeforeDamageReceived; ApplyDamageResults then applies those amounts.
+        // WuppysLoyaltyPower.ModifyPreBlockDamageTarget sends powered attacks on the pet
+        // owner to a living Wuppy before block; HpLossHookPhase.BeforeWuppy has no listeners,
+        // and the overkill continues.
+        let wuppy = self.wuppy(target).filter(|&w| props.is_powered_attack() && self.cr(w).is_alive());
+        let wuppy_lost = wuppy.map_or(0, |w| damage.min(self.cr(w).hp).max(0));
+        let wuppy_overkill = (damage - wuppy_lost).max(0);
+        let mut remaining = if wuppy.is_some() { wuppy_overkill } else { damage };
+        // Pets consume their owner's block, even when targeted directly.
         let block_owner = self.cr(target).pet_owner.unwrap_or(target);
-        let before=crate::between::PublicState::of(self.cr(target));
-        let block_before=self.cr(block_owner).block;
-        let blocked = {
-            let _block = self.orb_trace("block", Some(block_owner));
-            self.cr_mut(block_owner).damage_block(damage, unblockable)
-        };
-        let was_block_broken = self.cr(target).block <= 0 && blocked > 0;
-        let mut remaining = damage - blocked;
+        let blocked = if unblockable { 0 } else { self.cr(block_owner).block.min(remaining).max(0) };
+        let was_block_broken = self.cr(target).block <= blocked && blocked > 0;
+        remaining -= blocked;
+        // AfterModifyingHpLostBeforeOsty listeners only Flash.
+        let mut before_osty = Vec::new();
         if remaining > 0 {
             // fire: core/hooks.py:362 (powers), core/hooks.py:462 (relics)
-            remaining = self.modify_hp_lost_phase(remaining, target, dealer, props, true);
+            remaining = self.modify_hp_lost_phase(remaining, target, dealer, props, true, card_source, &mut before_osty);
         }
+        let (mut after_osty, mut after_osty_spill) = (Vec::new(), Vec::new());
         // C# DieForYouPower.ModifyUnblockedDamageTarget: only powered attacks redirect.
         let receiver = if props.is_powered_attack() {
             self.osty(target).filter(|&o| self.cr(o).is_alive() && self.has_power(o, PowerId::DieForYou)).unwrap_or(target)
         } else {
             target
         };
-        remaining = self.modify_hp_lost_phase(remaining, receiver, dealer, props, false);
-        // CreatureCmd.cs:168 computes this before HP loss and applies the same
-        // flag to both the redirected and original receiver's history entries.
+        remaining = self.modify_hp_lost_phase(remaining, receiver, dealer, props, false, card_source, &mut after_osty);
         let fully_blocked = !unblockable && (blocked > 0 || self.cr(target).block > 0) && remaining == 0;
-        for receiver in [Some(receiver), (receiver != target).then_some(target)].into_iter().flatten() {
-            if self.players.is_player(receiver) {
-                self.hist.damage_received_turns.push((receiver, self.players[receiver].turn_number, fully_blocked));
-            }
-        }
-        if receiver != target {
-            // C# CreatureCmd.Damage builds both DamageResults before dispatching callbacks.
-            let pet_before=crate::between::PublicState::of(self.cr(receiver));
-            let pet_lost = remaining.min(self.cr(receiver).hp).max(0);
-            self.cr_mut(receiver).hp -= pet_lost;
-            let overkill = (remaining - pet_lost).max(0);
-            let spill = self.modify_hp_lost_phase(overkill, target, dealer, props, false);
-            let player_lost = spill.min(self.cr(target).hp).max(0);
-            self.cr_mut(target).hp -= player_lost;
-            self.record_damage_hit(receiver,target,block_owner,pet_before,block_before,damage,0,pet_lost,overkill,props,dealer);
-            self.record_damage_hit(target,target,block_owner,before,block_before,damage,blocked,player_lost,(spill-player_lost).max(0),props,dealer);
-            self.collect_damage_callbacks = callbacks;
-            self.finish_damage(receiver, damage, 0, pet_lost, overkill, props, dealer, false, false, card_source);
-            self.finish_damage(target, damage, blocked, player_lost, (spill - player_lost).max(0), props, dealer, was_block_broken, false, card_source);
-            if !defer_kill {
-                if self.cr(receiver).is_dead() {
-                    self.kill_creature(receiver);
-                }
-                if self.cr(target).is_dead() {
-                    self.kill_creature(target);
-                }
-            }
-            return DamageOut { blocked, hp_lost: player_lost, overkill: (spill - player_lost).max(0) };
-        }
-        let was_alive = self.cr(target).is_alive();
-        let hp_lost = {
-            let cr = self.cr_mut(target);
-            if remaining <= 0 {
-                0
-            } else {
-                let actual = remaining.min(cr.hp);
-                cr.hp = (cr.hp - remaining).max(0);
-                actual
-            }
+        let redirected = receiver != target;
+        let receiver_lost = remaining.min(self.cr(receiver).hp).max(0);
+        let receiver_overkill = (remaining - receiver_lost).max(0);
+        // The original target's own result after Osty's overkill.
+        let (hp_lost, overkill) = if redirected {
+            let spill = self.modify_hp_lost_phase(receiver_overkill, target, dealer, props, false, card_source, &mut after_osty_spill);
+            let lost = spill.min(self.cr(target).hp).max(0);
+            (lost, (spill - lost).max(0))
+        } else {
+            (receiver_lost, receiver_overkill)
         };
-        let was_killed = was_alive && self.cr(target).is_dead();
-        self.record_damage_hit(target,target,block_owner,before,block_before,damage,blocked,hp_lost,(remaining-hp_lost).max(0),props,dealer);
+        // DamageResults.blockRedirect: a directly hit pet's owner gets its own result.
+        let block_redirect = !redirected && block_owner != target;
+
+        // BeforeDamageReceived (Thorns) awaits a separate nested command,
+        // including its AfterDamageReceived/Slippery callbacks.
+        self.end_defer_depth += 1;
+        // fire: core/damage.py:220
+        self.fire(Hook::BeforeDamageReceived, Ev::Damage { target, dealer, card_source, amount: damage, total_damage: damage, blocked_damage: 0, props, was_block_broken: false }, None);
+        self.end_defer_depth -= 1;
+
+        // ApplyDamageResults: Wuppy, block, Osty, then the original target.
+        let before = crate::between::PublicState::of(self.cr(target));
+        let block_before = self.cr(block_owner).block;
+        let lose_hp = |c: &mut Self, who: CId, amount: i32| {
+            let alive = c.cr(who).hp > 0;
+            let lost = amount.min(c.cr(who).hp).max(0);
+            c.cr_mut(who).hp -= lost;
+            alive && amount > 0 && c.cr(who).hp == 0
+        };
+        let wuppy_hit = wuppy.map(|w| {
+            let state = crate::between::PublicState::of(self.cr(w));
+            lose_hp(self, w, wuppy_lost);
+            (w, state)
+        });
+        {
+            let _block = self.orb_trace("block", Some(block_owner));
+            self.cr_mut(block_owner).damage_block(blocked, unblockable);
+            if block_owner != target {
+                self.cr_mut(target).damage_block(blocked, unblockable);
+            }
+        }
+        let receiver_before = crate::between::PublicState::of(self.cr(receiver));
+        let receiver_killed = redirected && lose_hp(self, receiver, receiver_lost);
+        self.after_modifying_hp_lost_after_osty(&after_osty);
+        let was_killed = lose_hp(self, target, hp_lost);
+        self.after_modifying_hp_lost_after_osty(&after_osty_spill);
+
+        // CreatureCmd.Damage records and dispatches DamageResults.AllResults() in order:
+        // original, blockRedirect, preBlockRedirect (Wuppy), unblockedRedirect (Osty).
+        for who in [Some(target), block_redirect.then_some(block_owner)].into_iter().flatten() {
+            if self.players.is_player(who) {
+                self.hist.damage_received_turns.push((who, self.players[who].turn_number, fully_blocked));
+            }
+        }
+        self.record_damage_hit(target, target, block_owner, before, block_before, damage, blocked, hp_lost, overkill, props, dealer);
+        if let Some((w, state)) = wuppy_hit {
+            self.record_damage_hit(w, target, block_owner, state, block_before, wuppy_lost + wuppy_overkill, 0, wuppy_lost, wuppy_overkill, props, dealer);
+        }
+        if redirected {
+            self.record_damage_hit(receiver, target, block_owner, receiver_before, block_before, damage, 0, receiver_lost, receiver_overkill, props, dealer);
+        }
         self.collect_damage_callbacks = callbacks;
-        self.finish_damage(target, damage, blocked, hp_lost, (remaining - hp_lost).max(0), props, dealer, was_block_broken, was_killed && !defer_kill, card_source);
-        DamageOut { blocked, hp_lost, overkill: (remaining - hp_lost).max(0) }
+        let single = !redirected && !block_redirect && wuppy.is_none();
+        let batch_kill = !defer_kill && !single;
+        // One Kill batch after every callback: checking defeat between them would see
+        // zero HP before ShouldDieLate runs.
+        if batch_kill { self.damage_depth += 1; }
+        // CreatureCmd.GetDamageResults: the original and blockRedirect results carry
+        // WasFullyBlocked; the Wuppy and Osty redirect results keep the default false.
+        self.finish_damage(target, damage, blocked, hp_lost, overkill, props, dealer, was_block_broken, fully_blocked,
+            single && was_killed && !defer_kill, card_source);
+        if block_redirect {
+            self.finish_damage(block_owner, damage, blocked, 0, 0, props, dealer, was_block_broken, fully_blocked, false, card_source);
+        }
+        if let Some(w) = wuppy {
+            self.finish_damage(w, wuppy_lost, 0, wuppy_lost, wuppy_overkill, props, dealer, false, false, false, card_source);
+        }
+        if redirected {
+            self.finish_damage(receiver, damage, 0, receiver_lost, receiver_overkill, props, dealer, false, false, false, card_source);
+        }
+        if batch_kill {
+            let wuppy_killed = wuppy.filter(|&w| self.cr(w).is_dead());
+            let killed = [was_killed.then_some(target), wuppy_killed, receiver_killed.then_some(receiver)];
+            for who in killed.into_iter().flatten() {
+                if self.cr(who).is_dead() {
+                    self.kill_creature_with_source(who, card_source);
+                }
+            }
+            self.damage_depth -= 1;
+            self.check_combat_end();
+        }
+        DamageOut { blocked, hp_lost, overkill }
     }
 
     fn finish_damage(&mut self, target: CId, damage: i32, blocked: i32, hp_lost: i32,
-                     overkill: i32, props: Props, dealer: Option<CId>, was_block_broken: bool, kill: bool, card_source: Option<KRef>) {
+                     overkill: i32, props: Props, dealer: Option<CId>, was_block_broken: bool, was_fully_blocked: bool,
+                     kill: bool, card_source: Option<KRef>) {
         let was_killed = self.cr(target).is_dead();
         // r7 DamageResult of this hit (total_damage = blocked + unblocked; overkill beyond hp).
         self.last_damage = DamageOut { blocked, hp_lost, overkill };
         // record_damage_event (r7 core/damage.py:253): unblocked_damage = hp_lost.
         self.hist.damage.push(DamageEvent { dealer, target, props, unblocked: hp_lost });
         // fire: core/damage.py:244-246
-        self.power_record_attack_damage_result(dealer, target, props, hp_lost);
+        // The receiver was alive (can_hit), so it was killed iff this hit took its last HP.
+        self.power_record_attack_damage_result(dealer, props, AttackHit { receiver: target, blocked,
+            unblocked: hp_lost, overkill, was_target_killed: hp_lost > 0 && was_killed });
         let callback = DamageCallback { target, damage, blocked, hp_lost, props,
-            dealer, was_block_broken, was_killed, kill, card_source };
+            dealer, was_block_broken, was_fully_blocked, was_killed, kill, card_source };
         if let Some(callbacks) = self.collect_damage_callbacks.as_mut() {
             callbacks.push(callback);
             return;
@@ -247,8 +455,12 @@ impl Combat {
     }
 
     fn finish_damage_callbacks(&mut self, callback: DamageCallback) {
+        self.in_attack_scope(|c| c.run_damage_callbacks(callback));
+    }
+
+    fn run_damage_callbacks(&mut self, callback: DamageCallback) {
         let DamageCallback { target, damage, blocked, hp_lost, props, dealer,
-            was_block_broken, was_killed, kill, card_source } = callback;
+            was_block_broken, was_fully_blocked, was_killed, kill, card_source } = callback;
         if was_block_broken {
             // fire: core/damage.py:254-258
             self.power_after_block_broken(target);
@@ -263,12 +475,14 @@ impl Combat {
             self.player_damage_dealt[owner as usize] += hp_lost;
         }
         // relic fire: core/hooks.py:1104
+        let outer_fully_blocked = std::mem::replace(&mut self.damage_given_fully_blocked, was_fully_blocked);
         self.fire(
             Hook::AfterDamageGiven,
             // C# DamageResult.TotalDamage excludes overkill and uses post-HP-loss modifiers.
             Ev::Damage { target, dealer, card_source, amount: hp_lost, total_damage: blocked + hp_lost, blocked_damage: blocked, props, was_block_broken },
             None,
         );
+        self.damage_given_fully_blocked = outer_fully_blocked;
         if !was_killed || !self.cr(target).is_dead() {
             // relic fire: core/hooks.py:1112
             self.fire(
@@ -278,7 +492,7 @@ impl Combat {
             );
         }
         if was_killed && kill {
-            self.kill_creature(target);
+            self.kill_creature_with_source(target, card_source);
         }
     }
 
@@ -296,32 +510,34 @@ impl Combat {
                     self.apply_damage(target, amount, props, None);
                 }
             }
-            Some(d) if !self.cr(d).is_dead() => {
-                self.attack_stack.push(AttackCtx { attacker: Some(d), target: Some(target), props, base_damage: None, results: Vec::new() });
-                // fire: core/combat.py:712-716
-                self.fire(
-                    Hook::BeforeAttack,
-                    Ev::Attack {
-                        attacker: Some(d),
-                        target: Some(target),
-                        props,
-                        card: self.active_card,
-                    },
-                    None,
-                );
-                if !self.cr(target).is_dead() {
-                    let dmg = self.calculate_damage(amount, Some(d), target, props);
-                    self.apply_damage(target, dmg, props, Some(d));
+            // Its own command, finished on return, never the enclosing code's.
+            // A power's CreatureCmd.Damage never sets IsAttacking on its dealer.
+            Some(d) if !self.cr(d).is_dead() => self.in_attack_scope(|c| {
+                c.push_attack(Some(d), Some(target), props, c.active_card, false);
+                if !c.cr(target).is_dead() {
+                    let dmg = c.calculate_damage(amount, Some(d), target, props);
+                    c.apply_damage(target, dmg, props, Some(d));
                 }
-                let attack = self.attack_stack.pop().unwrap();
-                self.finish_attack_hooks(attack);
-            }
+            }),
             Some(_) => {}
         }
         self.damage_depth -= 1;
         if self.damage_depth == 0 {
             self.check_combat_end();
         }
+    }
+
+    /// `CreatureCmd.Damage(target, amount, props, dealer, cardSource)` outside any
+    /// AttackCommand: the dealer is not IsAttacking, no Before/AfterAttack fires, and its
+    /// Results join no enclosing command. A dead dealer deals nothing. Returns HP lost.
+    pub(crate) fn plain_damage(&mut self, dealer: Option<CId>, target: CId, amount: i32, props: Props, card_source: Option<KRef>) -> i32 {
+        if dealer.is_some_and(|d| self.cr(d).is_dead()) {
+            return 0;
+        }
+        self.in_attack_scope(|c| {
+            let damage = c.modify_damage(amount, dealer, target, props, card_source);
+            c.apply_damage_with_card_source(target, damage, props, dealer, card_source)
+        })
     }
 
     /// Card helper `_deal_damage_to_target`.
@@ -399,7 +615,7 @@ impl Combat {
 
     fn start_monster_attack(&mut self, attacker: CId, base: i32, hits: i32, tail: MonsterAttackTail) {
         let mut walk = MonsterAttackWalk { attacker, base, hits, targets: Vec::new(),
-            card:None,
+            card:None, scope: self.attack_scope,
             next: 0, started: false, killed: Vec::new(), suck: None,
             callbacks: Vec::new(), applied: false, tail };
         if !self.resume_monster_attack(&mut walk) {
@@ -410,9 +626,17 @@ impl Combat {
     /// AttackCommand.TargetingAllOpponents -> CreatureCmd.Damage(targets).
     /// Reuse the same resumable apply/callback/death batch as monster attacks.
     pub(crate) fn deal_card_damage_all(&mut self,card:KRef) {
+        let base=self.cards[card as usize].damage.unwrap_or(0);
+        self.deal_card_damage_all_hits(card,base,1);
+    }
+
+    /// `hits` batched CreatureCmd.Damage calls on every hittable enemy, each applying every
+    /// target, then running every callback, then one Kill batch; targets are re-read per hit.
+    pub(crate) fn deal_card_damage_all_hits(&mut self,card:KRef,base:i32,hits:i32) {
         let mut walk=MonsterAttackWalk {
             attacker:self.cards[card as usize].owner,
-            base:self.cards[card as usize].damage.unwrap_or(0),hits:1,card:Some(card),
+            base,hits,card:Some(card),
+            scope:self.attack_scope,
             targets:Vec::new(),next:0,started:false,killed:Vec::new(),suck:None,
             callbacks:Vec::new(),applied:false,tail:MonsterAttackTail::None,
         };
@@ -422,6 +646,13 @@ impl Combat {
     }
 
     pub(crate) fn resume_monster_attack(&mut self, walk: &mut MonsterAttackWalk) -> bool {
+        let outer = std::mem::replace(&mut self.attack_scope, walk.scope);
+        let done = self.run_monster_attack(walk);
+        self.attack_scope = outer;
+        done
+    }
+
+    fn run_monster_attack(&mut self, walk: &mut MonsterAttackWalk) -> bool {
         while walk.hits > 0 {
             if !walk.started {
                 if self.cr(walk.attacker).is_dead() || self.is_over { break; }
@@ -445,22 +676,20 @@ impl Combat {
                 if let Some(card)=walk.card {
                     self.apply_damage_with_card_source(p,dmg,Props::MOVE,Some(walk.attacker),Some(card));
                 } else {self.apply_damage(p, dmg, Props::MOVE, Some(walk.attacker));}
-                // Redirected DamageResults precede their player's result in CreatureCmd.Damage.
-                if self.players.is_player(p) && let Some(o) = self.osty(p)
-                    && self.cr(o).is_dead() && !self.cr(o).death_processed
-                {
-                    walk.killed.push(o);
-                }
-                if self.cr(p).is_dead() {
-                    walk.killed.push(p);
-                }
               }
               walk.callbacks = self.collect_damage_callbacks.take().unwrap();
               walk.applied = true;
             }
             while let Some(callback) = walk.callbacks.get(walk.next).cloned() {
                 walk.next += 1;
+                let target = callback.target;
+                let was_killed = callback.was_killed && callback.hp_lost > 0;
+                self.damage_depth += 1;
                 self.finish_damage_callbacks(callback);
+                self.damage_depth -= 1;
+                if was_killed && self.cr(target).is_dead() {
+                    walk.killed.push(target);
+                }
                 if self.pending_choice.is_some() || self.fault.is_some() { return false; }
             }
             if let Some(s) = walk.suck {
@@ -505,16 +734,25 @@ impl Combat {
     /// before_death -> death prevention -> removal decisions -> after_death/on_ally_death ->
     /// power removal -> creature removal -> ending state.
     pub fn kill_creature(&mut self, c: CId) -> bool {
-        self.kill_creature_with_force(c, false)
+        self.kill_creature_with_source(c, None)
+    }
+
+    pub fn kill_creature_with_source(&mut self, c: CId, source: Option<KRef>) -> bool {
+        self.kill_creature_with_force(c, false, source)
     }
 
     /// C# CreatureCmd.Kill(force: true) skips ShouldDie (Fairy in a Bottle / Lizard Tail),
     /// while still running the normal death hooks and cleanup.
     pub(crate) fn force_kill_creature(&mut self, c: CId) -> bool {
-        self.kill_creature_with_force(c, true)
+        self.kill_creature_with_force(c, true, None)
     }
 
-    fn kill_creature_with_force(&mut self, c: CId, force: bool) -> bool {
+    fn kill_creature_with_force(&mut self, c: CId, force: bool, source: Option<KRef>) -> bool {
+        // Death listeners issue their own commands.
+        self.in_attack_scope(|combat| combat.run_kill_creature(c, force, source))
+    }
+
+    fn run_kill_creature(&mut self, c: CId, force: bool, source: Option<KRef>) -> bool {
         let cr = self.cr(c);
         if cr.escaped || (cr.is_dead() && cr.death_processed) {
             return false;
@@ -540,10 +778,11 @@ impl Combat {
         }
         // LizardTail.cs ShouldDieLate: Hook.ShouldDie checks the dying player's
         // own relics, not only LocalContext/seat zero. Pets remain separate.
-        if !force && self.players.is_player(c) && self.prevent_player_death(c) {
-            self.fire_death_listeners(c, true);
-            self.fire_relic_after_death(c);
-            self.fire_card_after_death(true);
+        // KillWithoutCheckingWinCondition skips ShouldDie when forced or MaxHp <= 0.
+        if !force && self.cr(c).max_hp > 0 && self.players.is_player(c) && self.prevent_player_death(c) {
+            self.fire_death_listeners(c, true, source);
+            self.fire_relic_after_death(c, source);
+            self.fire_card_after_death(true, source);
             self.cr_mut(c).death_processed = false;
             self.check_combat_end();
             return true;
@@ -552,63 +791,28 @@ impl Combat {
         self.record_creature_lifecycle(c, "death", before);
         // `isPrimaryEnemy` is read before the dead creature's powers go.
         let primary_enemy = self.cr(c).side == Side::Enemy && !self.is_secondary_enemy(c);
-        // C# Creature.Powers includes every instanced power in application order.
-        let original = self.cr(c).power_list();
-        let mut remove: SmallVec<[(PRef, bool); 32]> = SmallVec::with_capacity(original.len());
-        let mut remove_creature = true;
-        for &p in &original {
-            let meta = self.powers[p as usize].meta();
-            let mut keep = false;
-            if meta.listens(Hook::ShouldPowerBeRemovedAfterOwnerDeath) {
-                keep = !self.power_removed_after_owner_death(p);
-            }
-            // Creature.cs:574 + Hook.cs:1994-2008 query ALL combat listeners.
-            for q in self.all_creatures().into_iter().flat_map(|o| self.cr(o).power_list()).collect::<Vec<_>>() {
-                if self.powers[q as usize].meta().listens(Hook::ShouldOtherPowerBeRemovedOnOwnerDeath) {
-                    match self.power_other_removed_after_owner_death(q, p) {
-                        Some(false) => {
-                            keep = true;
-                            break;
-                        }
-                        Some(true) => {},
-                        None => {}
-                    }
-                }
-            }
-            remove.push((p, !keep));
-            if meta.listens(Hook::ShouldCreatureBeRemovedFromCombatAfterDeath) {
-                remove_creature &= self.power_creature_removed_after_owner_death(p);
-            }
-        }
+        let (remove, remove_creature) = self.after_death_removals(c);
         // PlayerCombatState.OnPetDied unregisters removable pets, but DieForYou
         // keeps a dead Osty in this roster for the next Summon.
         if remove_creature && let Some(owner) = self.cr(c).pet_owner {
             self.players[owner].pets.retain(|&pet| pet != c);
         }
-        self.fire_death_listeners(c, false);
-        for (p, rm) in remove {
-            if rm {
-                self.remove_power(c, p);
-            }
+        self.fire_death_listeners(c, false, source);
+        // CreatureCmd.KillWithoutCheckingWinCondition (0.114.0) keeps a creature that dies
+        // during its own move or AttackCommand in CombatState with all its powers until
+        // that move or command ends (`finish_deferred_death`).
+        let deferred = self.death_is_deferred(c);
+        if !deferred {
+            self.remove_powers_after_death(c, remove);
         }
         // C# removes only enemies from combat (`creature.Side == Enemy`); a dead player stays
         // seated and can still receive powers (`Creature.CanReceivePowers`).
-        if remove_creature && !self.players.is_player(c) {
-            let before=crate::between::PublicState::of(self.cr(c));
-            let cr = self.cr_mut(c);
-            cr.escaped = true;
-            cr.in_combat = false;
-            if let Some(pos) = self.enemies.iter().position(|&e| e == c) {
-                self.enemies.remove(pos);
-            }
-            self.sort_enemies_by_slot();
-            if self.cr(c).side==Side::Enemy {
-                self.record_creature_lifecycle(c,"remove",before);
-            }
+        if remove_creature && !self.players.is_player(c) && !deferred {
+            self.remove_dead_creature_from_combat(c);
         }
         // relic fire: core/combat.py:3522 (relic after_death precedes the Queen sync in r7)
-        self.fire_relic_after_death(c);
-        self.fire_card_after_death(false);
+        self.fire_relic_after_death(c, source);
+        self.fire_card_after_death(false, source);
         // _sync_monster_death_move_responses: Torch Head Amalgam -> Queen.
         if self.cr(c).monster_id == "TORCH_HEAD_AMALGAM" {
             // C# Queen.AfterDeath: only replace a pending BurnBrightForMe with Enrage.
@@ -634,32 +838,137 @@ impl Combat {
                 // ends combat and marks later living minions escaped before killing.
                 self.damage_depth += 1;
                 for t in teammates {
-                    self.kill_creature(t);
+                    self.kill_creature_with_source(t, source);
                 }
                 self.damage_depth -= 1;
             }
         }
         if self.players.is_player(c) {
-            self.player_died(c);
+            self.player_died(c, source);
         }
         self.check_combat_end();
+        // CreatureCmd.Kill forces a dead player's readiness after the party-loss check.
+        if self.players.is_player(c) && self.cr(c).is_dead() && !self.is_over_or_ending() {
+            self.force_end_player_turn(c);
+        }
         true
+    }
+
+    /// `CombatState.RemoveCreature` for a dead non-player creature.
+    fn remove_dead_creature_from_combat(&mut self, c: CId) {
+        let before = crate::between::PublicState::of(self.cr(c));
+        let cr = self.cr_mut(c);
+        cr.escaped = true;
+        cr.in_combat = false;
+        if let Some(pos) = self.enemies.iter().position(|&e| e == c) {
+            self.enemies.remove(pos);
+        }
+        self.sort_enemies_by_slot();
+        if self.cr(c).side == Side::Enemy {
+            self.record_creature_lifecycle(c, "remove", before);
+        }
+    }
+
+    /// The end of `MonsterModel.PerformMove` (0.114.0): `IsPerformingMove = false`, then a
+    /// dead monster leaves combat if `Hook.ShouldCreatureBeRemovedFromCombatAfterDeath`
+    /// allows it and runs RemoveAllPowersAfterDeath.
+    pub(crate) fn end_enemy_move(&mut self, e: CId) {
+        let Some(ai) = self.cr_mut(e).ai.as_mut() else { return };
+        ai.performing_move = false;
+        if !self.cr(e).is_dead() { return; }
+        let (remove, remove_creature) = self.after_death_removals(e);
+        if remove_creature && !self.cr(e).escaped {
+            self.remove_dead_creature_from_combat(e);
+        }
+        self.remove_powers_after_death(e, remove);
+    }
+
+    fn performing_move(&self, c: CId) -> bool {
+        self.cr(c).ai.as_ref().is_some_and(|ai| ai.performing_move)
+    }
+
+    /// `Creature.IsAttacking`: inside one of its own AttackCommand.Execute calls.
+    fn is_attacking(&self, c: CId) -> bool {
+        self.attack_stack.iter().any(|a| a.attacking && a.attacker == Some(c))
+    }
+
+    /// `Creature.IsAttacking` or `MonsterModel.IsPerformingMove`.
+    fn death_is_deferred(&self, c: CId) -> bool {
+        self.performing_move(c) || self.is_attacking(c)
+    }
+
+    /// The tail of AttackCommand.Execute (0.114.0) for an attacker that was alive when the
+    /// command started and is dead now, unless it is performing a move: leave combat if
+    /// still an enemy in combat and allowed, RemoveAllPowersAfterDeath on whatever powers it
+    /// still has, and Player.DeactivateHooks. It does not check IsAttacking, so an inner
+    /// command finishes the death and the outer command's tail runs again.
+    fn finish_attack_command_death(&mut self, c: CId) {
+        if !self.cr(c).is_dead() || self.performing_move(c) {
+            return;
+        }
+        let (remove, remove_creature) = self.after_death_removals(c);
+        if remove_creature && self.cr(c).side == Side::Enemy && self.enemies.contains(&c) {
+            self.remove_dead_creature_from_combat(c);
+        }
+        self.remove_powers_after_death(c, remove);
+        if self.players.is_player(c) {
+            self.players[c].hooks_active = false;
+        }
+    }
+
+    fn remove_powers_after_death(&mut self, c: CId, remove: SmallVec<[(PRef, bool); 32]>) {
+        for (p, rm) in remove {
+            if rm {
+                self.remove_power(c, p);
+            }
+        }
+    }
+
+    /// Creature.RemoveAllPowersAfterDeath's per-power decision in application order, and
+    /// Hook.ShouldCreatureBeRemovedFromCombatAfterDeath.
+    fn after_death_removals(&mut self, c: CId) -> (SmallVec<[(PRef, bool); 32]>, bool) {
+        let original = self.cr(c).power_list();
+        let mut remove: SmallVec<[(PRef, bool); 32]> = SmallVec::with_capacity(original.len());
+        let mut remove_creature = true;
+        for &p in &original {
+            let meta = self.powers[p as usize].meta();
+            let mut keep = false;
+            if meta.listens(Hook::ShouldPowerBeRemovedAfterOwnerDeath) {
+                keep = !self.power_removed_after_owner_death(p);
+            }
+            // Creature.cs:574 + Hook.cs:1994-2008 query ALL combat listeners.
+            for q in self.all_creatures().into_iter().flat_map(|o| self.cr(o).power_list()).collect::<Vec<_>>() {
+                if self.powers[q as usize].meta().listens(Hook::ShouldOtherPowerBeRemovedOnOwnerDeath)
+                    && self.power_other_removed_after_owner_death(q, p) == Some(false) {
+                    keep = true;
+                    break;
+                }
+            }
+            remove.push((p, !keep));
+            if meta.listens(Hook::ShouldCreatureBeRemovedFromCombatAfterDeath) {
+                remove_creature &= self.power_creature_removed_after_owner_death(p);
+            }
+        }
+        (remove, remove_creature)
     }
 
     /// The player branch of `CreatureCmd.KillWithoutCheckingWinCondition` plus
     /// `CombatManager.HandlePlayerDeath`: the orb queue empties; while a teammate lives the dead
     /// player's cards leave combat and its energy and stars drop to 0; the team loses once every
     /// player is dead (`CreatureCmd.Kill` -> `LoseCombat`).
-    fn player_died(&mut self, p: CId) {
+    fn player_died(&mut self, p: CId, source: Option<KRef>) {
         // C# CreatureCmd.KillWithoutCheckingWinCondition: a player's living Osty dies too.
         if let Some(o) = self.osty(p).filter(|&o| self.cr(o).is_alive()) {
-            self.kill_creature(o);
+            self.kill_creature_with_source(o, source);
         }
         let orbs = &mut self.players[p].orbs;
         orbs.orbs.clear();
         orbs.capacity = 0;
-        // C# KillWithoutCheckingWinCondition: DeactivateHooks follows Osty's Kill.
-        self.players[p].hooks_active = false;
+        // C# KillWithoutCheckingWinCondition: DeactivateHooks follows Osty's Kill, unless
+        // the player is attacking (AttackCommand.Execute deactivates them when it ends).
+        if !self.is_attacking(p) {
+            self.players[p].hooks_active = false;
+        }
         if self.living_players().is_empty() {
             self.is_ending = true;
             return;
@@ -700,15 +1009,15 @@ impl Combat {
 
     /// after_death + on_ally_death for every power instance of every creature (r7 iterates
     /// `iter_power_instances()` per listener and calls both on each power).
-    fn fire_death_listeners(&mut self, dead: CId, prevented: bool) {
+    fn fire_death_listeners(&mut self, dead: CId, prevented: bool, source: Option<KRef>) {
         for o in self.all_creatures() {
             for p in self.cr(o).power_list() {
                 let death = self.powers[p as usize].meta().death;
                 if death & 2 != 0 {
-                    self.power_after_death(p, o, dead, prevented);
+                    self.power_after_death(p, o, dead, prevented, source);
                 }
                 if death & 4 != 0 {
-                    self.power_on_ally_death(p, o, dead, prevented);
+                    self.power_on_ally_death(p, o, dead, prevented, source);
                 }
             }
         }
@@ -774,7 +1083,7 @@ impl Combat {
     }
 
     /// r7 `power.after_death(owner, creature, combat, was_removal_prevented)`.
-    fn power_after_death(&mut self, p: PRef, owner: CId, dead: CId, prevented: bool) {
+    fn power_after_death(&mut self, p: PRef, owner: CId, dead: CId, prevented: bool, _source: Option<KRef>) {
         match self.powers[p as usize].id {
             // C# GuardedPower/CoveredPower.AfterDeath: only this applier's protection.
             PowerId::Guarded | PowerId::Covered | PowerId::MagicBomb => {
@@ -784,7 +1093,8 @@ impl Combat {
             }
             // powers/common.py ShrinkPower.after_death: owner.powers.pop(SHRINK).
             PowerId::Shrink => {
-                if !prevented && self.powers[p as usize].applier == Some(dead) {
+                // ShrinkPower.cs:85: a dead player applier keeps the Shrink.
+                if !prevented && self.powers[p as usize].applier == Some(dead) && !self.players.is_player(dead) {
                     self.pop_primary_power(owner, PowerId::Shrink);
                 }
             }
@@ -952,12 +1262,16 @@ impl Combat {
                     }
                 }
             }
-            _ => self.unported("power after_death"),
+            _ => {
+                if !self.fool_power_after_death(p, dead, _source) {
+                    self.unported("power after_death");
+                }
+            }
         }
     }
 
     /// r7 `power.on_ally_death(owner, dead_creature, combat, was_removal_prevented)`.
-    fn power_on_ally_death(&mut self, p: PRef, owner: CId, dead: CId, prevented: bool) {
+    fn power_on_ally_death(&mut self, p: PRef, owner: CId, dead: CId, prevented: bool, _source: Option<KRef>) {
         let same_side = dead != owner && self.cr(dead).side == self.cr(owner).side;
         match self.powers[p as usize].id {
             PowerId::Dampen => {
@@ -1025,8 +1339,8 @@ impl Combat {
             | PowerId::Adaptable
             | PowerId::Illusion
             | PowerId::SteamEruption
-            | PowerId::PainfulStabs
-            | PowerId::DoorRevival => false,
+            | PowerId::DoorRevival
+            | PowerId::WuppysLoyalty => false,
             _ => {
                 self.unported("should_power_be_removed_after_owner_death");
                 true
@@ -1060,8 +1374,9 @@ impl Combat {
             | PowerId::Adaptable
             | PowerId::Illusion
             | PowerId::SteamEruption
-            | PowerId::PainfulStabs
-            | PowerId::DoorRevival => false,
+            // WuppysLoyaltyPower.cs:53-60: false only for its own (dying) owner.
+            | PowerId::DoorRevival
+            | PowerId::WuppysLoyalty => false,
             _ => {
                 self.unported("should_creature_be_removed_from_combat_after_death");
                 true
@@ -1218,13 +1533,15 @@ impl Combat {
             || self.has_parked_turn_end_tasks()) {
             return;
         }
-        if victory_ready {
+        // CombatManager.CheckWinCondition drains PendingLoss before victory.
+        // A lethal Thorns counterhit can leave both sides dead in one command.
+        if loss_ready {
+            self.end_combat(false);
+        } else if victory_ready {
             for e in self.alive_enemies() {
                 self.cr_mut(e).escaped = true;
             }
             self.end_combat(true);
-        } else if loss_ready {
-            self.end_combat(false);
         }
     }
 
@@ -1234,6 +1551,9 @@ impl Combat {
         }
         self.is_over = true;
         self.won = won;
+        if won && self.side == Side::Player {
+            self.enemy_turn_start = Some((self.run.total_floor, self.round, 0));
+        }
         crate::between::stage("combat_end",None);
         self.pending_exhaust_walks.clear();
         for (_, walk) in std::mem::take(&mut self.pending_damage_walks) {

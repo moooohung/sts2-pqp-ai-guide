@@ -31,6 +31,37 @@ fn add_turn_enemy(c:&mut Combat)->CId {
 }
 
 #[test]
+fn shrink_preserves_exact_integer_damage_at_ninety() {
+    let (mut c, who, enemy) = combat();
+    c.apply_power_to(who, PowerId::Shrink, 1, Some(enemy));
+    assert_eq!(c.calculate_damage(90, Some(who), enemy, Props::MOVE), 63);
+}
+
+#[test]
+fn nightmare_applications_keep_separate_listener_positions() {
+    let (mut c, who, _) = combat();
+    let a = c.apply_power_to(who, PowerId::Nightmare, 3, Some(who)).unwrap();
+    let blades = c.apply_power_to(who, PowerId::InfiniteBlades, 1, Some(who)).unwrap();
+    let b = c.apply_power_to(who, PowerId::Nightmare, 3, Some(who)).unwrap();
+    assert_ne!(a, b);
+    assert!(c.cr(who).power_list().ends_with(&[a, blades, b]));
+}
+
+#[test]
+fn galvanized_power_spends_one_block_against_intangible() {
+    let (mut c, who, enemy) = combat();
+    c.combat_started = true;
+    c.apply_power_to(enemy, PowerId::Galvanic, 4, Some(enemy));
+    c.apply_power_to(who, PowerId::Intangible, 1, Some(who));
+    let card = c.new_card(who, CardId::Inflame, false).unwrap();
+    c.cards[card as usize].cv.affliction = Some(sts2_sim::card::CardAffliction::Galvanized);
+    c.cr_mut(who).block = 6;
+    c.execute_card_play(card, None, false, false);
+    assert_eq!(c.fault, None);
+    assert_eq!(c.cr(who).block, 5);
+}
+
+#[test]
 fn radiance_finishes_its_listener_after_lightning_rod_ends_combat() {
     use sts2_sim::orbs::OrbKind;
     for owner in [0,1] {

@@ -73,44 +73,59 @@ impl RelationalPolicy {
             critic:LinearConfig::new(h,1).init(device)}
     }
     pub(super) fn value(&self,features:Tensor<2>)->Tensor<2> {
-        self.critic.forward(gelu(self.critic_hidden.forward(features)))
+        self.value_hidden(features).0
+    }
+    /// Value residual and the critic hidden layer the v7 auxiliary heads read.
+    pub(super) fn value_hidden(&self,features:Tensor<2>)->(Tensor<2>,Tensor<2>) {
+        let hidden=gelu(self.critic_hidden.forward(features));
+        (self.critic.forward(hidden.clone()),hidden)
     }
     fn direct(p:&NativeBatch,state:Tensor<3>,start:usize,count:usize)->(Tensor<3>,Tensor<3>) {
         let h=state.dims()[2];
         let refs=p.ints.clone().slice([0..p.b,start..start+count]).reshape([p.b,count,1]);
         let encoded=state.gather(1,refs.clone().repeat_dim(2,h));
-        let ratios=p.floats.clone().slice([0..p.b,p.ratio_f()..p.ratio_f()+(p.r+1)*4])
+        let start=p.layout().ratio_f;
+        let ratios=p.floats.clone().slice([0..p.b,start..start+(p.r+1)*4])
             .reshape([p.b,p.r+1,4]).gather(1,refs.repeat_dim(2,4));
         (encoded,ratios)
     }
     pub(super) fn pools(&self,p:&NativeBatch,state:Tensor<3>)->Tensor<3> {
         let h=state.dims()[2];
-        let weights=p.floats.clone().slice([0..p.b,p.pool_f()..p.pool_f()+3*p.r]).reshape([p.b,3,p.r]);
+        let start=p.layout().pool_f;
+        let weights=p.floats.clone().slice([0..p.b,start..start+3*p.r]).reshape([p.b,3,p.r]);
         weights.matmul(state.slice([0..p.b,1..p.r+1,0..h])).reshape([p.b,1,3*h])
     }
-    pub(super) fn actor_features(&self,p:&NativeBatch,candidates:Tensor<3>,state:Tensor<3>,entities:Tensor<3>,pools:Tensor<3>)->Tensor<2> {
+    /// `picked`: v7 subject and target entities, the targets including the fan-out of target-less
+    /// candidates (`DescriptorPolicy::pick`); `None` gathers them from `entities`.
+    pub(super) fn actor_features(&self,p:&NativeBatch,candidates:Tensor<3>,state:Tensor<3>,entities:Tensor<3>,pools:Tensor<3>,
+        picked:Option<(Tensor<3>,Tensor<3>)>)->Tensor<2> {
         let h=state.dims()[2];
-        let (seat,ratios)=Self::direct(p,state.clone(),p.direct_i()+2,p.k);
-        let (global,_)=Self::direct(p,state,p.direct_i(),1);
+        let start=p.layout().direct_i;
+        let (seat,ratios)=Self::direct(p,state.clone(),start+2,p.k);
+        let (global,_)=Self::direct(p,state,start,1);
         let refs=|side|p.ints.clone().slice([0..p.b,(p.r+p.k)*crate::native_batch::INT_ROW+side*p.k..
             (p.r+p.k)*crate::native_batch::INT_ROW+(side+1)*p.k]).reshape([p.b,p.k,1]).repeat_dim(2,h);
-        Tensor::cat(vec![candidates,entities.clone().gather(1,refs(0)),entities.gather(1,refs(1)),
+        let (subjects,targets)=picked.unwrap_or_else(||(entities.clone().gather(1,refs(0)),entities.gather(1,refs(1))));
+        Tensor::cat(vec![candidates,subjects,targets,
             seat,global.repeat_dim(1,p.k),pools.repeat_dim(1,p.k),ratios],2)
             .reshape([p.b*p.k,8*h+4])
     }
     pub(super) fn value_features(&self,p:&NativeBatch,state:Tensor<3>,pools:Tensor<3>)->Tensor<2> {
         let h=state.dims()[2];
-        let (seat,ratios)=Self::direct(p,state.clone(),p.direct_i()+1,1);
-        let (global,_)=Self::direct(p,state,p.direct_i(),1);
+        let start=p.layout().direct_i;
+        let (seat,ratios)=Self::direct(p,state.clone(),start+1,1);
+        let (global,_)=Self::direct(p,state,start,1);
         Tensor::cat(vec![seat,global,pools,ratios],2)
             .reshape([p.b,5*h+4])
     }
 }
 impl NativePolicy {
     /// Explicit new lineage; `init` remains the authenticated legacy loader/baseline.
+    /// Relational policies carry the v7 descriptor blocks, open in a fresh lineage.
     pub fn init_v2(hidden:usize,device:&Device)->Self {
         let mut model=Self::init_layout(hidden,true,device);
         model.v2=Some(RelationalPolicy::init(hidden,device));
+        model.descriptors=Some(super::descriptors::DescriptorPolicy::init(hidden,1.,device));
         model
     }
     pub fn init_joint_v2(hidden:usize,device:&Device)->Self {

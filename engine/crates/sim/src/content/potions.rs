@@ -41,8 +41,7 @@ fn gain_unpowered_block(c: &mut Combat, target: CId, amount: i32) {
 }
 
 fn deal_unpowered_damage(c: &mut Combat, owner: CId, target: CId, amount: i32) {
-    let damage = c.calculate_damage(amount, Some(owner), target, Props::UNPOWERED);
-    c.apply_damage(target, damage, Props::UNPOWERED, Some(owner));
+    c.plain_damage(Some(owner), target, amount, Props::UNPOWERED, None);
 }
 
 fn move_to_hand(c: &mut Combat, k: KRef) {
@@ -93,6 +92,19 @@ pub(super) fn gain_max_hp(c: &mut Combat, player: CId, amount: i32) {
     }
 }
 
+/// In-combat factories use run CombatPotionGeneration; out-of-combat factories
+/// (Delicate Frond, Entropic Brew's target) use that owner's NonCombatGeneration.
+fn potion_rng(c: &mut Combat, owner: CId, in_combat: bool) -> Option<&mut crate::rng::Rng> {
+    if in_combat {
+        return Some(&mut c.run.rngs.combat_potion_generation);
+    }
+    if c.non_combat_generation_rng(owner).is_none() {
+        c.unported("owner NonCombatGeneration stream not supplied");
+        return None;
+    }
+    c.non_combat_generation_rng(owner)
+}
+
 /// Alchemize.OnPlay -> PotionFactory.CreateRandomPotionInCombat -> PotionCmd.TryToProcure.
 fn random_potion(c: &mut Combat, owner: CId, in_combat: bool) -> Option<PotionId> {
     // PotionFactory.cs:64-66 uses GetUnlockedPotions for BOTH factories.
@@ -135,7 +147,7 @@ fn random_potion(c: &mut Combat, owner: CId, in_combat: bool) -> Option<PotionId
         return None;
     }
     // The factory consumes both rolls even when procurement is denied or slots are full.
-    let roll = c.run.rngs.combat_potion_generation.next_float(1.0);
+    let roll = potion_rng(c, owner, in_combat)?.next_float(1.0);
     let rarity = if roll <= 0.1 { PotionRarity::Rare }
         else if roll <= 0.35 { PotionRarity::Uncommon } else { PotionRarity::Common };
     let options: Vec<_> = pool.into_iter().filter(|id| {
@@ -148,7 +160,7 @@ fn random_potion(c: &mut Combat, owner: CId, in_combat: bool) -> Option<PotionId
         c.unported("potion generation has no candidates for selected rarity");
         return None;
     }
-    let id = options[c.run.rngs.combat_potion_generation.choice_index(options.len())];
+    let id = options[potion_rng(c, owner, in_combat)?.choice_index(options.len())];
     Some(id)
 }
 
@@ -158,23 +170,7 @@ pub(super) fn alchemize(c: &mut Combat, owner: CId) {
 }
 
 fn procure_potion(c: &mut Combat, owner: CId, id: PotionId) -> bool {
-    // Sozu.ShouldProcurePotion denies only its owner.
-    if c.run.relics.iter().any(|r| r.enabled && r.owner == owner && r.id == RelicId::Sozu) {
-        return false;
-    }
-    let success = if owner == PLAYER { c.add_potion(id) } else {
-        let slots = c.players[owner].potions.as_mut().unwrap();
-        if let Some(slot) = slots.iter_mut().find(|p| p.is_none()) {
-            *slot = Some(id);
-            true
-        } else { false }
-    };
-    if success {
-        // The owner-aware lifecycle helper filters other seats and retains the
-        // admission refusal for an unaudited nonzero-seat Belt Buckle.
-        c.fire_relic_after_potion_procured(owner);
-    }
-    success
+    c.try_to_procure_potion(owner, id)
 }
 
 pub(super) fn fill_empty_potion_slots_out_of_combat_pool(c: &mut Combat, owner: CId) {
@@ -205,6 +201,10 @@ pub(crate) fn use_effect(c: &mut Combat, owner: CId, id: PotionId, target: Optio
         return true;
     }
     match id {
+        // FoolPotionPool (0.113.0 Models/Potions): Owner creates, the target player receives.
+        PotionId::Precisionpotion | PotionId::Bottledsong | PotionId::Crystallineeuphoria => {
+            crate::fool::potions::play(c, owner, id, Some(player));
+        }
         // C# BoneBrew/FocusPotion/PoisonPotion/StarPotion.OnUse.
         PotionId::Bonebrew => { c.summon_osty(player, 15); }
         PotionId::Focuspotion => { c.apply_power_to(player, PowerId::Focus, 2, Some(player)); }
@@ -361,8 +361,9 @@ pub(crate) fn use_effect(c: &mut Combat, owner: CId, id: PotionId, target: Optio
         }
         PotionId::Clarity => {
             let t = player;
-            c.draw_cards(t, 1, false);
-            c.apply_power_to(t, PowerId::Clarity, 3, Some(owner));
+            c.draw_then_effect(t, 1, owner, |c, t, owner| {
+                c.apply_power_to(t, PowerId::Clarity, 3, Some(owner));
+            });
         }
         PotionId::Cureall => {
             gain_energy_for_player(c, player, 1);
@@ -464,16 +465,17 @@ pub(crate) fn use_effect(c: &mut Combat, owner: CId, id: PotionId, target: Optio
             c.players[player].draw.extend(hand.iter().copied());
             let discarded = c.players[player].discard.clone();
             let p = &mut c.players[player];
-            p.draw.append(&mut p.discard);
+            // CardPileCmd.Shuffle (0.114.0) sorts the discard cards followed by the draw pile's.
+            let mut discard = std::mem::take(&mut p.discard);
+            discard.append(&mut p.draw);
+            p.draw = discard;
             for q in hand { c.fire_after_card_changed_piles(q, PileKind::Hand, None); }
             for q in discarded { c.fire_after_card_changed_piles(q, PileKind::Discard, None); }
-            c.players[player].draw.sort_by_key(|&k| {
-                (
-                    c.cards[k as usize].id.name(),
-                    c.cards[k as usize].upgraded as u8,
-                )
-            });
+            // CardPileCmd.Shuffle: StableShuffle(Rng.Shuffle) sorts with CardModel.CompareTo.
+            let mut draw = std::mem::take(&mut c.players[player].draw);
             c.players[player].draw_known = Default::default();
+            c.dotnet_sort_combat_cards(&mut draw);
+            c.players[player].draw = draw;
             c.run.rngs.shuffle.shuffle(&mut c.players[player].draw);
             c.draw_cards(player, 5, false);
         }
@@ -562,14 +564,16 @@ pub(crate) fn use_effect(c: &mut Combat, owner: CId, id: PotionId, target: Optio
         }
         PotionId::Sneckooil => {
             let t = player;
-            c.draw_cards(t, 7, false);
-            let hand: Vec<KRef> = c.players[player].hand.iter().copied().collect();
-            for k in hand {
-                if !c.cards[k as usize].x_cost && c.cards[k as usize].cost >= 0 {
-                    let cost = c.run.rngs.combat_energy_costs.next_int(0, 3) as i32;
-                    c.cards[k as usize].set_energy_cost(cost, crate::card::CostExpiry::Turn, false);
+            c.draw_then_effect(t, 7, owner, |c, t, _| {
+                let hand: Vec<KRef> = c.players[t].hand.iter().copied().collect();
+                for k in hand {
+                    if !c.cards[k as usize].x_cost && c.cards[k as usize].cost >= 0 {
+                        let cost = c.run.rngs.combat_energy_costs.next_int(0, 3) as i32;
+                        // SneckoOil.cs: EnergyCost.SetThisTurnOrUntilPlayed.
+                        c.cards[k as usize].set_energy_cost(cost, crate::card::CostExpiry::TurnOrPlayed, false);
+                    }
                 }
-            }
+            });
         }
         PotionId::Soldiersstew => {
             for k in c.pile_cards(player) {

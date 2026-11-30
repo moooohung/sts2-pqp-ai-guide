@@ -22,7 +22,7 @@ pub(super) fn observation() -> Box<NativeObsV1> {
     obs.push_edge(Edge {from:power,to:first,relation:Relation::Target}).unwrap();
     let source=obs.push_row(Row {kind:RowKind::Card,owner:seat,parent:seat,
         detail:[ContentId::ABSENT,ContentId::ABSENT,ContentId::ABSENT,
-            ContentId::from_index(Namespace::PileKind,sts2_sim::combat::PileKind::None as usize).unwrap()],
+            ContentId::from_index(Namespace::PileKind,sts2_sim::combat::PileKind::None as usize).unwrap(),ContentId::ABSENT,ContentId::ABSENT],
         ..Row::default()}).unwrap();
     let a=obs.push_row(Row {kind:RowKind::MapNode,..Row::default()}).unwrap();
     let mut map=Row {kind:RowKind::MapNode,..Row::default()};
@@ -69,9 +69,9 @@ fn candidates_and_critic_keep_direct_seat_global_and_known_ratios() {
     let device=Device::flex();
     let p=crate::native_batch::NativeHostBatch::pack(&[&d]).upload(&device);
     let ints=p.ints.clone().into_data().try_to_vec::<i32>().unwrap();
-    assert_eq!(&ints[p.direct_i()..][..4],&[1,2,2,2]);
+    assert_eq!(&ints[p.layout().direct_i..][..4],&[1,2,2,2]);
     let floats=p.floats.clone().into_data().try_to_vec::<f32>().unwrap();
-    assert_eq!(&floats[p.ratio_f()+2*4..][..4],&[0.5,1.,2./3.,1.]);
+    assert_eq!(&floats[p.layout().ratio_f+2*4..][..4],&[0.5,1.,2./3.,1.]);
 }
 
 #[test]
@@ -107,6 +107,7 @@ fn direct_hp_and_global_context_change_actor_and_critic_with_cpu_parity() {
 
 #[test]
 fn independent_combat_deck_map_means_cannot_dilute_each_other() {
+    let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
     let device=Device::flex();
     let obs=observation();
     let mut d=NativeDecision::from_view(obs.view().unwrap()).unwrap();
@@ -210,7 +211,7 @@ fn published_v2_rows_use_metadata_groups_without_changing_the_legacy_mean() {
         legacy_role:LegacyRowRole::V2Only,..Row::default()}).unwrap();
     let upgraded=obs.push_row(Row {kind:RowKind::Card,parent:preview,owner:RowHandle(2),
         detail:[ContentId::ABSENT,ContentId::ABSENT,ContentId::ABSENT,
-            ContentId::from_index(Namespace::PileKind,sts2_sim::combat::PileKind::None as usize).unwrap()],
+            ContentId::from_index(Namespace::PileKind,sts2_sim::combat::PileKind::None as usize).unwrap(),ContentId::ABSENT,ContentId::ABSENT],
         legacy_role:LegacyRowRole::V2Only,..Row::default()}).unwrap();
     obs.push_row(Row {kind:RowKind::Modifier,parent:upgraded,
         legacy_role:LegacyRowRole::V2Only,..Row::default()}).unwrap();

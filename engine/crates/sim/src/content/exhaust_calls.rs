@@ -15,7 +15,9 @@ impl Combat {
             .then(|| self.cards[card as usize].var(VarKey::Block).unwrap_or(5));
         let cards: Vec<_> = self.players[owner].hand.iter().copied()
             .filter(|&k| block.is_none() || self.cards[k as usize].card_type != CardType::Attack).collect();
-        let mut caller = ExhaustCaller { card, hits_left: if block.is_none() { cards.len() } else { 0 },
+        // FiendFire.cs:42-44: WithHitCount(hand count); AttackCommand applies ModifyAttackHitCount.
+        let hits = if block.is_none() { self.attack_hit_count(card, cards.len() as i32).max(0) as usize } else { 0 };
+        let mut caller = ExhaustCaller { card, hits_left: hits,
             cards, next: 0, after_exhaust: false, block, target };
         if !self.resume_exhaust_caller(&mut caller) {
             if let Some(frame) = self.pending_play.iter_mut().rev().find(|f| f.card == card) {

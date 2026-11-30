@@ -7,7 +7,9 @@ using HarmonyLib;
 namespace HumanPlayRecorder.Ai;
 
 public enum AdvisorStatus { Disabled, Downloading, Ready, Unavailable }
-public enum AiFailureKind { None, Offline, CheckpointInvalid, Unsupported, Internal }
+/// <summary>NoPolicyForBuild: the policy found is sound but trained for another game version or game DLL, so this
+/// build has no policy until one is published for it.</summary>
+public enum AiFailureKind { None, Offline, CheckpointInvalid, Unsupported, Internal, NoPolicyForBuild }
 
 /// <summary>
 /// The policy's advice for the current pending decisions of the run. The recommendation
@@ -23,6 +25,8 @@ public static class AiAdvisor
         public static readonly object Skip = new Sentinel("skip");
         public static readonly object Proceed = new Sentinel("proceed");
         public static readonly object Confirm = new Sentinel("confirm");
+        public static readonly object Sacrifice = new Sentinel("sacrifice");
+        public static readonly object OpenChest = new Sentinel("open_chest");
     }
 
     public static AdvisorStatus Status { get; private set; } = AdvisorStatus.Unavailable;
@@ -114,7 +118,7 @@ public static class AiAdvisor
     static long runId, revision;
 
     /// <summary>Call on the game's main thread, once from RecorderMod.Init.</summary>
-    public static void Install(Harmony harmony) => Guard(() => {
+    public static void Install(GamePatcher harmony) => Guard(() => {
         ArgumentNullException.ThrowIfNull(harmony);
         main = SynchronizationContext.Current;
         if (main is null) {
@@ -501,6 +505,10 @@ public static class AiAdvisor
             var groups = new Dictionary<int, Dictionary<object, object>>();
             string? selectedPath = null;
             string? refusal = null;
+            // Seats whose snapshot the bridge refused: each shows "unavailable" for its decision, whatever a later
+            // seat's request does to the global refusal state. An AI seat refused here has no advice, so its timed
+            // fallback (AiFallback.cs) resolves the decision.
+            var refused = new Dictionary<int, string>();
             AiFailureKind failure = AiFailureKind.None;
             foreach (var request in requests) {
               workerToken.ThrowIfCancellationRequested();
@@ -519,6 +527,7 @@ public static class AiAdvisor
                         nativeOptions.Any(o => !keys.Contains(o.GetProperty("binding").GetString()!)) ||
                         options.Where((o, i) => options.Take(i).Any(previous => SameAction(previous.Joint, o.Joint))).Any()) {
                         refusal = $"LEGAL_SET_MISMATCH seat={index}";
+                        refused[index] = refusal;
                         failure = AiFailureKind.Unsupported;
                         continue;
                     }
@@ -536,6 +545,7 @@ public static class AiAdvisor
               catch (Exception error) {
                   result.Remove(request.Seat);
                   refusal = error.Message;
+                  refused[request.Seat] = error.Message;
                   failure = error is InvalidDataException ? AiFailureKind.Unsupported : AiFailureKind.Internal;
               }
             }
@@ -552,6 +562,9 @@ public static class AiAdvisor
                     if (groups.TryGetValue(pair.Key, out var grouped)) equivalent[pair.Key] = grouped;
                     else equivalent.Remove(pair.Key);
                 }
+                foreach (var (seat, reason) in refused)
+                    if (seatVersions.GetValueOrDefault(seat) == versions[seat] && !result.ContainsKey(seat))
+                        unavailable[seat] = new(AdviceReason.Other, reason);
                 LastRefusal = refusal;
                 LastFailureKind = failure;
                 if (selectedPath is not null) LastAdvicePath = selectedPath;

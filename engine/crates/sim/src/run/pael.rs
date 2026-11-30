@@ -6,7 +6,8 @@ impl RunManager {
         self.heal_before_ancient_event()?;
         let mut event = self.current_event.take().ok_or("Pael event missing")?;
         Self::populate_pael_options(&mut event,&self.run_ctx().deck,
-            self.removable_deck_indices().len(),self.has_event_pet());
+            self.removable_deck_indices().len(),
+            crate::run::events::content_0113::has_event_pet(&self.run_ctx().relics,&self.run_ctx().deck));
         self.current_event=Some(event);
         Ok(())
     }
@@ -17,7 +18,6 @@ impl RunManager {
             (RelicId::PaelsHorn, "Paels Horn"),
             (RelicId::PaelsTears, "Paels Tears"),
         ];
-        let a = first[event.rng.choice_index(first.len())];
         let mut second = vec![(RelicId::PaelsWing, "Paels Wing")];
         if deck.iter().filter(|c| Self::event_can_enchant(c, "Goopy")).count() >= 3 {
             second.push((RelicId::PaelsClaw, "Paels Claw"));
@@ -28,15 +28,15 @@ impl RunManager {
         // Pael.cs: list.AddRange(list), then add Growth. Preserve multiplicity.
         second.extend_from_within(..);
         second.push((RelicId::PaelsGrowth, "Paels Growth"));
-        let b = second[event.rng.choice_index(second.len())];
         let mut third = vec![(RelicId::PaelsEye, "Paels Eye"), (RelicId::PaelsBlood, "Paels Blood")];
         if !has_pet {
             third.push((RelicId::PaelsLegion, "Paels Legion"));
         }
-        let c = third[event.rng.choice_index(third.len())];
+        let selected = crate::run::events::ancients_0113::three_pools(
+            &mut event.rng, [&first, &second, &third], |_| true);
         event.options.clear();
         event.relics.clear();
-        for (option, (id, label)) in ["relic_1", "relic_2", "relic_3"].into_iter().zip([a,b,c]) {
+        for (option, (id, label)) in ["relic_1", "relic_2", "relic_3"].into_iter().zip(selected) {
             event.relics.push(id);
             event.options.push(super::super::events::EventOption::new(option, label, "Gain a Pael relic"));
         }

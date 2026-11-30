@@ -28,17 +28,28 @@ fn owner_bound_card_removal_rewards_allow_cancel_then_remove_only_the_owner_card
         let mut run = victorious_run();
         run.combat.as_mut().unwrap().end_rewards.push(EndReward::CardRemoval { owner });
         run.offer_rewards().unwrap();
+        let (net,seat)=(100+owner as u64,owner as usize);
         let before=format!("{run:?}");
-        run.take_card_removal_reward(100+owner as u64,owner as usize,0,None).unwrap();
+        // The NRewardButton opens the removal screen; cancelling closes it and keeps the reward.
+        assert!(run.select_card_removal_reward(net,seat,None).is_err());
+        run.open_card_removal_reward(net,seat,0).unwrap();
+        assert!(run.proceed_rewards(net,seat).is_err());
+        run.select_card_removal_reward(net,seat,None).unwrap();
         assert_eq!(format!("{run:?}"),before);
-        assert!(run.take_card_removal_reward(999,owner as usize,0,Some(0)).is_err());
-        let count=run.roster.player(owner as usize).unwrap().deck.len();
-        run.take_card_removal_reward(100+owner as u64,owner as usize,0,Some(0)).unwrap();
-        assert_eq!(run.roster.player(owner as usize).unwrap().deck.len(),count-1);
-        assert!(run.rewards.as_ref().unwrap()[owner as usize].card_removals[0]);
-        assert!(run.take_card_removal_reward(100+owner as u64,owner as usize,0,Some(0)).is_err());
+        run.open_card_removal_reward(net,seat,0).unwrap();
+        let card=run.card_removal_screen(seat).unwrap()[0];
+        assert!(run.select_card_removal_reward(999,seat,Some(card)).is_err());
+        let count=run.roster.player(seat).unwrap().deck.len();
+        run.select_card_removal_reward(net,seat,Some(card)).unwrap();
+        let deck=&run.roster.player(seat).unwrap().deck;
+        assert_eq!(deck.len(),count-1);
+        assert!(!deck.iter().any(|c|c.instance_id==card));
+        assert!(run.rewards.as_ref().unwrap()[seat].card_removals[0]);
+        assert!(run.open_card_removal_reward(net,seat,0).is_err());
     }
 }
+
+
 
 #[test]
 fn special_card_rewards_keep_the_retained_owner_instance_until_selection() {
@@ -134,9 +145,20 @@ fn combat_extra_gold_and_card_rewards_are_retained_for_their_owner_without_doubl
         assert_eq!(reward.gold.len(),2);
         assert_eq!(reward.extra_cards[0].as_ref().unwrap().len(),3);
         let before=run.roster.player(owner as usize).unwrap().deck.len();
-        run.take_extra_card_reward(100+owner as u64,owner as usize,0,0).unwrap();
-        assert_eq!(run.roster.player(owner as usize).unwrap().deck.len(),before+1);
-        assert!(run.take_extra_card_reward(100+owner as u64,owner as usize,0,0).is_err());
+        let (net,seat)=(100+owner as u64,owner as usize);
+        // NRewardButton opens the extra CardReward's own card screen; Skip keeps the reward.
+        run.open_extra_card_reward(net,seat,0).unwrap();
+        assert!(run.take_gold_reward(net,seat,0).is_err() && run.proceed_rewards(net,seat).is_err());
+        run.skip_card_screen(net,seat).unwrap();
+        assert!(run.rewards.as_ref().unwrap()[seat].extra_cards[0].is_some());
+        run.open_extra_card_reward(net,seat,0).unwrap();
+        let picked=run.open_card_screen(seat).unwrap()[0].id;
+        run.take_card_reward(net,seat,0).unwrap();
+        let p=run.roster.player(seat).unwrap();
+        assert_eq!((p.deck.len(),p.deck.last().unwrap().id),(before+1,picked));
+        // The room's CardReward is untouched and the extra one is gone.
+        assert!(!run.rewards.as_ref().unwrap()[seat].card_taken);
+        assert!(run.open_extra_card_reward(net,seat,0).is_err());
     }
 }
 
@@ -173,6 +195,40 @@ fn exhausted_elite_bags_offer_circlet_for_every_owner() {
 }
 
 #[test]
+fn lasting_candy_counts_its_owners_rewards_sets_and_adds_a_power_on_odd_counts() {
+    // LastingCandy.cs:101-167. Original 0.113.0 DLL, 4 seats, seed 20261008020015:
+    // `_combatRewardsSeen` is 1 once the owner's first combat rewards are offered.
+    let seen = |run: &MpRun| run.roster.player(2).unwrap().relics.iter()
+        .find(|r| r.id == RelicId::LastingCandy).unwrap().counter;
+    let with_candy = |counter| {
+        let mut run = victorious_run();
+        let mut candy = crate::relic::Relic::new(RelicId::LastingCandy);
+        candy.owner = 2; candy.counter = counter;
+        run.combat.as_mut().unwrap().run.relics.push(candy);
+        run.offer_rewards().unwrap();
+        run
+    };
+    let first = with_candy(0);
+    assert_eq!(seen(&first), 1);
+    assert!(first.rewards.as_ref().unwrap().iter().all(|r| r.cards.len() == 3));
+    // The next combat is its triggering combat: a fourth, Power, option for the owner only.
+    let second = with_candy(1);
+    assert_eq!(seen(&second), 2);
+    let rewards = second.rewards.as_ref().unwrap();
+    assert_eq!(rewards[2].cards.len(), 4);
+    assert_eq!(rewards[2].cards[3].card_type, crate::tables::CardType::Power);
+    assert!(rewards[2].cards[..3].iter().all(|c| c.id != rewards[2].cards[3].id));
+    assert!([0, 1, 3].iter().all(|&seat| rewards[seat].cards.len() == 3));
+    // The Power is an Other-source roll: the owner's ordinary options and pity are unchanged.
+    let plain = { let mut run = victorious_run(); run.offer_rewards().unwrap(); run };
+    assert_eq!(rewards[2].cards[..3].iter().map(|c| c.id).collect::<Vec<_>>(),
+        plain.rewards.as_ref().unwrap()[2].cards.iter().map(|c| c.id).collect::<Vec<_>>());
+    assert_eq!(second.roster.player(2).unwrap().card_rarity_offset, plain.roster.player(2).unwrap().card_rarity_offset);
+    assert_eq!(second.roster.player(2).unwrap().rngs.rewards.counter,
+        plain.roster.player(2).unwrap().rngs.rewards.counter + 3);
+}
+
+#[test]
 fn elite_relic_populates_before_gold_and_hunt_extras() {
     // RewardsSet.GenerateRewardsFor -> WithRewardsFromRoom -> Populate:
     // ordinary card, ordinary elite relic, fixed Gold, The Hunt card options.
@@ -190,7 +246,7 @@ fn elite_relic_populates_before_gold_and_hunt_extras() {
         let mut next_id=ordinary.roster.next_card_id;
         let expected_cards=super::super::rewards::generate_card_reward(&mut expected_player,
             owner as u8,ordinary.world.run.ascension,ordinary.world.run.act_index,
-            &mut next_id,3,RoomType::Elite,&mut ordinary.world.run.rngs.niche).unwrap();
+            &mut next_id,3,RoomType::Elite,&mut ordinary.world.run.rngs.niche,true).unwrap();
         extra.offer_rewards().unwrap();
         let actual=&extra.rewards.as_ref().unwrap()[owner];
         assert_eq!(actual.extra_relics,expected_relic);

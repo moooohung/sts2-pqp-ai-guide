@@ -63,7 +63,7 @@ public static partial class RecorderMod
 
     // Recording and sharing (online edition, RecorderMod.Sharing.cs). The offline edition has no
     // implementation of the void ones, and RecorderMod.Offline.cs answers the others.
-    static partial void InstallSharing(Harmony harmony);
+    static partial void InstallSharing(GamePatcher harmony);
     // Takes the party agreement StartMultiplayer prepared for the StartCore call that follows it.
     static partial void BeginRunSharing();
     static partial void ResetRunSharing();
@@ -78,21 +78,47 @@ public static partial class RecorderMod
     static string Timestamp() => DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
     public static void Init()
     {
-        var harmony = new Harmony(Edition.HarmonyId);
-        InstallSettingsUi(harmony);
-        InstallAdvisorIntegration(harmony);
-        MultiplayerAi.Install(harmony);
+#if !OFFLINE
+        // An install left over budget by an earlier version recovers before its first run. Harnesses
+        // (TestMode) can run Init against the real data folder; they never compact it.
+        if (!TestMode.IsOn) { var storage = Storage; _ = Task.Run(async () => {
+            await storage.CompactAsync();
+            await UploadQueue.RecoverRetainedAsync(storage, FirstLaunchNotice.ShowStorageCapacity);
+        }); }
+#endif
+        // Harnesses (TestMode) have no Godot host for the settings UI and own their advisor; tests/GameDependencyCheck
+        // --install runs every installer itself.
+        Install(new Harmony(Edition.HarmonyId), host: !TestMode.IsOn);
+    }
+    internal static void Install(Harmony harmony, bool host)
+    {
+        // Each feature installs on its own, behind the self-check of the loaded game: a feature whose game members
+        // are missing, or whose patches cannot be applied, stays off while the others run. The installers run in
+        // lambdas so that one that cannot even be compiled against this game fails alone, inside the boundary.
+        GameFeatures.Apply(GameDependencies.Current);
+        if (host) GameFeatures.Install(GameFeature.Settings, harmony, patcher => InstallSettingsUi(patcher));
+        if (host) GameFeatures.Install(GameFeature.Recommendations, harmony, patcher => InstallAdvisorIntegration(patcher));
+        GameFeatures.Install(GameFeature.AiTeammates, harmony, patcher => MultiplayerAi.Install(patcher));
+        GameFeatures.Install(GameFeature.Recording, harmony, patcher => InstallRecording(patcher));
+        GameFeatures.Install(GameFeature.MultiplayerRecording, harmony, patcher => InstallMultiplayerRecording(patcher));
+#if !OFFLINE
+        GameFeatures.Install(GameFeature.MainMenu, harmony, patcher => FirstLaunchNotice.Install(patcher));
+#endif
+        GameFeatures.Install(GameFeature.MainMenu, harmony, patcher => SavedAiRunGuard.Install(patcher));
+    }
+    static void InstallRecording(GamePatcher harmony)
+    {
         PerRunContentGate.Install(harmony);
         InstallInventoryAdapters(harmony);
         // Record remote reward choices when consumed, not when a packet arrives.
         // PlayerChoiceSynchronizer.WaitForRemoteChoice also covers buffered and
         // headless/replay results, which do not necessarily traverse receive.
-        harmony.Unpatch(AccessTools.Method(typeof(PlayerChoiceSynchronizer), "OnReceivePlayerChoice"),
-            AccessTools.Method(typeof(RecorderMod), "RemoteRewardCardChoice"));
         harmony.Patch(AccessTools.Method(typeof(PlayerChoiceSynchronizer), nameof(PlayerChoiceSynchronizer.WaitForRemoteChoice)),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AfterRemoteRewardChoice)));
         harmony.Patch(AccessTools.Method(typeof(GameAction), nameof(GameAction.Cancel)),
             prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeCancellation)));
+        harmony.Patch(AccessTools.Method(typeof(RunManager), nameof(RunManager.GenerateRooms)),
+            prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeGenerateRooms)));
         harmony.Patch(AccessTools.Method(typeof(RunManager), "SetUpNewSingleplayer"),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(StartSingleplayer)));
         harmony.Patch(AccessTools.Method(typeof(RunManager), "SetUpNewMultiplayer"),
@@ -130,11 +156,13 @@ public static partial class RecorderMod
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(Ended)));
         InstallSharing(harmony);
     }
+    internal static readonly TimeSpan BaselineFrameBudget = TimeSpan.FromMilliseconds(4);
+    static void BaselineFrame() => VanillaContent.BaselineFrame(BaselineFrameBudget);
     static void AfterRemoteRewardChoice(Player player, uint choiceId,
         ref Task<PlayerChoiceResult> __result)
     {
         if (run is null || journal is null || LocalContext.IsMe(player) ||
-            !currentCardRewards.ContainsKey(player)) return;
+            !cardRewardChoices.ContainsKey((player, choiceId))) return;
         __result = CaptureRemoteRewardChoice(__result, player, choiceId);
     }
     static async Task<PlayerChoiceResult> CaptureRemoteRewardChoice(
@@ -213,7 +241,9 @@ public static partial class RecorderMod
                 recordingRejection ??= rejection;
                 if (!wantsAdvisor) return;
             }
-            var contentGate=TestMode.IsOn?null:new PerRunContentGate(VanillaContent.Load());
+            var baseline=RecordingBaseline(ref recordingRejection);
+            if (baseline is null && !wantsAdvisor) { decision="skipped: "+recordingRejection; return; }
+            var contentGate=TestMode.IsOn||baseline is null?null:new PerRunContentGate(baseline);
             PerRunContentGate.Active=contentGate;
             foreach(var p in state.Players)
             {
@@ -234,7 +264,8 @@ public static partial class RecorderMod
             string mode = state.Players.Count == 1 ? "solo" : "multiplayer";
             var party = state.Players.Select((p, seat) => new PartySeat(seat, p.Character.Id.Entry)).ToArray();
             RunHeader? header;
-            try { header = CreateRunHeader(state, id, runStartToken ?? id, localSeat, party); }
+            try { header = CreateRunHeader(state, id, runStartToken ?? id, localSeat, party,
+                baseline is null ? null : new TrainingDecision(baseline.fingerprint, VanillaContent.Decision)); }
             catch (Exception) when (wantsAdvisor) {
                 header = null;
                 recordingRejection ??= "initial replay capture unavailable";
@@ -358,7 +389,9 @@ public static partial class RecorderMod
     static void BeforeEvent(EventOption __instance, out RecordedAction? __state)
     {
         __state = null;
-        if (run is null || run.Players.Count != 1) return;
+        // A finished event's Proceed is built by NEventRoom outside CurrentOptions and only calls
+        // RunManager.Proceed: no input, as for a multiplayer party, so it is neither recorded nor a failure.
+        if (run is null || run.Players.Count != 1 || __instance.IsProceed) return;
         try
         {
             var events = RunManager.Instance.EventSynchronizer.Events;
@@ -588,11 +621,44 @@ public static partial class RecorderMod
         var mods = ModManager.GetLoadedMods().ToArray();
         return (mods.SelectMany(m => m.assemblies.Select(a=>(m.manifest!.id!,m.manifest.version!,a.Location))).ToArray(), null);
     }
+    // The initial checkpoint is the construction prefix, before act room generation
+    // (the replay's initialization view). SetUpNewSingleplayer/SetUpNewMultiplayer call
+    // GenerateRooms, which draws UpFront, before the recorder's postfix runs; SetUpTest
+    // generates rooms only after it.
+    static (RunState state, SortedDictionary<string, RngCheckpoint> rng)? constructionRng;
+    static void BeforeGenerateRooms(RunManager __instance)
+    {
+        constructionRng = null;
+        try { if (__instance.DebugOnlyGetState() is { } state) constructionRng = (state, ReplayCheckpoints.RunRngs(state)); }
+        catch (Exception e) { Godot.GD.Print("[HumanPlayRecorder] construction RNG capture failed: " + e.GetType().Name); }
+    }
+    static StateDigest InitialDigest(RunState state)
+    {
+        var digest = Digest(state);
+        var construction = constructionRng;
+        constructionRng = null;
+        return construction is { } c && ReferenceEquals(c.state, state) && digest.replay is { } replay
+            ? digest with { replay = replay with { run_rng = c.rng } } : digest;
+    }
+    // The content baseline is recording-only: a run that is not recorded never builds it, and one that cannot be
+    // built only refuses this run's recording; advice runs on.
+    internal static VanillaCatalog? RecordingBaseline(ref string? recordingRejection)
+    {
+        if (recordingRejection is not null) return null;
+        try { return VanillaContent.Baseline; }
+        catch (Exception error) {
+            recordingRejection = "vanilla content baseline unavailable";
+            Godot.GD.Print($"[HumanPlayRecorder] vanilla content baseline unavailable, this run is not recorded: {error.GetType().Name}: {error.Message}");
+            return null;
+        }
+    }
     static RunHeader CreateRunHeader(RunState state, string id, string runStartToken,
-        int localSeat, PartySeat[] party)
+        int localSeat, PartySeat[] party, TrainingDecision? training)
     {
         var game = typeof(RunState).Assembly;
-        return new RunHeader(id, "0.1.0", GameBuild.Version, "",
+        // game_dll_sha256 is the loaded DLL's own hash (LiveRunSession); the version names the verified build only
+        // when the DLL is that build, else the game's own version label.
+        return new RunHeader(id, "0.1.0", GameBuild.Verified ? GameBuild.Version : RunningGameVersion(), "",
             state.Players[localSeat].Character.Id.Entry,
             state.Rng.Seed.ToString(CultureInfo.InvariantCulture), [], Timestamp(),
             party.Length == 1 ? "solo" : "multiplayer", party.Length, localSeat, party,
@@ -600,19 +666,26 @@ public static partial class RecorderMod
                 ascension=state.AscensionLevel,
                 ai_teammate_seats=state.Players.Select((p,i)=>(p,i))
                     .Where(pair=>MultiplayerAi.IsAi(pair.p.NetId)).Select(pair=>pair.i).ToArray(),
-                training=new(VanillaContent.Load().fingerprint,"trainable"),
+                training=training,
                 environment_mods=TestMode.IsOn?[]:ModManager.GetLoadedMods()
                     .Select(m=>new EnvironmentMod(m.manifest!.id!,m.manifest.version??"unknown"))
                     .OrderBy(m=>m.id,StringComparer.Ordinal).ToArray(),
                 patch_audit=RuntimePatchAudit.Entries(),
                 replay_contract="sts2-replay-checkpoint-v1",
                 input_seed=state.Rng.Seed.ToString(CultureInfo.InvariantCulture),
-                initial_state=Digest(state),
+                initial_state=InitialDigest(state),
                 setup=new(state.Acts.Select(a=>a.Id.Entry).ToArray(),state.Players.Select((p,i)=>{
                     var unlock=p.UnlockState.ToSerializable();
                     return new UnlockCheckpoint(i,unlock.UnlockedEpochs.Order(StringComparer.Ordinal).ToArray(),
                         unlock.EncountersSeen.Select(e=>e.ToString()).Order(StringComparer.Ordinal).ToArray(),unlock.NumberOfRuns);
                 }).ToArray())
             };
+    }
+    static string RunningGameVersion()
+    {
+        try {
+            string label = MegaCrit.Sts2.Core.Nodes.NGame.GetGameVersion();
+            return string.IsNullOrWhiteSpace(label) || label.Length > 128 || label.IndexOfAny(['\r', '\n', '\0']) >= 0 ? "unknown" : label;
+        } catch (Exception) { return "unknown"; }
     }
 }

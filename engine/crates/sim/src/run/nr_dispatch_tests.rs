@@ -64,7 +64,8 @@ fn orrery_wing_charm_modifies_each_reward_before_offering() {
     mgr.take_action(buy).unwrap();
     assert_eq!(mgr.unported,None);
     assert_eq!(mgr.reward.items.len(),5);
-    assert_eq!(mgr.run_ctx().rngs.niche.counter,counter+5);
+    // WingCharm.cs:33 (0.113.0) draws from owner Rewards, never Niche.
+    assert_eq!(mgr.run_ctx().rngs.niche.counter,counter);
     for item in &mgr.reward.items {
         let RewardItemKind::Card{cards,..}=&item.kind else{panic!("Orrery card reward");};
         assert_eq!(cards.iter().filter(|c|c.enchantments.contains(&(crate::identity::EnchantmentId::Swift,1))).count(),1);
@@ -102,6 +103,35 @@ fn kifuda_shop_pickup_enchants_selected_cards_and_returns_to_shop() {
         let card = mgr.run_ctx().deck.iter().find(|c| c.instance_id == instance_id).unwrap();
         assert!(card.enchantments.contains(&(crate::identity::EnchantmentId::Adroit, 3)));
     }
+}
+
+#[test]
+fn gnarled_hammer_shop_pickup_offers_up_to_three_attacks_for_sharp_three() {
+    // GnarledHammer.cs AfterObtained: FromDeckForEnchantment(Sharp, 3), 0..=3 cards, manual confirm.
+    let mut mgr = manager();
+    mgr.phase = RunPhase::Shop;
+    mgr.run_ctx_mut().room_type = RoomType::Shop;
+    mgr.run_ctx_mut().gold = 1000;
+    mgr.shop.relics.push(shop::ShopRelicEntry {
+        relic_id: RelicId::GnarledHammer, rarity: RelicRarity::Shop, price: 175,
+    });
+    let buy = *mgr.available_actions().iter().find(|a| a.kind == RunActionKind::BuyRelic).unwrap();
+    mgr.take_action(buy).unwrap();
+    assert!(mgr.unported.is_none());
+    let choice = mgr.pending_run_choice.as_ref().unwrap();
+    let attacks = mgr.run_ctx().deck.iter().filter(|c| c.card_type == crate::tables::CardType::Attack).count();
+    assert_eq!(choice.options.len(), attacks);
+    assert_eq!((choice.min_choices, choice.max_choices, choice.allow_skip),
+        (0, choice.options.len().min(3), true));
+    let selected = choice.options[0].instance_id;
+    let pick = *mgr.available_actions().iter()
+        .find(|a| a.kind == RunActionKind::Choose && a.index == Some(0)).unwrap();
+    mgr.take_action(pick).unwrap();
+    let confirm = *mgr.available_actions().iter().find(|a| a.kind == RunActionKind::ConfirmChoice).unwrap();
+    mgr.take_action(confirm).unwrap();
+    assert_eq!(mgr.phase(), RunPhase::Shop);
+    let sharp = |c: &&crate::card::Card| c.enchantments.contains(&(crate::identity::EnchantmentId::Sharp, 3));
+    assert_eq!(mgr.run_ctx().deck.iter().filter(sharp).map(|c| c.instance_id).collect::<Vec<_>>(), [selected]);
 }
 
 #[test]

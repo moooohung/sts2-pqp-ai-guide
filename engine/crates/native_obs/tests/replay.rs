@@ -539,7 +539,7 @@ fn noncombat_between_origin_never_reuses_a_retained_combat_instance() {
 }
 
 #[test]
-fn replay_card_targets_keep_indices_and_distinguish_absolute_enemy_player_and_pet_ids() {
+fn replay_card_targets_keep_indices_and_show_only_clickable_ally_targets() {
     let run = combat(3);
     let c = run.combat().unwrap();
     let frame = frame(&run);
@@ -551,11 +551,9 @@ fn replay_card_targets_keep_indices_and_distinguish_absolute_enemy_player_and_pe
     let ally = options.iter().find(|o| o["card_id"] == "BLAZE" && o["target"]["kind"] == "player").unwrap();
     assert!(ally["target_index"].is_u64());
     assert_eq!(ally["target"]["owner"], ally["target"]["id"]);
-    let pet = options.iter().find(|o| o["card_id"] == "BLAZE" && o["target"]["kind"] == "pet").unwrap();
-    assert_eq!(pet["target_index"], 3);
-    assert_eq!(pet["target"]["owner"], 1);
-    assert_eq!(pet["target"]["id"], c.osty(1).unwrap());
-    assert_ne!(pet["target"]["id"], attack["target"]["id"]);
+    assert!(c.osty(1).is_some());
+    assert!(options.iter().filter(|o| o["card_id"] == "BLAZE").all(|o|
+        o["target"]["kind"] == "player" && o["target"]["id"] != 0 && o["target_index"] == o["target"]["id"]));
 }
 
 #[test]

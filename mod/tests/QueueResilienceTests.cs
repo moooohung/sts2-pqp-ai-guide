@@ -20,24 +20,28 @@ static class QueueResilienceTests
         string recovery=Path.Combine(Path.GetTempPath(),"hpr-recovery-"+Guid.NewGuid().ToString("N"));
         var recoveryClock=DateTimeOffset.UtcNow;
         var recoveryHandler=new QueueHandler{Code=201,Body=null};
+        string body=Path.Combine(recovery,payload.run_id+".json");
+        string slot=body+".receipt";
+        byte[] original;
         await using(var q=new UploadQueue(recovery,recoveryHandler,utcNow:()=>recoveryClock))
         {
             await q.EnqueueAsync(payload);
-            string slot=Path.Combine(recovery,payload.run_id+".json.receipt");
+            original=await File.ReadAllBytesAsync(body);
             await File.WriteAllBytesAsync(slot,new byte[16384]);
-            await q.AttemptAsync(payload.run_id);
-            if(recoveryHandler.CatboxCalls!=0||await q.RecoverUnacceptedReservationAsync(payload.run_id,false))
+            if(await q.AttemptAsync(payload.run_id)||recoveryHandler.CatboxCalls!=0||
+                recoveryHandler.ServerCopyCalls!=0||recoveryHandler.ReceiptCalls!=0)
                 throw new Exception("ambiguous reservation automatically retried");
-            if(!await q.RecoverUnacceptedReservationAsync(payload.run_id,true))
-                throw new Exception("confirmed zero reservation not recovered");
-            if(await q.AttemptAsync(payload.run_id)||recoveryHandler.CatboxCalls!=0)
-                throw new Exception("recovery bypassed shared backoff");
-            recoveryClock=recoveryClock.AddHours(7);
-            if(!await q.AttemptAsync(payload.run_id)||recoveryHandler.CatboxCalls!=1||recoveryHandler.ReceiptCalls!=1||
-                await q.RecoverUnacceptedReservationAsync(payload.run_id,true))
-                throw new Exception("confirmed recovery did not upload exactly once/cleanup");
         }
-        Console.WriteLine("PASS: fixed User-Agent on both endpoints; private transport diagnostics; explicit zero-reservation recovery preserves backoff");
+        recoveryClock=recoveryClock.AddHours(7);
+        await using(var restarted=new UploadQueue(recovery,recoveryHandler,utcNow:()=>recoveryClock))
+        {
+            if(await restarted.AttemptAsync(payload.run_id)||recoveryHandler.CatboxCalls!=0||
+                recoveryHandler.ServerCopyCalls!=0||recoveryHandler.ReceiptCalls!=0||
+                !(await File.ReadAllBytesAsync(body)).SequenceEqual(original)||
+                !(await File.ReadAllBytesAsync(slot)).SequenceEqual(new byte[16384]))
+                throw new Exception("restart changed or re-uploaded the published zero-reservation state");
+        }
+        Console.WriteLine("PASS: fixed User-Agent on both endpoints; private transport diagnostics; zero-filled receipt holds the run unchanged across restart");
         string failed=Path.Combine(Path.GetTempPath(),"hpr-transport-"+Guid.NewGuid().ToString("N"));
         await using(var q=new UploadQueue(failed,new FailingTransport()))
         {
@@ -84,8 +88,6 @@ static class QueueResilienceTests
                 !File.Exists(Path.Combine(conflicts,payload.run_id+".json")) ||
                 !File.Exists(Path.Combine(conflicts,payload.run_id+".json.receipt")))
                 throw new Exception("nonmatching duplicate/conflict lost local retry state");
-            if(await conflictQueue.RecoverUnacceptedReservationAsync(payload.run_id,true))
-                throw new Exception("filled conflict receipt reset by zero-reservation recovery");
         }
         string root = Path.Combine(Path.GetTempPath(), "hpr-resilience-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -150,7 +152,7 @@ static class QueueResilienceTests
         }
         if(noNetwork.CatboxCalls!=0||noNetwork.ServerCopyCalls!=0)
             throw new Exception("upload proceeded without a writable receipt reservation");
-        Console.WriteLine("PASS: persisted shared retry schedule, storage reservation precedes Catbox");
+        Console.WriteLine("PASS: metadata and prospective receipt budgets checked before Catbox");
         foreach(var invalid in new[]{
             payload with{environment_mods=Enumerable.Range(0,129).Select(i=>new EnvironmentMod("mod"+i,"1")).ToArray()},
             payload with{environment_mods=[new("x",new string('한',43))]},
@@ -167,7 +169,6 @@ static class QueueResilienceTests
             await q.AttemptAsync(invalid.run_id);
             if(handler.CatboxCalls!=0)throw new Exception("invalid prospective metadata contacted Catbox");
         }
-        Console.WriteLine("PASS: metadata and prospective receipt budgets checked before Catbox");
         string numericDir=Path.Combine(root,"numeric-seed");
         await using(var q=new UploadQueue(numericDir,new QueueHandler{Code=201,Body=null}))
         {

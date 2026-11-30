@@ -21,6 +21,8 @@ public enum AdviceReason
     BudgetExceeded,
     /// <summary>The shop list of this player is not synchronized yet.</summary>
     ShopSyncing,
+    /// <summary>The running game build lacks a member this screen's advice uses (the start-up self-check).</summary>
+    GameVersion,
 }
 
 /// <summary>One refusal: the category the player sees and the detail that is only logged.</summary>
@@ -39,6 +41,7 @@ public sealed record AdviceRefusal(AdviceReason Reason, string Detail)
         AdviceReason.PreviewUnavailable => "ai_unavailable_preview",
         AdviceReason.BudgetExceeded => "ai_unavailable_budget",
         AdviceReason.ShopSyncing => "ai_unavailable_shop_syncing",
+        AdviceReason.GameVersion => "ai_unavailable_game_version",
         _ => throw new ArgumentOutOfRangeException(nameof(reason)),
     };
 

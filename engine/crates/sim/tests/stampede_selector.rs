@@ -25,7 +25,7 @@ fn every_seat_awaits_first_or_last_autoplay_and_later_listener_once() {
     for owner in 0..4 {
         for selector_first in [true, false] {
             let mut c = combat();
-            let first_index = c.run.rngs.shuffle.clone().choice_index(2);
+            let first_index = c.run.rngs.combat_card_selection.clone().choice_index(2);
             let headbutt = c.new_card(owner, CardId::Headbutt, false).unwrap();
             let strike = c.new_card(owner, CardId::StrikeIronclad, false).unwrap();
             let mut hand = [strike; 2];
@@ -90,7 +90,7 @@ fn two_stampede_instances_resume_independently_in_the_listener_snapshot() {
 fn sequential_stampede_waits_before_the_later_seats_shared_rng() {
     let mut c = combat_with_players(2);
     c.run.choice_scheduling = sts2_sim::combat::ChoiceScheduling::Sequential;
-    let first_index = c.run.rngs.shuffle.clone().choice_index(2);
+    let first_index = c.run.rngs.combat_card_selection.clone().choice_index(2);
     let headbutt = c.new_card(0, CardId::Headbutt, false).unwrap();
     let strike = c.new_card(0, CardId::StrikeIronclad, false).unwrap();
     let mut hand = [strike; 2];
@@ -103,7 +103,7 @@ fn sequential_stampede_waits_before_the_later_seats_shared_rng() {
         c.players[1].hand.push(q);
     }
     for owner in 0..2 { c.apply_power_to(owner, PowerId::Stampede, 2, Some(owner)); }
-    let mut expected_shuffle = c.run.rngs.shuffle.clone();
+    let mut expected_shuffle = c.run.rngs.combat_card_selection.clone();
     expected_shuffle.choice_index(2); // only A1; never serially consume A2 before B1
     let round = c.round;
     let bomb = c.apply_power_to(0, PowerId::TheBomb, 3, Some(0)).unwrap();
@@ -114,7 +114,7 @@ fn sequential_stampede_waits_before_the_later_seats_shared_rng() {
     assert_eq!(c.players[0].hand.len(), 1);
     assert_eq!(c.players[1].hand.len(), 2);
     assert!(c.players[1].play.is_empty());
-    assert_eq!(c.run.rngs.shuffle.counter, expected_shuffle.counter);
+    assert_eq!(c.run.rngs.combat_card_selection.counter, expected_shuffle.counter);
     assert_eq!(c.powers[bomb as usize].amount, 3);
     assert_eq!(c.side, Side::Player);
     assert_eq!(c.round, round);

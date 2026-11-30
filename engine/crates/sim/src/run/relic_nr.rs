@@ -55,7 +55,9 @@ impl RunManager {
                 }),
                 progress: Default::default(),
             },
-            consumed: false, skippable: true, skip_completes: room.is_none(),
+            // CardReward.OnSelect (CardReward.cs:262-268) returns false on cancel, so every one
+            // of these rewards stays in its RewardsSet and may be reopened.
+            consumed: false, skippable: true, skip_completes: false,
             add_injury_after: false, neows_bones_final: false,
         })
     }
@@ -102,11 +104,11 @@ impl RunManager {
             }
             RelicId::RoyalStamp => {
                 // RoyalStamp.AfterObtained: shuffle the FULL eligible list on
-                // Niche before the mandatory one-card enchant selector.
+                // owner NonCombatGeneration before the mandatory enchant selector.
                 let mut candidates:Vec<_>=self.run_ctx().deck.iter().enumerate()
                     .filter_map(|(i,c)|Self::event_can_enchant(c,"RoyallyApproved").then_some(i))
                     .collect();
-                self.run_ctx_mut().rngs.niche.shuffle(&mut candidates);
+                self.run_ctx_mut().rngs.non_combat_generation.shuffle(&mut candidates);
                 if candidates.is_empty() {return Ok(true);}
                 let resume=if self.phase==RunPhase::Shop {ChoiceResume::Shop}
                     else {ChoiceResume::MapChoice};
@@ -130,12 +132,17 @@ impl RunManager {
                     &candidates, 1, 1, false,
                     RunChoiceEffect::Enchant { name: crate::identity::EnchantmentId::Momentum, amount: 5 }, resume);
             }
-            RelicId::Kifuda => {
-                // Kifuda.cs: noncancelable manual selector, up to three deck
-                // cards that Adroit can enchant, then Adroit(3) on each.
+            RelicId::Kifuda | RelicId::GnarledHammer => {
+                // Kifuda.cs / GnarledHammer.cs: noncancelable manual selector, up to
+                // three deck cards the enchantment accepts, then Adroit(3) / Sharp(3).
                 // Frozen r7 models the zero-minimum selection explicitly.
+                let (name, source, prompt) = if relic == RelicId::Kifuda {
+                    (crate::identity::EnchantmentId::Adroit, "relic:KIFUDA", "Choose 3 cards to enchant with Adroit")
+                } else {
+                    (crate::identity::EnchantmentId::Sharp, "relic:GNARLED_HAMMER", "Choose 3 cards to enchant with Sharp")
+                };
                 let candidates: Vec<_> = self.run_ctx().deck.iter().enumerate()
-                    .filter_map(|(i, card)| Self::event_can_enchant(card, "Adroit").then_some(i))
+                    .filter_map(|(i, card)| Self::event_can_enchant(card, name.name()).then_some(i))
                     .collect();
                 if candidates.is_empty() {
                     return Ok(true);
@@ -146,9 +153,9 @@ impl RunManager {
                     ChoiceResume::MapChoice
                 };
                 let max = candidates.len().min(3);
-                self.begin_run_card_choice("relic:KIFUDA", "Choose 3 cards to enchant with Adroit",
+                self.begin_run_card_choice(source, prompt,
                     &candidates, 0, max, true,
-                    RunChoiceEffect::Enchant { name: crate::identity::EnchantmentId::Adroit, amount: 3 }, resume);
+                    RunChoiceEffect::Enchant { name, amount: 3 }, resume);
             }
             RelicId::Orrery => {
                 // Models/Relics/Orrery.cs:19-27 / Runs/CardCreationOptions.cs:29:

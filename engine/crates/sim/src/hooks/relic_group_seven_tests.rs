@@ -20,10 +20,10 @@ fn group_seven_horn_enemy_death_rewards_only_its_owner_not_the_killer() {
         for seat in 0..4 {
             if seat != owner { assert_eq!(c.players[seat].energy, 0); assert!(c.players[seat].hand.is_empty()); }
         }
-        c.fire_relic_after_death(other);
+        c.fire_relic_after_death(other, None);
         assert_eq!(c.players[owner].energy, 1);
         c.players[owner].hooks_active = false;
-        c.fire_relic_after_death(enemy);
+        c.fire_relic_after_death(enemy, None);
         assert_eq!(c.players[owner].energy, 1);
         assert!(c.fault.is_none());
     }

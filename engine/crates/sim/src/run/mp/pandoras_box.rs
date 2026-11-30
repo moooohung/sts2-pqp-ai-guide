@@ -29,12 +29,12 @@ impl MpRun {
             c.rarity == CardRarity::Basic && (c.has_tag(CardTag::Strike) || c.has_tag(CardTag::Defend))
                 && !c.has_kw(KW_ETERNAL)).cloned().collect();
         // CardCmd.Transform materializes the lazy transformations FIRST:
-        // all shared Niche draws and replacement creation precede add hooks.
+        // all owner Transformations draws and replacement creation precede add hooks.
         let mut transformations = Vec::new();
         for original in originals {
             let candidates = super::super::card_pools::transformations(&original, true)?;
             if candidates.is_empty() { return Err("empty multiplayer transform pool"); }
-            let id = candidates[self.world.run.rngs.niche.choice_index(candidates.len())];
+            let id = candidates[self.roster.player_mut(seat).unwrap().rngs.transformations.choice_index(candidates.len())];
             self.roster.next_card_id += 1;
             let mut card = Card::from_factory(id, false, self.roster.next_card_id)
                 .ok_or("transform card factory")?;

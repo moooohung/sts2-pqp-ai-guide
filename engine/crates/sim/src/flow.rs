@@ -18,15 +18,43 @@ mod well_laid_plans_tests;
 #[cfg(test)]
 mod relic_flush_review_a_tests;
 
-/// `_sort_cards_like_dotnet_list_sort`: .NET IntrospectiveSort by
-/// `(reference_card_entry, upgraded)` (unstable; the exact algorithm decides tie order).
+/// .NET List.Sort (IntrospectiveSort, unstable) with CardModel.CompareTo (0.113.0) over
+/// cards outside a combat: EnergyCost.GetResolved has no global modifiers there.
 pub fn dotnet_sort_cards(items: &mut [KRef], cards: &[crate::card::Card]) {
-    let key = |k: KRef| {
-        let c = &cards[k as usize];
-        (card_info(c.id, false).or(card_info(c.id, true)).map_or("", |i| i.entry), c.upgraded as u8)
+    let cost = |c: &crate::card::Card| if c.x_cost { c.captured_x } else { c.local_energy_cost().max(0) };
+    let less = |a: KRef, b: KRef| {
+        let (x, y) = (&cards[a as usize], &cards[b as usize]);
+        x.model_cmp(y, cost(x), cost(y)).is_lt()
     };
-    let less = |a: KRef, b: KRef| key(a) < key(b);
     dotnet_sort_indices(items, less);
+}
+
+impl Combat {
+    /// CardEnergyCost.GetResolved for a combat card: captured X, else all modifiers, floored at 0.
+    fn resolved_energy_cost(&self, k: KRef) -> Result<i32, &'static str> {
+        let card = &self.cards[k as usize];
+        if card.x_cost { return Ok(card.captured_x); }
+        Ok(self.modified_card_cost_readonly(card.owner, k)?.max(0))
+    }
+
+    /// CardModel.CompareTo for combat cards (read-only selectors).
+    pub(crate) fn card_model_cmp(&self, a: KRef, b: KRef) -> Result<std::cmp::Ordering, &'static str> {
+        let (x, y) = (self.resolved_energy_cost(a)?, self.resolved_energy_cost(b)?);
+        Ok(self.cards[a as usize].model_cmp(&self.cards[b as usize], x, y))
+    }
+
+    /// List.Sort() before ListExtensions.StableShuffle, over combat cards.
+    pub(crate) fn dotnet_sort_combat_cards(&mut self, items: &mut [KRef]) {
+        let fault = std::cell::Cell::new(None);
+        let this = &*self;
+        dotnet_sort_indices(items, |a, b| {
+            match this.card_model_cmp(a, b) {
+                Ok(order) => order == std::cmp::Ordering::Less,
+                Err(reason) => { fault.set(Some(reason)); false }
+            }
+        });
+        if let Some(reason) = fault.get() { self.unported(reason); }
+    }
 }
 
 /// Shared .NET List.Sort implementation for index-based source comparers.
@@ -144,8 +172,6 @@ impl Combat {
     /// `CombatState.start_combat`.
     pub fn start_combat(&mut self) {
         self.prepare_combat_start();
-        // fire: core/combat.py:1092
-        crate::card::enchant::move_initial_imbued_to_back(self);
         self.fire_before_combat_start();
         self.start_player_turn();
     }
@@ -157,7 +183,7 @@ impl Combat {
         self.side = Side::Player;
         self.round = 1;
         self.hist.damage.clear();
-        self.hist.reset_side_turn();
+        self.reset_side_turn_history();
         for owner in 0..self.players.len() as CId {
             self.reset_player_combat_state(owner);
         }
@@ -189,6 +215,10 @@ impl Combat {
         p.exhaust.clear();
         p.play.clear();
         p.draw_known = Default::default();
+        // Player.ResetCombatState: a fresh PlayerCombatState gains
+        // Character.BaseArrowSlotCount arrows (PlayerCombatState.cs:149-153).
+        p.fool = crate::fool::FoolState::new(owner,
+            p.character.map_or(0, |ch| usize::from(ch.base_arrow_slots())));
         self.run.rngs.shuffle.shuffle(&mut self.players[owner].draw);
     }
 
@@ -208,6 +238,8 @@ impl Combat {
         // leave their selected living seats as participants.
         let all_players = self.all_player_mask();
         self.players_ready_to_end_turn = all_players & !self.player_turn_participants();
+        // CombatManager.cs:824-830: dead and non-starting seats are readied irrevocably.
+        self.players_cannot_unend_turn = self.players_ready_to_end_turn;
         self.setup_auto_pre_play_done.fill(false);
         for owner in 0..self.players.len() as CId {
             if !self.is_player_taking_turn(owner) { self.setup_auto_pre_play_done[owner as usize] = true; }
@@ -216,7 +248,7 @@ impl Combat {
         // Creature.BeforeTurnStart snapshots AmountOnTurnStart BEFORE turn hooks
         // and hand draw. Invoke autoplays during that draw must wait until next turn.
         for power in &mut self.powers {
-            if power.id == PowerId::SummonNextTurn
+            if matches!(power.id, PowerId::SummonNextTurn | PowerId::GodByrd)
                 && (self.extra_turn_players == 0 || self.extra_turn_players & (1 << power.owner) != 0)
             { power.vars[0] = power.amount; }
         }
@@ -235,7 +267,7 @@ impl Combat {
         // entry belong to round 1 Player just like its first StartTurn.
         let entry_stars=if self.turn_count==1 {self.hist.stars_gained_this_turn}
             else{[0;crate::player::MAX_PLAYERS]};
-        self.hist.reset_side_turn();
+        self.reset_side_turn_history();
         self.hist.stars_gained_this_turn=entry_stars;
         self.hist.played_this_turn.clear();
         self.hist.energy_spent_this_turn.fill(0);
@@ -277,6 +309,9 @@ impl Combat {
             let finished = self.setup_player_turn(stage);
             self.collect_setup_choices = false;
             if !finished {
+                if self.pending_choice.is_none() && self.fault.is_none() && self.is_over_or_ending() {
+                    self.setup_remaining_seats_after_combat_ended();
+                }
                 return;
             }
             self.setup_player += 1;
@@ -301,6 +336,20 @@ impl Combat {
         self.continue_auto_pre_play(0, false);
     }
 
+    /// CombatManager.StartTurn checks the win condition only after every seat's
+    /// SetupPlayerTurn (CombatManager.cs:794-849, 0.113.0), so a seat whose setup killed
+    /// the last enemy does not stop later seats' setup. With IsOverOrEnding every hook
+    /// yields no listener (Hook.IterateCombatHookListeners): ShouldPlayerResetEnergy is
+    /// true, ModifyMaxEnergy returns Player.MaxEnergy, and the draw does nothing, so only
+    /// ResetEnergy remains observable.
+    fn setup_remaining_seats_after_combat_ended(&mut self) {
+        for owner in self.setup_player + 1..self.players.len() as CId {
+            if self.is_player_taking_turn(owner) && !self.cr(owner).is_dead() {
+                self.players[owner].energy = self.players[owner].base_max_energy;
+            }
+        }
+    }
+
     /// Assign paused setup tasks after all seats' initial setup, side-start hooks
     /// and orbs. Only now does FromHand enumerate its candidate list.
     fn continue_auto_pre_play(&mut self, next_player: CId, mut before_play: bool) {
@@ -322,7 +371,6 @@ impl Combat {
             if self.setup_auto_pre_play_done[owner as usize] { continue; }
             if self.cr(owner).is_dead() {
                 self.deferred_setup_choices.retain(|(p, _, _)| *p != owner);
-                self.setup_enchant_pending[owner as usize] = false;
                 before_play = false;
                 continue;
             }
@@ -355,18 +403,12 @@ impl Combat {
         if self.players[owner].hand.is_empty() {
             self.fire_relic_after_hand_emptied_for_player(owner);
         }
-        if self.setup_enchant_pending[owner as usize] {
-            self.setup_enchant_pending[owner as usize] = false;
-            crate::card::enchant::after_player_turn_start(self, owner);
-        }
-        if self.run.choice_scheduling.is_live() {
-            // Hook.AfterAutoPrePlayPhaseEntered awaits its snapshot; a child
-            // autoplay's entire PendingPlay stack belongs to this seat's action.
-            self.fire_setup_hooks(owner, &[Hook::AfterAutoPrePlayPhaseEntered],
-                TurnStage::AutoPrePlay { next_player: owner, before_play: true });
-        } else {
-            self.fire(Hook::AfterAutoPrePlayPhaseEntered, Ev::Creature(owner), None);
-        }
+        // Hook.AfterAutoPrePlayPhaseEntered (Hook.cs:714-740) awaits every Early
+        // callback (Bombardment), then the normal tier (Imbued, HistoryCourse,
+        // Mayhem). A choice opened by any callback suspends the walk; a child
+        // autoplay's entire PendingPlay stack belongs to this seat's action.
+        self.fire_setup_hooks(owner, &[Hook::AfterAutoPrePlayPhaseEnteredEarly, Hook::AfterAutoPrePlayPhaseEntered],
+            TurnStage::AutoPrePlay { next_player: owner, before_play: true });
     }
 
     /// CombatManager.StartTurn assigns all setup tasks and checks victory before
@@ -503,13 +545,18 @@ impl Combat {
         if stage == TurnStage::Draw {
             let mut draw_count = self.modify_hand_draw(BASE_DRAW, owner);
             if self.players[owner].turn_number == 1 {
-                // _prepare_opening_draw_for_owner: innate cards first.
+                // CombatManager.cs turn-1 hand draw: Imbued cards to the bottom, then the other
+                // innate cards to the top. Room-entry and combat-start hooks (Stone Cracker)
+                // still see the shuffled pile.
+                crate::card::enchant::move_initial_imbued_to_back(self, owner);
                 let p = &mut self.players[owner];
                 let cards = &self.cards;
-                let innate: Vec<KRef> = p.draw.iter().copied().filter(|&k| cards[k as usize].is_innate()).collect();
+                let moves = |k: KRef| cards[k as usize].is_innate()
+                    && !cards[k as usize].enchantments.iter().any(|&(id, _)| id == crate::identity::EnchantmentId::Imbued);
+                let innate: Vec<KRef> = p.draw.iter().copied().filter(|&k| moves(k)).collect();
                 if !innate.is_empty() {
-                    p.draw.retain(|&k| !cards[k as usize].is_innate());
-                    p.draw.splice(0..0, innate.iter().copied());
+                    p.draw.retain(|&k| !moves(k));
+                    p.draw.splice(0..0, innate.iter().rev().copied());
                 }
                 draw_count = draw_count.max(innate.len() as i32).max(0).min(MAX_HAND_SIZE as i32);
             }
@@ -530,14 +577,9 @@ impl Combat {
                 return false;
             }
             if self.deferred_setup_choices.iter().any(|(p, _, _)| *p == owner) {
-                self.setup_enchant_pending[owner as usize] = true;
                 return true;
             }
             pause_if_choice!(TurnStage::PostAfterPlayerTurnStart);
-            stage = TurnStage::PostAfterPlayerTurnStart;
-        }
-        if stage == TurnStage::PostAfterPlayerTurnStart {
-            self.setup_enchant_pending[owner as usize] = true;
         }
         true
     }
@@ -574,8 +616,12 @@ impl Combat {
                 crate::content::move_to_hand(self, k);
             }
         }
-        // fire: core/combat.py:1298-1301
-        self.fire_card_before_hand_draw(owner);
+        // Bounce.BeforeHandDraw (Models/Cards/Bounce.cs): card listeners in pile order.
+        for k in self.pile_cards(owner) {
+            if self.cards[k as usize].id == CardId::Bounce {
+                crate::content::cards_fool::bounce_before_draw(self, k, owner);
+            }
+        }
     }
 
     /// `owner`'s hand, draw, discard, exhaust, play (r7 `all_piles` order).
@@ -604,7 +650,19 @@ impl Combat {
     /// `_draw_cards_for_creature`; returns the last card drawn (r7 returns the drawn list), even
     /// when a draw hook (Hellraiser) already moved it out of the hand.
     pub fn draw_cards(&mut self, owner: CId, count: i32, from_hand_draw: bool) -> Option<KRef> {
-        self.draw_cards_with_caller(owner, count, from_hand_draw, false)
+        self.draw_cards_with_caller(owner, count, from_hand_draw, true)
+    }
+
+    /// Awaited draw outside a card's PendingPlay, preserving work after the draw.
+    /// The same depth-based stack is parked with the owner's live selector.
+    pub(crate) fn draw_then_effect(&mut self, owner: CId, count: i32, source: CId, run: fn(&mut Combat, CId, CId)) {
+        self.draw_cards(owner, count, false);
+        if self.fault.is_some() { return; }
+        if self.pending_choice.is_some() || self.signalled_setup_choice.is_some() {
+            self.pending_draw_effects.push((self.pending_play.len(), owner, source, run));
+        } else {
+            run(self, owner, source);
+        }
     }
 
     /// An awaited card draw whose caller is represented by the active PendingPlay.
@@ -616,9 +674,45 @@ impl Combat {
         self.draw_cards_with_caller(owner, count, false, supported)
     }
 
-    /// Expertise awaits Draw's exact result, not a hand snapshot or nested draws.
-    pub(crate) fn draw_cards_then_retain(&mut self,owner:CId,count:i32) {
-        self.draw_cards_collect_result(owner,count);
+    /// A card OnPlay's statements after `await CardPileCmd.Draw`. They follow the whole
+    /// batch: when a shuffle selector (StratagemPower) or a drawn card's hook suspends the
+    /// draw, `run` waits on the card's PendingPlay frame and resumes after the batch.
+    pub(crate) fn draw_then(&mut self, k: KRef, count: i32, target: Option<CId>, run: crate::damage::PostAttackFn) {
+        let owner = self.cards[k as usize].owner;
+        self.draw_cards_at_end_of_play(owner, count);
+        self.after_card_draw(k, target, run);
+    }
+
+    /// `draw_then` for an OnPlay that reads the cards Draw returned; `run` takes them
+    /// with `take_card_draw_result`.
+    pub(crate) fn draw_collect_then(&mut self, k: KRef, count: i32, target: Option<CId>, run: crate::damage::PostAttackFn) {
+        let owner = self.cards[k as usize].owner;
+        let frame = self.pending_play.iter().rposition(|f| f.card == k)
+            .expect("card draw result without PendingPlay");
+        let supported = self.active_card == Some(k) && frame + 1 == self.pending_play.len()
+            && self.pending_play[frame].owner == owner;
+        self.pending_play[frame].post_draw_cards = Some(Vec::new());
+        self.draw_cards_with_result(owner, count, false, supported, Some(frame));
+        self.after_card_draw(k, target, run);
+    }
+
+    /// The cards `draw_collect_then`'s Draw returned, in draw order.
+    pub(crate) fn take_card_draw_result(&mut self, k: KRef) -> Vec<KRef> {
+        self.pending_play.iter_mut().rev().find(|f| f.card == k)
+            .and_then(|f| f.post_draw_cards.take()).unwrap_or_default()
+    }
+
+    fn after_card_draw(&mut self, k: KRef, target: Option<CId>, run: crate::damage::PostAttackFn) {
+        if self.fault.is_some() { return; }
+        let args = crate::damage::PostAttackArgs::default();
+        if self.pending_choice.is_some() || self.signalled_setup_choice.is_some() {
+            let frame = self.pending_play.iter_mut().rev().find(|f| f.card == k)
+                .expect("card draw suspended without PendingPlay");
+            debug_assert!(frame.post_attack.is_none());
+            frame.post_attack = Some(crate::damage::PostAttack { run, card: k, target, args, finish_attack: false });
+            return;
+        }
+        run(self, k, target, &args);
     }
 
     pub(crate) fn draw_cards_then_discard_nonzero(&mut self,owner:CId,count:i32) {
@@ -647,8 +741,6 @@ impl Combat {
                     }
                 }
                 self.discard_cards(owner,&discarded,0);
-            } else {
-                for card in cards {self.cards[card as usize].single_turn_retain=true;}
             }
         }
     }
@@ -809,6 +901,7 @@ impl Combat {
     /// CardPileCmd.Shuffle: shuffle discard AND draw, even when draw is nonempty.
     pub(crate) fn shuffle_piles(&mut self, owner:CId) {
         if self.is_over_or_ending() { return; }
+            let prior_draw=self.players[owner].draw.len();
             let moved=std::mem::take(&mut self.players[owner].discard);
             self.players[owner].draw.extend(moved.iter().copied());
             let shuffle_capture=self.record_shuffle(owner,&moved);
@@ -817,8 +910,15 @@ impl Combat {
             }
             drop(shuffle_capture);
             let p = &mut self.players[owner];
-            dotnet_sort_cards(&mut p.draw, &self.cards);
+            // CardPileCmd.cs:1094: StableShuffle(Rng.Shuffle) sorts with CardModel.CompareTo.
+            let mut draw = std::mem::take(&mut p.draw);
             p.draw_known = Default::default();
+            // CardPileCmd.Shuffle (0.114.0) sorts the discard cards followed by the draw pile's;
+            // where List.Sort leaves CompareTo-equal cards depends on that input order.
+            let split = prior_draw.min(draw.len());
+            draw.rotate_left(split);
+            self.dotnet_sort_combat_cards(&mut draw);
+            self.players[owner].draw = draw;
             self.run.rngs.shuffle.shuffle(&mut self.players[owner].draw);
             // fire: core/combat.py:2178
             crate::card::enchant::modify_shuffle_order(self, owner);
@@ -877,9 +977,13 @@ impl Combat {
         let mut cost = cost;
         for late in [false, true] {
             cost = self.modify_card_cost(owner, k, cost, late);
+            // Every creature's Fool ...Late powers (Ensemble) precede relics.
+            if late { cost = self.fool_modify_card_cost(k, cost, true); }
             for r in 0..self.run.relics.len() {
                 cost = self.query_relic_modify_card_cost(r, self.run.relics[r].owner, k, cost, late, fault);
             }
+            // Card listeners follow relics (Coda, Limbs of Cho).
+            if !late { cost = self.fool_modify_card_cost(k, cost, false); }
         }
         cost.max(0)
     }
@@ -994,6 +1098,12 @@ impl Combat {
         }
     }
 
+    /// Resources.EnergyValue of `k`'s CardPlay in flight: the energy a manual play paid
+    /// (PlayCardAction.cs:96-100), or the card's cost for an autoplay (CardCmd.cs:123-129).
+    pub(crate) fn play_energy_value(&self, k: KRef) -> Option<i32> {
+        self.pending_play.iter().rev().find(|p| p.card == k).map(|p| p.energy_value)
+    }
+
     /// `play_card_from_creature(player, hand_index, target_index)`: `actor` is the player
     /// (creature id) whose hand card is played.
     pub fn play_card(&mut self, actor: CId, hand_index: usize, target_index: Option<usize>) -> bool {
@@ -1052,6 +1162,8 @@ impl Combat {
                 }
             }
         }
+        // Fool GetResultLocationForCardPlay overrides (MourningBlow, TrickShot).
+        pile = crate::content::cards_fool::result_pile(self, k, pile);
         // fire: core/combat.py:1603
         (pile, pos) = self.modify_card_play_result(k, is_auto_play, energy_value, pile, pos);
         PlayResult { pile, pos, owner }
@@ -1096,6 +1208,7 @@ impl Combat {
         }
         let mut x_value = energy_spent;
         if self.cards[k as usize].x_cost {
+            x_value = self.cards[k as usize].captured_x;
             // relic fire: core/hooks.py modify_x_value
             for r in 0..self.run.relics.len() {
                 x_value = self.relic_modify_x_value(r, self.run.relics[r].owner, k, x_value);
@@ -1153,7 +1266,7 @@ impl Combat {
             force_exhaust, is_auto: is_auto_play, result, awaiting_after_hook: false,
             after_play_walk: None,
             exhaust_caller: None,
-            result_started: false, result_added: false,
+            result_started: false, result_added: false, end_owner_turn: false,
             team_draw_after_owner: None,
             post_draw_cost_card: None,
             post_shuffle_draw: None,
@@ -1161,6 +1274,11 @@ impl Combat {
             post_draw_discard_card: None,
             post_draw_constellation: None,
             post_draw_power: None,
+            post_attack: None,
+            enchantment_played: false,
+            attack_scope: self.new_attack_scope(),
+            fool_sequence: None,
+            play_id: 0,
         };
         let stop = self.pending_play.len();
         self.pending_play.push(frame);
@@ -1169,8 +1287,17 @@ impl Combat {
 
     /// `_resume_pending_play(stop_before=parent)`: frames below `stop` belong to the parent.
     pub(crate) fn resume_pending_play(&mut self, stop: usize) {
+        let outer = self.attack_scope;
+        self.run_pending_play(stop);
+        self.attack_scope = outer;
+    }
+
+    /// Each resumed continuation runs as its own command owner; a play frame's code and a
+    /// walk run under the token their AttackCommands were begun with.
+    fn run_pending_play(&mut self, stop: usize) {
         loop {
             if self.pending_choice.is_some() { return; }
+            self.attack_scope = self.new_attack_scope();
             if let Some(owner) = self.pending_shuffle_relics.take() {
                 self.fire_relic_after_shuffle(owner);
                 continue;
@@ -1189,6 +1316,11 @@ impl Combat {
             if let Some((_,owner,count,from_hand_draw,collector))=take_suspended_at_depth(
                 &mut self.pending_draws,self.pending_play.len(),|d|d.0) {
                 self.draw_cards_authorized(owner, count, from_hand_draw, true,collector);
+                continue;
+            }
+            if let Some((_,owner,source,run))=take_suspended_at_depth(
+                &mut self.pending_draw_effects,self.pending_play.len(),|d|d.0) {
+                run(self, owner, source);
                 continue;
             }
             if let Some((depth,mut walk))=take_suspended_at_depth(
@@ -1218,7 +1350,11 @@ impl Combat {
                     self.pending_monster_attacks.push((depth, walk));
                     return;
                 }
-                self.flush_pending_attack();
+                // A card's command finishes in its frame's after-attack step,
+                // with that card as the AfterAttack model source.
+                if walk.card.is_none() {
+                    self.flush_scope_attack(walk.scope);
+                }
                 continue;
             }
             if self.resume_autoplay_snapshot() { continue; }
@@ -1233,6 +1369,7 @@ impl Combat {
                 let f = &self.pending_play[top];
                 (f.card, f.target, f.owner)
             };
+            self.attack_scope = self.pending_play[top].attack_scope;
             if self.cr(owner).is_dead() {
                 // CardModel.OnPlayWrapper returns once its owner died: no further plays,
                 // after-play hooks or result pile; then EndCardOrPotionEffect removes the dead
@@ -1244,6 +1381,25 @@ impl Combat {
                 continue;
             }
             if self.pending_play[top].awaiting_after_hook {
+                // The card's suspended AttackCommand.Execute now ends with Hook.AfterAttack,
+                // then its OnPlay continues after the await.
+                let prev = self.active_card.replace(k);
+                let post = self.pending_play[top].post_attack.take();
+                if post.as_ref().is_none_or(|p| p.finish_attack) {
+                    let results = self.flush_pending_attack();
+                    if let Some(mut post) = post {
+                        post.args.results = results;
+                        (post.run)(self, post.card, post.target, &post.args);
+                    }
+                } else if let Some(post) = post {
+                    (post.run)(self, post.card, post.target, &post.args);
+                }
+                // A command the continuation joined or issued ends with its await.
+                if self.pending_choice.is_none() {
+                    self.flush_pending_attack();
+                }
+                self.active_card = prev;
+                if self.fault.is_some() || self.pending_choice.is_some() { return; }
                 if let Some(mut caller) = self.pending_play[top].exhaust_caller.take() {
                     if !self.resume_exhaust_caller(&mut caller) {
                         self.pending_play[top].exhaust_caller = Some(caller);
@@ -1272,8 +1428,15 @@ impl Combat {
                 if self.pending_choice.is_some() {
                     return;
                 }
+                // A Fool OnPlay's statements after its awaited draw/selector/autoplay,
+                // before Enchantment.OnPlay and the finished-play history.
+                if let Some(sequence) = self.pending_play[top].fool_sequence.take() {
+                    crate::content::cards_fool::resume_sequence(self, sequence);
+                    if self.fault.is_some() || self.pending_choice.is_some() { return; }
+                }
                 if !self.after_card_play_effect(k) { return; }
                 self.pending_play[top].awaiting_after_hook = false;
+                self.transform_after_play(top);
                 if self.is_over {
                     self.pending_play.truncate(stop);
                     return;
@@ -1293,10 +1456,7 @@ impl Combat {
                 let frame = self.pending_play.pop().unwrap();
                 // C# CardModel.OnPlayWrapper: cleanup after all repeats and result-pile move.
                 self.cards[k as usize].after_card_played_cost_cleanup();
-                if frame.result_added && self.pending_play.is_empty() && self.end_turn_after_play && self.side == Side::Player && !self.is_over {
-                    self.end_turn_after_play = false;
-                    self.end_player_turn();
-                }
+                if frame.end_owner_turn { self.force_end_player_turn(frame.owner); }
                 continue;
             }
             // _apply_card_before_card_played + fire_before_card_played
@@ -1306,25 +1466,35 @@ impl Combat {
                 self.pending_play[top].remaining=0;
                 continue;
             }
+            // CardModel.OnPlayWrapper creates a new CardPlay for each repeat.
+            self.hist.card_plays_created += 1;
+            self.pending_play[top].play_id = self.hist.card_plays_created;
             self.fire_card_before_card_played(k);
             self.fire(Hook::BeforeCardPlayed, Ev::Card(k), None);
             // fire: core/combat.py:1839-1841
             self.hist.play_starts_this_turn += 1;
             self.hist.play_start_cards.push(k);
             self.record_card_play(k);
+            self.fool_melody_started(k, self.pending_play[top].play_id);
             if self.cards[k as usize].card_type == CardType::Attack {
                 self.hist.attack_starts_this_turn[owner as usize] += 1;
+                if self.pending_play[top].energy_value == 0 {
+                    self.hist.zero_energy_attack_starts_this_turn[owner as usize] += 1;
+                }
             }
             if self.pending_play[top].remaining == self.pending_play[top].play_count {
                 self.hist.first_series_actors.push(owner);
             }
             self.pending_play[top].remaining -= 1;
+            self.pending_play[top].enchantment_played = false;
             let prev = self.active_card;
             self.active_card = Some(k);
             self.play_card_effect(k, target);
-            self.flush_pending_attack();
+            // A parked attack finishes when the frame resumes, not under the open choice.
+            if self.pending_choice.is_none() {
+                self.flush_pending_attack();
+            }
             self.active_card = prev;
-            self.flush_pending_attack();
             if self.fault.is_some() { return; }
             if self.pending_choice.is_some() {
                 self.pending_play[top].awaiting_after_hook = true;
@@ -1336,6 +1506,7 @@ impl Combat {
             self.pending_play[top].awaiting_after_hook = true;
             if !self.after_card_play_effect(k) { return; }
             self.pending_play[top].awaiting_after_hook = false;
+            self.transform_after_play(top);
             let _ = owner;
             if self.is_over {
                 self.pending_play.truncate(stop);
@@ -1347,6 +1518,14 @@ impl Combat {
     /// `_finish_card_play` + `fire_after_card_played` + card/enchantment after-play steps.
     fn after_card_play_effect(&mut self, k: KRef) -> bool {
         let top = self.pending_play.len() - 1;
+        // CardModel.OnPlayWrapper (CardModel.cs:1568-1576) awaits Enchantment.OnPlay
+        // after the card's OnPlay, before CardPlayFinished and Hook.AfterCardPlayed.
+        if !self.pending_play[top].enchantment_played {
+            self.pending_play[top].enchantment_played = true;
+            crate::card::enchant::on_card_played(self, k);
+            if self.pending_choice.is_some() || self.fault.is_some() { return false; }
+            if self.cr(self.pending_play[top].owner).is_dead() { return true; }
+        }
         let mut walk = match self.pending_play[top].after_play_walk.take() {
             Some(walk) => walk,
             None => {
@@ -1360,15 +1539,24 @@ impl Combat {
         }
         // fire: core/combat.py:1793
         self.fire_card_after_card_played(k);
-        // fire: core/combat.py:1794
-        // fire: core/combat.py:1858
-        crate::card::enchant::on_card_played(self, k);
         // fire: core/combat.py:1795
         // fire: core/combat.py:1859
         crate::card::enchant::after_card_played(self, k);
         // fire: core/combat.py:1796 / 1860
         self.fire_card_late_effects(k);
         true
+    }
+
+    /// CardModel.OnPlayWrapper (CardModel.cs:2141-2149): TransformIntoAfterPlay replaces the
+    /// card in Play after its AfterCardPlayed; the replacement takes the result location
+    /// and the remaining repeats end.
+    fn transform_after_play(&mut self, top: usize) {
+        let k = self.pending_play[top].card;
+        let Some(new) = self.cards[k as usize].cv.fool_transform_after_play.take() else { return };
+        if crate::content::transform_into_created(self, k, new) {
+            self.pending_play[top].card = new;
+            self.pending_play[top].remaining = 0;
+        }
     }
 
     fn finish_card_play(&mut self, k: KRef) {
@@ -1477,6 +1665,7 @@ impl Combat {
     fn fire_after_card_exhausted_kind(&mut self, k: KRef, exhausted_by_ethereal: bool) {
         // fire: core/combat.py was_card_exhausted_this_turn history
         self.hist.exhausted_this_turn += 1;
+        self.hist.exhausted_by_owner_this_turn[self.cards[k as usize].owner as usize] += 1;
         self.hist.exhausted_combat += 1;
         // card hooks (fire_card_after_card_exhausted) first, then powers, then relics.
         self.fire_card_after_card_exhausted(k);
@@ -1541,6 +1730,13 @@ impl Combat {
     /// seats are equivalent to StartTurn's automatic ready actions.
     pub fn end_player_turn_for(&mut self, owner: CId) {
         self.with_live_queue_action(|c| c.end_player_turn_for_action(owner));
+    }
+
+    pub(crate) fn force_end_player_turn(&mut self, owner: CId) {
+        if self.side != Side::Player || self.is_over || self.is_player_ready_to_end_turn(owner) { return; }
+        self.players_cannot_unend_turn |= 1 << owner;
+        if self.players.len() == 1 { self.end_player_turn(); }
+        else { self.end_player_turn_for(owner); }
     }
 
     fn end_player_turn_for_action(&mut self, owner: CId) {
@@ -1720,7 +1916,7 @@ impl Combat {
 
     /// C# phase-two hand flush for `owner` (retained cards stay, in hand order).
     fn flush_hand(&mut self, owner: CId) {
-        let retained: Vec<KRef> = self.players[owner].hand.iter().copied().filter(|&k| self.cards[k as usize].should_retain_this_turn()).collect();
+        let retained: Vec<KRef> = self.players[owner].hand.iter().copied().filter(|&k| self.card_should_retain_this_turn(k)).collect();
         let remaining: Vec<KRef> = self.players[owner].hand.iter().copied().filter(|k| !retained.contains(k)).collect();
         let flush = self.should_flush(owner);
         if flush {
@@ -1775,6 +1971,29 @@ impl Combat {
         }
     }
 
+    /// CardCmd.Discard(cards) = DiscardAndDraw(cards, 0) (Commands/CardCmd.cs:172-200) for
+    /// cards in any of the owner's combat piles (KiChant discards draw-pile leftovers):
+    /// Add to the owner's Discard, history, AfterCardDiscarded per card; only cards that
+    /// were in Hand and Sly this turn auto-play afterwards.
+    pub fn discard_combat_pile_cards(&mut self, owner: CId, cards: &[KRef]) {
+        if self.is_over_or_ending() || cards.is_empty() {
+            return;
+        }
+        let mut sly = Vec::new();
+        for &k in cards {
+            if self.card_pile(k) == PileKind::Hand && self.cards[k as usize].is_sly() {
+                sly.push(k);
+            }
+            self.move_card_to_pile(k, PileKind::Discard, PilePos::Bottom);
+            debug_assert_eq!(self.cards[k as usize].owner, owner);
+            self.fire_after_card_discarded(k);
+            self.fire_relic_after_card_discarded(k);
+        }
+        for k in sly {
+            self.auto_play_card(k, None, false);
+        }
+    }
+
     fn cleanup_cards_end_of_turn(&mut self) {
         for owner in 0..self.players.len() as CId {
             if self.side == Side::Player && !self.is_player_taking_turn(owner) { continue; }
@@ -1791,7 +2010,7 @@ impl Combat {
         self.extra_turn_players = 0;
         self.side = Side::Enemy;
         if self.players.len()>1 && self.run.choice_scheduling.is_live() {self.action_queue.phase("enemy_turn",self.round);}
-        self.hist.reset_side_turn();
+        self.reset_side_turn_history();
         self.hist.played_this_turn.clear();
         self.hist.energy_spent_this_turn.fill(0);
         self.fire(Hook::BeforeSideTurnStart, Ev::Side(Side::Enemy), None);
@@ -1801,6 +2020,9 @@ impl Combat {
         }
         self.fire_after_side_turn_start(Side::Enemy);
         self.check_combat_end();
+        let enemy_hp = if self.is_over && self.won { 0 }
+            else { self.alive_enemies().iter().map(|&e| self.cr(e).hp.max(0)).sum() };
+        self.enemy_turn_start = Some((self.run.total_floor, self.round, enemy_hp));
         if self.is_over {
             return;
         }
@@ -1815,8 +2037,8 @@ impl Combat {
             let Some(ai) = self.cr(e).ai.as_ref() else { continue };
             let mv = if ai.next_unset { u8::MAX - 1 } else { ai.current };
             if mv == u8::MAX - 1 {
-                // UNSET_MOVE performs nothing.
-                if let Some(ai) = self.cr_mut(e).ai.as_mut() { ai.performed_first = true; }
+                // UNSET_MOVE performs nothing: Creature.TakeTurn skips a SpawnedThisTurn monster
+                // without OnMovePerformed, so its next roll keeps the initial move.
             } else {
                 self.between_stage("enemy_action", Some(e));
                 self.perform_enemy_move(e, mv);
@@ -1831,6 +2053,7 @@ impl Combat {
                 if let Some(ai) = self.cr_mut(e).ai.as_mut() {
                     ai.on_move_performed(mv);
                 }
+                self.end_enemy_move(e);
             }
             self.check_combat_end();
             if self.is_over {
@@ -1844,6 +2067,7 @@ impl Combat {
         if let Some(ai) = self.cr_mut(enemy).ai.as_mut() {
             ai.on_move_performed(mv);
         }
+        self.end_enemy_move(enemy);
         self.check_combat_end();
         if self.is_over {
             return;
@@ -1882,6 +2106,7 @@ impl Combat {
     fn perform_enemy_move(&mut self, e: CId, mv: u8) {
         if let Some(ai) = self.cr_mut(e).ai.as_mut() {
             ai.mark_performing(mv);
+            ai.performing_move = true;
         }
         self.flush_pending_attack();
         if mv == STUNNED_MOVE {

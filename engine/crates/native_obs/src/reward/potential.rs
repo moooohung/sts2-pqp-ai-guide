@@ -54,7 +54,12 @@ impl State {
         assert!((1..=4).contains(&seats));
         Self{seats,floor:0,hp:[0;4],max_hp:[0;4],enemy_total:0,enemy_removed:0,run_over:false,combat:false}
     }
-    fn enemies(&mut self,combat:&sts2_sim::combat::Combat) {
+    fn apply_combat(&mut self,combat:&sts2_sim::combat::Combat) {
+        for seat in 0..self.seats {
+            let player=combat.cr(seat as u8);
+            self.hp[seat]=player.hp;
+            self.max_hp[seat]=player.max_hp;
+        }
         for &id in &combat.enemies {
             let enemy=combat.cr(id);
             if enemy.max_hp<=0 {continue;}
@@ -71,11 +76,8 @@ impl State {
         state.hp[0]=context.hp;state.max_hp[0]=context.max_hp;
         state.run_over=run.phase()==RunPhase::RunOver;
         state.combat=run.phase()==RunPhase::Combat;
-        if run.phase()==RunPhase::Combat {
-            if let Some(combat)=run.combat() {
-                state.hp[0]=combat.player().hp;state.max_hp[0]=combat.player().max_hp;
-                state.enemies(combat);
-            }
+        if state.combat && let Some(combat)=run.combat() {
+            state.apply_combat(combat);
         }
         state
     }
@@ -87,14 +89,8 @@ impl State {
         for (seat,player) in run.roster.players().iter().enumerate() {
             state.hp[seat]=player.hp;state.max_hp[seat]=player.max_hp;
         }
-        if run.phase==MpPhase::Combat {
-            if let Some(combat)=run.combat() {
-                for seat in 0..state.seats {
-                    state.hp[seat]=combat.cr(seat as u8).hp;
-                    state.max_hp[seat]=combat.cr(seat as u8).max_hp;
-                }
-                state.enemies(combat);
-            }
+        if state.combat && let Some(combat)=run.combat() {
+            state.apply_combat(combat);
         }
         state
     }
@@ -144,15 +140,10 @@ impl Reward {
 }
 
 pub fn solo_objective_complete(run:&RunManager)->bool {
-    run.run_ctx().ascension==10 && (run.observation_full_run_victory() ||
-        (run.phase()==RunPhase::Event && run.current_act_index()>=2 &&
-         run.current_event_id()==Some("THE_ARCHITECT") && run.run_ctx().hp>0 &&
-         run.native_choice().is_none()))
+    run.observation_full_run_victory()
 }
 pub fn party_objective_complete(run:&MpRun)->bool {
-    run.world.run.ascension==10 && matches!(run.phase,MpPhase::Event|MpPhase::RunOver) &&
-        run.world.run.act_index>=2 && run.world.current_room==Some("THE_ARCHITECT") &&
-        run.roster.players().iter().any(|p|p.hp>0)
+    run.observation_full_run_victory()
 }
 
 #[cfg(test)]

@@ -47,7 +47,7 @@ fn native_discriminants_are_the_only_numbering_source() {
 fn manifest_records_original_capture_and_every_namespace() {
     let manifest: serde_json::Value = serde_json::from_str(CONTENT_MANIFEST_JSON).unwrap();
     let original: serde_json::Value = serde_json::from_str(include_str!("../data/original_ids.json")).unwrap();
-    assert_eq!(ORIGINAL_DLL_CAPTURE, "0861BFA1DF347538D932F22D580E75420F08082792EB914E53B4882764ACDBE9");
+    assert_eq!(ORIGINAL_DLL_CAPTURE, "DDCEB87905B6096DEB7BE975922E24A53992453675DF26DF545B1C46B1826C5D");
     assert_eq!(manifest["original_dll_capture"], original["capture"]);
     assert_eq!(EventId::COUNT, original["events"].as_array().unwrap().len());
     assert_eq!(EventPageId::COUNT, original["pages"].as_array().unwrap().len());

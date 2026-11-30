@@ -51,14 +51,8 @@ public static partial class RecorderMod
     static CaptureLease? captureLease;
     static readonly Dictionary<StartRunLobby, LobbyNonceState> LobbyNonces = new();
 
-    static partial void InstallSharing(Harmony harmony)
+    static partial void InstallSharing(GamePatcher harmony)
     {
-        // An install left over budget by an earlier version recovers before its first run. Harnesses
-        // (TestMode) can run Init against the real data folder; they never compact it.
-        if (!TestMode.IsOn) { var storage = Storage; _ = Task.Run(async () => {
-            await storage.CompactAsync();
-            await UploadQueue.RecoverRetainedAsync(storage, FirstLaunchNotice.ShowStorageCapacity);
-        }); }
         foreach (var constructor in AccessTools.GetDeclaredConstructors(typeof(StartRunLobby)))
             harmony.Patch(constructor,
                 postfix: new HarmonyMethod(typeof(RecorderMod), nameof(RegisterLobbyNonceHandler)));
@@ -66,11 +60,20 @@ public static partial class RecorderMod
             prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeLobbyBeginRun)));
         harmony.Patch(AccessTools.Method(typeof(StartRunLobby), nameof(StartRunLobby.CleanUp)),
             prefix: new HarmonyMethod(typeof(RecorderMod), nameof(UnregisterLobbyNonceHandler)));
-        FirstLaunchNotice.Install(harmony);
-        StartupConsent.Enable();
         ConsentWire.Install(harmony);
-        Settings.SharingSettings.Changed += OwnConsentChanged;
-        RunManager.Instance.RoomEntered += CaptureFloor;
+        harmony.Activate(() => StartupConsent.Enable(), StartupConsent.Disable);
+        harmony.Activate(() => Settings.SharingSettings.Changed += OwnConsentChanged,
+            () => Settings.SharingSettings.Changed -= OwnConsentChanged);
+        var manager = RunManager.Instance;
+        harmony.Activate(() => manager.RoomEntered += CaptureFloor, () => manager.RoomEntered -= CaptureFloor);
+        // The baseline costs ~0.9 s on a build without a shipped catalog (8 ms with one), so it is prepared at
+        // start-up, the game's models a few milliseconds a frame (VanillaContent.PrepareBaseline).
+        harmony.Activate(undo => {
+            VanillaContent.PrepareBaseline();
+            undo(VanillaContent.CancelBaseline);
+            ModFrame.Add(BaselineFrame);
+            undo(() => ModFrame.Remove(BaselineFrame));
+        });
     }
 
     static partial void BeginRunSharing()
@@ -89,6 +92,10 @@ public static partial class RecorderMod
                 runStartToken is null && !TestMode.IsOn ? "multiplayer_run_nonce_unavailable" : null;
         if (state.GameMode != GameMode.Standard || state.IsCustomGame || state.Modifiers.Count != 0)
             recordingRejection ??= "unsupported_run_mode";
+        // Without the treasure vote (MultiplayerRecording off on this game build) a multiplayer recording would
+        // miss its treasure rooms: only solo runs are recorded.
+        if (state.Players.Count > 1 && !GameFeatures.Enabled(GameFeature.MultiplayerRecording))
+            recordingRejection ??= "multiplayer recording unavailable on this game build";
         // Training consent and replay saving both off: nothing is recorded, not even locally.
         if (!UploadPolicy.Allowed(Settings.SharingSettings.TrainingConsent, Settings.SharingSettings.ReplaySaving))
             recordingRejection ??= "training consent and replay saving are both off";
@@ -183,7 +190,7 @@ public static partial class RecorderMod
             SendOwnConsent(runService);
             consent.Observe(runSelf, Settings.SharingSettings.TrainingConsent);
         }
-        _ = uploads?.ApplyChoicesAsync();
+        _ = ReconcileUploadsChoicesAsync();
     }
     // Lobby phase. Whose answer this is comes from the connection that delivered it, and only a peer
     // that runs this mod is believed.
@@ -312,6 +319,27 @@ public static partial class RecorderMod
         UploadMetadata.Validate(header.environment_mods!,header.patch_audit);
         liveSession = new LiveRunSession(header, game.Location, modFiles, uploads, OnLiveFailure,
             message => Godot.GD.Print(message));
+    }
+    internal static async Task ReconcileUploadsChoicesAsync()
+    {
+        var current = uploads;
+        foreach (var name in new[] { "pending", "uncertified" })
+        {
+            string path = Path.Combine(DataDirectory, name);
+            if (current is not null && current.IsAt(path))
+            {
+                current.StampReceipt ??= ReplayLinks.Stamp;
+                current.Allowed ??= () => UploadPolicy.Allowed(Settings.SharingSettings.TrainingConsent, Settings.SharingSettings.ReplaySaving);
+                await current.ApplyChoicesAsync();
+                continue;
+            }
+            await using var other = new UploadQueue(path, budget: Storage)
+            {
+                StampReceipt = ReplayLinks.Stamp,
+                Allowed = () => UploadPolicy.Allowed(Settings.SharingSettings.TrainingConsent, Settings.SharingSettings.ReplaySaving)
+            };
+            await other.ApplyChoicesAsync();
+        }
     }
     // "Delete all my data": every upload queue of this install is cancelled and purged (UploadQueue.PurgeAllAsync).
     internal static async Task PurgeUploadsAsync(DateTimeOffset at)

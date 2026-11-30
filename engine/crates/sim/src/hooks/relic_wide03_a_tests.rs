@@ -88,7 +88,8 @@ fn wide03_fencing_and_scarf_follow_owner_not_shared_round_or_teammate() {
         assert_eq!(c.run.relics[1].counter, 0);
         let k = c.new_card(owner, CardId::DefendIronclad, false).unwrap();
         c.players[owner].hand.push(k);
-        for _ in 0..4 { c.fire_relics(Hook::AfterCardPlayed, Ev::Card(k)); }
+        // BrilliantScarf.cs (0.113.0): the sixth card is free (counter 5).
+        for _ in 0..5 { c.fire_relics(Hook::AfterCardPlayed, Ev::Card(k)); }
         assert_eq!(c.relic_modify_card_cost(1, owner, k, 1, true), 0);
         assert_eq!(c.relic_modify_star_cost(1, owner, k, 2), 0);
         c.fire_relics(Hook::AfterCardPlayed, Ev::Card(k));

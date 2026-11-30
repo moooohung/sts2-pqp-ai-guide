@@ -27,8 +27,6 @@ public static partial class RecorderMod
     static readonly Dictionary<Player, (CombatRoom Room, long Due)> aiCelebrations = new();
     static AbstractRoom? aiPresenceRoom;
 
-    static void InstallAiPresence() => CombatManager.Instance.CombatWon += AiCelebrate;
-
     static AiTeammatePresence AiPresenceFor(Player player)
     {
         if (!aiPresence.TryGetValue(player, out var presence))

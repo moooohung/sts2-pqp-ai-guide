@@ -6,7 +6,7 @@ impl MpRun {
         -> Result<(), &'static str> {
         let resist = option.is(EventOptionId::FieldOfManSizedHolesInitialResist);
         let (cards, requested, action) = if resist {
-            (self.removable_event_cards(seat), 2,
+            (self.removable_event_cards(seat), crate::run::event_vars::field_of_man_sized_holes::CARDS,
                 EventCardAction::RemoveAndAdd(crate::tables::CardId::Normality))
         } else {
             (self.enchantable_event_cards(seat, "PerfectFit", None), 1,

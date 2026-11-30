@@ -4,6 +4,32 @@ use crate::rng::Rng;
 use crate::identity::EncounterId;
 
 use super::catalog::{ActDef, EncounterDef};
+use crate::{card::Card, tables::{CardId, VarKey}};
+
+/// Dowsing.RoomsEntered (0.113.0 `Models/Cards/Dowsing.cs`); absent var means 0.
+fn dowsing_rooms_entered(card: &Card) -> i32 { card.var(VarKey::RoomsEntered).unwrap_or(0) }
+
+/// Dowsing.ModifyUnknownMapPointRoomTypes: any Dowsing with RoomsEntered >= 3
+/// removes Monster and Elite from the Unknown point's possible room types.
+pub(crate) fn dowsing_blocks_combat(deck: &[Card]) -> bool {
+    deck.iter().any(|c| c.id == CardId::Dowsing && dowsing_rooms_entered(c) >= 3)
+}
+
+/// Dowsing.BeforeRoomEntered for the first room of an Unknown map point
+/// (CurrentRoomCount <= 1; the caller supplies only that case): each deck
+/// Dowsing counts the room; returns the deck indices that reached four and
+/// must be CompleteQuest'ed and TransformTo<Abundance> in deck order.
+pub(crate) fn dowsing_enter_unknown(deck: &mut [Card]) -> Vec<usize> {
+    let mut completed = Vec::new();
+    for (index, card) in deck.iter_mut().enumerate().filter(|(_, c)| c.id == CardId::Dowsing) {
+        let entered = dowsing_rooms_entered(card) + 1;
+        for (key, value) in [(VarKey::RoomsEntered, entered), (VarKey::Rooms, (4 - entered).max(1))] {
+            if let Some((_, v)) = card.vars.iter_mut().find(|(k, _)| *k == key) { *v = value; }
+        }
+        if entered >= 4 { completed.push(index); }
+    }
+    completed
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct GeneratedRooms {
@@ -147,6 +173,20 @@ impl GeneratedRooms {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dowsing_counts_unknown_rooms_blocks_combat_at_three_and_completes_at_four() {
+        // Dowsing.cs (0.113.0): Rooms = max(1, 4 - RoomsEntered); quest at 4.
+        let mut deck = vec![Card::from_factory(CardId::Dowsing, false, 1).unwrap()];
+        for entered in 1..=3 {
+            assert!(!dowsing_blocks_combat(&deck));
+            assert!(dowsing_enter_unknown(&mut deck).is_empty());
+            assert_eq!(deck[0].var(VarKey::RoomsEntered), Some(entered));
+            assert_eq!(deck[0].var(VarKey::Rooms), Some((4 - entered).max(1)));
+        }
+        assert!(dowsing_blocks_combat(&deck));
+        assert_eq!(dowsing_enter_unknown(&mut deck), vec![0]);
+    }
 
     #[test]
     fn regular_encounters_reject_tags_from_the_last_weak_encounter() {

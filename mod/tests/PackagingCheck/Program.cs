@@ -75,22 +75,23 @@ static Dictionary<string, string?> AssemblyMetadata(MetadataReader metadata)
 
 // The game pin and guide switch the mod enforces at runtime (embedded game-build.json), and the hash of the
 // sts2.dll it was compiled against. Anything missing or malformed throws, so every caller fails closed.
-static (string Pin, bool PolicyEnabled, string Reference) GamePin(string path)
+static (string Pin, string Version, bool PolicyEnabled, string Reference) GamePin(string path)
 {
     using var pe = new PEReader(new MemoryStream(File.ReadAllBytes(path)));
     var metadata = pe.GetMetadataReader();
     using var build = JsonDocument.Parse(Resource(pe, metadata, "HumanPlayRecorder.game-build.json")
         ?? throw new InvalidDataException("mod build lacks its game pin"));
     string pin = build.RootElement.GetProperty("sha256").GetString()!;
+    string version = build.RootElement.GetProperty("version").GetString()!;
     if (!build.RootElement.TryGetProperty("policy_enabled", out var policy) ||
         policy.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
         throw new InvalidDataException("mod build lacks its guide switch");
     string reference = AssemblyMetadata(metadata).GetValueOrDefault("HumanPlayRecorder.ReferenceSts2Sha256")
         ?? throw new InvalidDataException("mod build lacks its sts2.dll reference stamp");
-    return (pin, policy.GetBoolean(), reference);
+    return (pin, version, policy.GetBoolean(), reference);
 }
 
-static (string[] Initializers, bool DecisionLog, bool ReleaseMarker, bool Localization, string? SourceCommit, bool Advisor, string Edition, string AssemblyName) Inspect(string path)
+static (string[] Initializers, bool DecisionLog, bool ReleaseMarker, bool Localization, string? SourceCommit, bool Advisor, bool SelfCheck, bool DebugTrigger, string Edition, string AssemblyName) Inspect(string path)
 {
     byte[] bytes = File.ReadAllBytes(path);
     using var pe = new PEReader(new MemoryStream(bytes));
@@ -130,8 +131,15 @@ static (string[] Initializers, bool DecisionLog, bool ReleaseMarker, bool Locali
     var typeNames = metadata.TypeDefinitions.Select(h => metadata.GetString(metadata.GetTypeDefinition(h).Name)).ToHashSet();
     var methodNames = metadata.MethodDefinitions.Select(h => metadata.GetString(metadata.GetMethodDefinition(h).Name)).ToHashSet();
     bool advisor = typeNames.Contains("ScreenRows") && methodNames.Contains("RememberSelection") && methodNames.Contains("get_Legal");
-    Console.WriteLine($"{path}: bytes={bytes.Length} sha256={Convert.ToHexStringLower(SHA256.HashData(bytes))} assembly={assemblyName} edition={edition} initializers=[{string.Join(",", initializers)}] decision_log={decisionLog} release_marker={releaseMarker} localization={localization} source_commit={sourceCommit} advisor={advisor}");
-    return (initializers.ToArray(), decisionLog, releaseMarker, localization, sourceCommit, advisor, edition, assemblyName);
+    // The mod runs on any game build: the start-up self-check and per-feature gate replace the old whole-mod gate.
+    bool selfCheck = typeNames.Contains("GameDependencies") && typeNames.Contains("GameFeatures") &&
+        typeNames.Contains("GamePatcher") && typeNames.Contains("UnverifiedBuildNotice") &&
+        !typeNames.Contains("UnsupportedBuildNotice") && methodNames.Contains("InstallRecording");
+    // The Debug-only trigger that forces the AI last resort (RecorderMod.AiDebugLastResortTrigger) must be compiled out.
+    bool debugTrigger = methodNames.Contains("AiDebugLastResortTrigger") ||
+        bytes.AsSpan().IndexOf(Encoding.Unicode.GetBytes("debug-force-ai-last-resort")) >= 0;
+    Console.WriteLine($"{path}: bytes={bytes.Length} sha256={Convert.ToHexStringLower(SHA256.HashData(bytes))} assembly={assemblyName} edition={edition} initializers=[{string.Join(",", initializers)}] decision_log={decisionLog} release_marker={releaseMarker} localization={localization} source_commit={sourceCommit} advisor={advisor} self_check={selfCheck} debug_trigger={debugTrigger}");
+    return (initializers.ToArray(), decisionLog, releaseMarker, localization, sourceCommit, advisor, selfCheck, debugTrigger, edition, assemblyName);
 }
 
 static bool IsRelease(string path)
@@ -144,7 +152,7 @@ static bool IsRelease(string path)
     };
     return identity && found.Initializers.SequenceEqual(new[] { "HumanPlayRecorder.ReleaseBootstrap.Init" }) &&
         found.Localization &&
-        found.DecisionLog && found.ReleaseMarker && found.Advisor && ValidCommit(found.SourceCommit);
+        found.DecisionLog && found.ReleaseMarker && found.Advisor && found.SelfCheck && !found.DebugTrigger && ValidCommit(found.SourceCommit);
 }
 
 // No-network gate for the offline edition. Metadata only: the DLL is never loaded or run.
@@ -318,15 +326,16 @@ static bool UsableGamma(string? text, out float gamma)
             System.Globalization.CultureInfo.InvariantCulture, out gamma) && gamma > 0 && gamma <= 1;
 }
 
-static (string Hash, string Id, ulong Step) Checkpoint(string directory, string gameHash, bool policyEnabled = true)
+// A guide-on checkpoint is the authenticated publisher's C1 v2 export for the pin: labelled with the pin's game
+// version (manifest and weights metadata) and bound to the full pinned DLL hash (weights `game_dll_sha256`).
+static (string Hash, string Id, ulong Step) Checkpoint(string directory, string gameHash, string gameVersion, bool policyEnabled = true)
 {
     using var current = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "current.json")));
     var manifest = current.RootElement;
     string hash = manifest.GetProperty("weights_sha256").GetString()!;
-    string expected = "public-beta+" + gameHash[..8];
     string version = manifest.GetProperty("game_version").GetString()!;
     if (manifest.GetProperty("schema").GetString() != "sts2-policy-web-v2" ||
-        policyEnabled && version != expected ||
+        policyEnabled && version != gameVersion ||
         hash.Length != 64 || hash.Any(c => !char.IsAsciiHexDigitLower(c)))
         throw new InvalidDataException("incompatible bundled checkpoint manifest");
     byte[] weights = File.ReadAllBytes(Path.Combine(directory, hash + ".safetensors"));
@@ -342,17 +351,41 @@ static (string Hash, string Id, ulong Step) Checkpoint(string directory, string 
     if (metadata.GetProperty("schema").GetString() != "sts2-policy-web-v2" ||
         metadata.GetProperty("game_version").GetString() != version ||
         metadata.GetProperty("checkpoint_id").GetString() != id ||
-        metadata.GetProperty("step").GetString() != step.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        metadata.GetProperty("step").GetString() != step.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
+        policyEnabled && (!metadata.TryGetProperty("game_dll_sha256", out var game) || game.GetString() != gameHash))
         throw new InvalidDataException("bundled checkpoint metadata mismatch");
     // Decision-time search discounts with the training gamma; weights exported without it run
     // the plain policy only (AiAdvisor), so a bundled checkpoint must carry it.
     if (!metadata.TryGetProperty("gamma", out var gammaText) || !UsableGamma(gammaText.GetString(), out float gamma))
         throw new InvalidDataException("bundled checkpoint lacks the training gamma decision search needs");
     string gammaValue = gamma.ToString(System.Globalization.CultureInfo.InvariantCulture);
-    Console.WriteLine(version == expected
-        ? $"PASS: bundled checkpoint {id} step={step} gamma={gammaValue} sha256={hash}"
+    Console.WriteLine(policyEnabled
+        ? $"PASS: bundled checkpoint {id} step={step} gamma={gammaValue} sha256={hash} labelled {version} for game {gameHash}"
         : $"PASS: bundled checkpoint {id} step={step} gamma={gammaValue} sha256={hash} labelled {version} is inert: guide disabled for pin {gameHash[..8]}");
     return (hash, id, step);
+}
+
+// A copy of a checkpoint cache with the given weights-metadata and manifest labels changed and the weights
+// re-hashed, so that a rejection is caused by the label alone. Only for the gate's own reject cases.
+static string CheckpointVariant(string source, string target, IReadOnlyDictionary<string, string> metadataEdits, string? manifestVersion)
+{
+    var manifest = JsonNode.Parse(File.ReadAllBytes(Path.Combine(source, "current.json")))!.AsObject();
+    byte[] weights = File.ReadAllBytes(Path.Combine(source, manifest["weights_sha256"]!.GetValue<string>() + ".safetensors"));
+    int length = checked((int)System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(weights));
+    var header = JsonNode.Parse(weights.AsSpan(8, length))!.AsObject();
+    foreach (var (key, value) in metadataEdits) header["__metadata__"]![key] = value;
+    byte[] edited = Encoding.UTF8.GetBytes(header.ToJsonString());
+    byte[] variant = new byte[8 + edited.Length + weights.Length - 8 - length];
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(variant, (ulong)edited.Length);
+    edited.CopyTo(variant, 8);
+    weights.AsSpan(8 + length).CopyTo(variant.AsSpan(8 + edited.Length));
+    string hash = Convert.ToHexStringLower(SHA256.HashData(variant));
+    Directory.CreateDirectory(target);
+    File.WriteAllBytes(Path.Combine(target, hash + ".safetensors"), variant);
+    manifest["weights_sha256"] = hash;
+    if (manifestVersion is not null) manifest["game_version"] = manifestVersion;
+    File.WriteAllText(Path.Combine(target, "current.json"), manifest.ToJsonString());
+    return target;
 }
 
 // The bundled checkpoint must be labelled for the package's game pin, unless the mod build ships the guide and
@@ -362,7 +395,7 @@ static (string Hash, string Id, ulong Step) PolicyGate(string managed, string ta
     var build = GamePin(managed);
     if (build.Pin != target || build.Reference != target)
         throw new InvalidDataException($"mod build pin {build.Pin} / sts2.dll reference {build.Reference} differ from package target {target}");
-    return Checkpoint(checkpoints, target, build.PolicyEnabled);
+    return Checkpoint(checkpoints, target, build.Version, build.PolicyEnabled);
 }
 
 // Release archive whose bytes depend only on the folder's files and the given time: entries
@@ -599,7 +632,7 @@ try
         return 0;
     }
     if (args.Length == 2 && args[0] == "--native-network-gate") { NativeNetworkGate(args[1]); return 0; }
-    if (args.Length == 3 && args[0] == "--checkpoint") { Checkpoint(args[1], args[2]); return 0; }
+    if (args.Length == 4 && args[0] == "--checkpoint") { Checkpoint(args[1], args[2], args[3]); return 0; }
     // The bundled checkpoint judged for the built mod: its pin, reference stamp and guide switch (PolicyGate).
     if (args.Length == 4 && args[0] == "--policy-gate") { PolicyGate(args[1], args[2], args[3]); return 0; }
     if (args.Length == 11 && args[0] == "--assemble-offline") { AssembleOffline(args[1..]); return 0; }
@@ -614,9 +647,9 @@ try
         Console.WriteLine("PASS: bundled gamma judged as the bridge's f32 (0 < gamma <= 1)");
         return 0;
     }
-    if (args.Length == 3 && args[0] == "--checkpoint-rejected") {
+    if (args.Length == 4 && args[0] == "--checkpoint-rejected") {
         bool rejected = false;
-        try { Checkpoint(args[1], args[2]); } catch (Exception) { rejected = true; }
+        try { Checkpoint(args[1], args[2], args[3]); } catch (Exception) { rejected = true; }
         if (!rejected) throw new Exception("invalid bundled checkpoint unexpectedly accepted");
         Console.WriteLine("PASS: missing/corrupt/incompatible bundled checkpoint rejected.");
         return 0;
@@ -687,39 +720,57 @@ try
         return 0;
     }
     if (args.Length == 3 && args[0] == "--guide-pin-cases") {
-        // Accept: a guide-off release DLL with a checkpoint labelled for another pin. Reject: the same DLL with
-        // the guide switched on, without its switch, or packaged for a target other than its pin.
-        string managed = Path.GetFullPath(args[1]), checkpoints = args[2];
+        // Accept: a guide-on release DLL with the publisher's checkpoint for its pin (game version label, full DLL
+        // hash). Reject, with the guide on: the old `public-beta+<pin8>` label, a 0.111 checkpoint, the right label
+        // bound to another game DLL, a metadata label differing from the manifest; and the DLL without its switch or
+        // packaged for another target. The same DLL with the guide switched off accepts the 0.111 checkpoint as inert.
+        string managed = Path.GetFullPath(args[1]), checkpoints = Path.GetFullPath(args[2]);
         var build = GamePin(managed);
-        if (build.PolicyEnabled) throw new Exception("accept case needs a guide-off release DLL");
-        using (var current = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(checkpoints, "current.json"))))
-            if (current.RootElement.GetProperty("game_version").GetString() == "public-beta+" + build.Pin[..8])
-                throw new Exception("accept case needs a checkpoint labelled for another game pin");
+        if (!build.PolicyEnabled) throw new Exception("accept case needs a guide-on release DLL");
         PolicyGate(managed, build.Pin, checkpoints);
-        byte[] dll = File.ReadAllBytes(managed), off = "\"policy_enabled\": false"u8.ToArray();
-        int at = dll.AsSpan().IndexOf(off);
-        if (at < 0 || dll.AsSpan(at + 1).IndexOf(off) >= 0) throw new Exception("guide switch not found exactly once in the DLL");
+        Console.WriteLine($"PASS: guide-on build accepts the checkpoint labelled {build.Version} for {build.Pin}");
+        byte[] dll = File.ReadAllBytes(managed), on = "\"policy_enabled\": true"u8.ToArray();
+        int at = dll.AsSpan().IndexOf(on);
+        if (at < 0 || dll.AsSpan(at + 1).IndexOf(on) >= 0) throw new Exception("guide switch not found exactly once in the DLL");
+        const string OldPin = "0861bfa1df347538d932f22d580e75420f08082792eb914e53b4882764acdbe9";
         string otherTarget = build.Pin[..^1] + (build.Pin[^1] == '0' ? '1' : '0');
-        var cases = new (string Name, byte[] Switch, string Target, string Error)[] {
-            ("guide-on", "\"policy_enabled\": true "u8.ToArray(), build.Pin, "incompatible bundled checkpoint manifest"),
-            ("guide-switch-missing", "\"policy_enablex\": false"u8.ToArray(), build.Pin, "mod build lacks its guide switch"),
-            ("other-target", off, otherTarget, "differ from package target"),
-        };
         string scratch = Directory.CreateTempSubdirectory("guide-pin-cases-").FullName;
         try {
-            foreach (var (name, guideSwitch, target, error) in cases) {
+            string Variant(string name, string? version, string? game, string? manifestVersion) {
+                var edits = new Dictionary<string, string>();
+                if (version is not null) edits["game_version"] = version;
+                if (game is not null) edits["game_dll_sha256"] = game;
+                return CheckpointVariant(checkpoints, Path.Combine(scratch, "checkpoint-" + name), edits, manifestVersion);
+            }
+            string Dll(string name, byte[] guideSwitch) {
                 byte[] variant = (byte[])dll.Clone();
                 guideSwitch.CopyTo(variant, at);
                 string path = Path.Combine(scratch, name + ".dll");
                 File.WriteAllBytes(path, variant);
+                return path;
+            }
+            string pin8Label = "public-beta+" + build.Pin[..8];
+            string old = Variant("0.111", "public-beta+0861bfa1", OldPin, "public-beta+0861bfa1");
+            var cases = new (string Name, string Dll, string Target, string Checkpoints, string Error)[] {
+                ("label-public-beta-pin8", managed, build.Pin, Variant("pin8", pin8Label, null, pin8Label), "incompatible bundled checkpoint manifest"),
+                ("checkpoint-0.111", managed, build.Pin, old, "incompatible bundled checkpoint manifest"),
+                ("label-for-another-game-dll", managed, build.Pin, Variant("other-dll", null, otherTarget, null), "bundled checkpoint metadata mismatch"),
+                ("metadata-label-differs", managed, build.Pin, Variant("metadata-label", pin8Label, null, null), "bundled checkpoint metadata mismatch"),
+                ("guide-switch-missing", Dll("switchless", "\"policy_enablex\": true"u8.ToArray()), build.Pin, checkpoints, "mod build lacks its guide switch"),
+                ("other-target", managed, otherTarget, checkpoints, "differ from package target"),
+            };
+            foreach (var (name, path, target, cache, error) in cases) {
                 string? rejection = null;
-                try { PolicyGate(path, target, checkpoints); } catch (InvalidDataException failure) { rejection = failure.Message; }
+                try { PolicyGate(path, target, cache); } catch (InvalidDataException failure) { rejection = failure.Message; }
                 if (rejection?.Contains(error, StringComparison.Ordinal) != true)
                     throw new Exception($"{name}: expected rejection '{error}', got {(rejection is null ? "acceptance" : "'" + rejection + "'")}");
                 Console.WriteLine($"PASS: {name} rejected: {rejection}");
             }
+            var off = Dll("guide-off", "\"policy_enabled\":false"u8.ToArray());
+            if (GamePin(off).PolicyEnabled) throw new Exception("guide-off variant still has the guide on");
+            PolicyGate(off, build.Pin, old);
         } finally { Directory.Delete(scratch, recursive: true); }
-        Console.WriteLine("PASS: guide-off build accepts a checkpoint labelled for another pin; guide-on, switchless and retargeted builds are rejected.");
+        Console.WriteLine("PASS: guide-on build accepts only its pin's checkpoint; wrong labels, another game DLL, switchless and retargeted builds are rejected; guide-off accepts an inert checkpoint.");
         return 0;
     }
     if (args.Length == 7 && args[0] == "--assemble") {
@@ -741,7 +792,16 @@ try
         }
         string cache = Path.Combine(package, "policy-cache");
         Directory.CreateDirectory(cache);
-        foreach (string name in new[] { "current.json", checkpoint.Hash + ".safetensors" }) {
+        // The package bundles exactly one checkpoint: drop every other policy-cache file and its inventory row.
+        string[] keep = ["current.json", checkpoint.Hash + ".safetensors"];
+        foreach (var stale in builtInventory["files"]!.AsArray().Where(node => node!["path"]!.GetValue<string>() is var path &&
+                     path.StartsWith("policy-cache/", StringComparison.Ordinal) && !keep.Contains(path["policy-cache/".Length..])).ToArray())
+            builtInventory["files"]!.AsArray().Remove(stale);
+        foreach (string stale in Directory.GetDirectories(cache))
+            Directory.Delete(stale, recursive: true);
+        foreach (string stale in Directory.GetFiles(cache).Where(path => !keep.Contains(Path.GetFileName(path))))
+            File.Delete(stale);
+        foreach (string name in keep) {
             string relative = "policy-cache/" + name;
             string target = Path.Combine(cache, name);
             File.Copy(Path.Combine(args[6], name), target, overwrite: true);
@@ -767,6 +827,45 @@ try
         Console.WriteLine("PASS: stale/mismatched binary attestation rejected.");
         return 0;
     }
+    if (args.Length == 4 && args[0] == "--policy-cache-extra-cases") {
+        // An assembled package passes --package; the same package with any policy-cache entry beside the bundled
+        // checkpoint (unlisted top-level or nested file, empty subdirectory) is rejected.
+        string scratch = Directory.CreateTempSubdirectory("policy-cache-extra-").FullName;
+        try {
+            int Package(string package) {
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    Environment.ProcessPath!, ["--package", package, args[2], args[3]]) {
+                    RedirectStandardOutput = true, RedirectStandardError = true })!;
+                string error = process.StandardError.ReadToEnd();
+                process.StandardOutput.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode != 0 && !error.Contains("policy-cache file other than the bundled checkpoint"))
+                    throw new Exception("package failed for another reason: " + error.Trim());
+                return process.ExitCode;
+            }
+            string Copy(string name) {
+                string target = Path.Combine(scratch, name);
+                foreach (string file in Directory.GetFiles(args[1], "*", SearchOption.AllDirectories)) {
+                    string to = Path.Combine(target, Path.GetRelativePath(args[1], file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                    File.Copy(file, to);
+                }
+                return target;
+            }
+            if (Package(Copy("clean")) != 0) throw new Exception("the clean package was rejected");
+            string nested = Copy("nested");
+            Directory.CreateDirectory(Path.Combine(nested, "policy-cache", "subdir"));
+            File.WriteAllBytes(Path.Combine(nested, "policy-cache", "subdir", "extra.safetensors"), [1, 2, 3]);
+            string top = Copy("top");
+            File.WriteAllBytes(Path.Combine(top, "policy-cache", "extra.safetensors"), [1, 2, 3]);
+            string empty = Copy("empty");
+            Directory.CreateDirectory(Path.Combine(empty, "policy-cache", "subdir"));
+            foreach (string package in new[] { nested, top, empty })
+                if (Package(package) == 0) throw new Exception("unlisted policy-cache entry accepted: " + Path.GetFileName(package));
+        } finally { Directory.Delete(scratch, recursive: true); }
+        Console.WriteLine("PASS: package with an unlisted nested, top-level or empty-directory policy-cache entry rejected.");
+        return 0;
+    }
     if (args.Length == 2 && args[0] == "--native")
     {
         InspectNative(args[1]);
@@ -786,7 +885,7 @@ try
     if (args.Length == 2 && args[0] == "--expect-release")
     {
         if (!IsRelease(args[1])) throw new Exception("DLL is not a marked release entry point");
-        Console.WriteLine("PASS: release DLL entry point, decision logging and embedded UI strings.");
+        Console.WriteLine("PASS: release DLL entry point, decision logging, embedded UI strings and start-up self-check; no debug last-resort trigger.");
         return 0;
     }
     if (args.Length != 4 || args[0] != "--package")
@@ -829,6 +928,12 @@ try
     if (!inventoryPaths.Contains("policy-cache/current.json") ||
         !inventoryPaths.Contains("policy-cache/" + bundled.Hash + ".safetensors"))
         throw new InvalidDataException("checkpoint files missing from package hash inventory");
+    if (inventoryPaths.Any(path => path!.StartsWith("policy-cache/", StringComparison.Ordinal) &&
+            path != "policy-cache/current.json" && path != "policy-cache/" + bundled.Hash + ".safetensors") ||
+        Directory.EnumerateFileSystemEntries(Path.Combine(root, "policy-cache"), "*", SearchOption.AllDirectories)
+            .Any(path => Directory.Exists(path) || Path.GetRelativePath(Path.Combine(root, "policy-cache"), path) is var name &&
+                name != "current.json" && name != bundled.Hash + ".safetensors"))
+        throw new InvalidDataException("package carries a policy-cache file other than the bundled checkpoint");
     foreach (var entry in inventory.RootElement.GetProperty("files").EnumerateArray())
     {
         byte[] body = File.ReadAllBytes(Path.Combine(root, entry.GetProperty("path").GetString()!));

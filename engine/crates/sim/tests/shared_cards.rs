@@ -16,7 +16,7 @@ fn combat() -> Combat {
             combat_energy_costs: rng.clone(), combat_targets: rng.clone(),
             monster_ai: rng.clone(), niche: rng.clone(), combat_orbs: rng.clone(),
             treasure_room: rng.clone(), rewards: rng.clone(), shops: rng.clone(),
-            transformations: rng,
+            transformations: rng.clone(), non_combat_generation: rng,
         },
         ascension: 0, act_index: 0, total_floor: 1, coord: None,
         room_type: RoomType::Monster, gold: 0, extra_gold_reward: 0,
@@ -106,6 +106,20 @@ fn abundance_fails_closed_before_generation_or_choice() {
     }
 }
 
+/// Combat::new binds the constructor's character (C# Player.Character always exists), so
+/// only a seat added without a character pool is unbound; Metamorphosis must fail closed
+/// for that seat rather than read another seat's pool.
+#[test]
+fn metamorphosis_fails_closed_for_a_seat_without_a_bound_pool() {
+    let mut c = combat();
+    c.set_character_pool(0, sts2_sim::character::Character::Silent).unwrap();
+    let seat = c.add_player(50, 50, 3, 0, &[]);
+    let k = c.new_card(seat, CardId::Metamorphosis, false).unwrap();
+    c.play_card_effect(k, None);
+    assert!(c.fault.is_some());
+    assert!(c.players.iter().all(|p| p.draw.is_empty()));
+    assert_eq!(c.cards.len(), 1);
+}
 
 #[test]
 fn entrench_uses_raw_block_ignoring_dexterity_and_frail_and_respects_cap() {

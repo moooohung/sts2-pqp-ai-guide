@@ -42,7 +42,7 @@ public static class MenuLifecycle
         }
         return result;
     }
-    internal static void Install(Harmony h)
+    internal static void Install(GamePatcher h)
     {
         h.Patch(AccessTools.Method(typeof(NCharacterSelectScreen), "OnSubmenuOpened"),
             prefix: new HarmonyMethod(typeof(MenuLifecycle), nameof(Opened)));
@@ -85,7 +85,7 @@ public static class MenuLifecycle
             prefix: new HarmonyMethod(typeof(MenuLifecycle), nameof(Continue)));
         h.Patch(AccessTools.Method(typeof(NMainMenu), "_Ready"),
             prefix: new HarmonyMethod(typeof(MenuLifecycle), nameof(ReturnedToMenu)));
-        OriginalRulesSettings.Changed += ToggleChanged;
+        h.Activate(() => OriginalRulesSettings.Changed += ToggleChanged, () => OriginalRulesSettings.Changed -= ToggleChanged);
     }
     // Singleplayer submenus whose runs are never Standard (NSingleplayerSubmenu opens each directly).
     internal static readonly Type[] NonStandardScreens = [ typeof(NDailyRunScreen), typeof(NCustomRunScreen),

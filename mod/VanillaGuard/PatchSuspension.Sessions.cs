@@ -8,7 +8,7 @@ public static partial class PatchSuspension
 {
     static readonly ConditionalWeakTable<LiveRunSession, List<PatchAuditEntry>> sessionAudits = new();
 
-    static partial void InstallSessionAudit(Harmony harmony)
+    static partial void InstallSessionAudit(GamePatcher harmony)
     {
         harmony.Patch(AccessTools.GetDeclaredConstructors(typeof(LiveRunSession)).Single(),
             postfix: new HarmonyMethod(typeof(PatchSuspension), nameof(Session)));

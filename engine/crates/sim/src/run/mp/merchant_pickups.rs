@@ -36,14 +36,15 @@ impl MpRun {
             _=>{
                 let enchant=match relic {
                     RelicId::PunchDagger=>Some("Momentum"),RelicId::RoyalStamp=>Some("RoyallyApproved"),
-                    RelicId::Kifuda=>Some("Adroit"),_=>None,
+                    RelicId::Kifuda=>Some("Adroit"),RelicId::GnarledHammer=>Some("Sharp"),_=>None,
                 };
                 let mut cards:Vec<_>=self.roster.player(seat).unwrap().deck.iter().filter(|c|
                     enchant.map_or(c.card_type!=CardType::Quest,|name|
                         super::super::manager::RunManager::event_can_enchant(c,name))).cloned().collect();
-                if relic==RelicId::RoyalStamp {self.world.run.rngs.niche.shuffle(&mut cards);}
-                let min=usize::from(relic!=RelicId::Kifuda);
-                let max=cards.len().min(if relic==RelicId::Kifuda {3}else{1});
+                if relic==RelicId::RoyalStamp {self.roster.player_mut(seat).unwrap().rngs.non_combat_generation.shuffle(&mut cards);}
+                let optional=matches!(relic,RelicId::Kifuda|RelicId::GnarledHammer);
+                let min=usize::from(!optional);
+                let max=cards.len().min(if optional {3}else{1});
                 MerchantPickupChoice::Deck{relic,cards,min,max}
             }
         };
@@ -79,7 +80,7 @@ impl MpRun {
                     } else {
                         let (name,amount)=match relic {
                             RelicId::PunchDagger=>("Momentum",5),RelicId::RoyalStamp=>("RoyallyApproved",1),
-                            RelicId::Kifuda=>("Adroit",3),_=>return Err("invalid merchant enchantment"),
+                            RelicId::Kifuda=>("Adroit",3),RelicId::GnarledHammer=>("Sharp",3),_=>return Err("invalid merchant enchantment"),
                         };
                         let original=next.roster.player_mut(seat).unwrap().deck.iter_mut()
                             .find(|c|c.instance_id==card.instance_id).ok_or("merchant pickup card missing")?;

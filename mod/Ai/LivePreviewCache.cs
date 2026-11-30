@@ -9,7 +9,8 @@ namespace HumanPlayRecorder.Ai;
 
 public static partial class LiveObservation
 {
-    sealed record DisplayValue(string Name, decimal PreviewValue, decimal EnchantedValue, bool Damage, bool Block);
+    // Effect: a calculated effect count (CalculatedHits, CalculatedCards, ...), not a damage, block or power amount.
+    sealed record DisplayValue(string Name, decimal PreviewValue, decimal EnchantedValue, bool Damage, bool Block, bool Effect = false);
     sealed class PreviewEntries
     {
         public readonly Dictionary<object, DisplayValue[]> Targets = new(ReferenceEqualityComparer.Instance);
@@ -33,12 +34,18 @@ public static partial class LiveObservation
     static DisplayValue[] DisplayValues(DynamicVarSet variables)
     {
         var result = new List<DisplayValue>();
+        DisplayValue? effect = null;
         foreach (var variable in variables.Values) {
             FrameCaptureBudget.Check();
             if (IsDisplayVariable(variable))
                 result.Add(new(variable.Name, variable.PreviewValue, variable.EnchantedValue,
                     variable is DamageVar or OstyDamageVar or CalculatedDamageVar, variable is BlockVar or CalculatedBlockVar));
+            // The native combat preview lists the card's calculated effect count after its other values
+            // (sim card_preview.rs card_preview_into, card_preview_effect_multiplier).
+            else if (variable is CalculatedVar and not (CalculatedDamageVar or CalculatedBlockVar))
+                effect = new(variable.Name, variable.PreviewValue, variable.PreviewValue, false, false, true);
         }
+        if (effect is not null) result.Add(effect);
         return result.ToArray();
     }
     static IReadOnlyList<DisplayValue> Preview(CardModel card, Creature? target)

@@ -1,3 +1,4 @@
+using System.Reflection;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Commands;
@@ -23,12 +24,16 @@ public static partial class RecorderMod
 {
     static readonly Dictionary<Reward, int> rewardIndices = new();
     static readonly Dictionary<Player, CardReward> currentCardRewards = new();
+    // The choices each card reward's own selection loop reserved (ReserveRewardChoice): only the answer to one of
+    // these is that reward's pick. Any other choice of the seat, such as a selection opened inside the reward, is not.
+    static readonly Dictionary<(Player Player, uint Choice), CardReward> cardRewardChoices = new();
     static readonly Dictionary<(ulong player, string relic), Queue<int?>> pendingTreasureAwards = new();
     static TreasureRoomRelicSynchronizer? treasureSynchronizer;
-    sealed record Selection(Player Player, CardModel[] Candidates, RecordedAction Input);
+    // Shown: the observed selection this command set up (LiveObservation.CurrentSelection).
+    sealed record Selection(Player Player, CardModel[] Candidates, RecordedAction Input, object? Shown);
     sealed record BundleSelection(Player Player, IReadOnlyList<CardModel>[] Bundles, RecordedAction Input);
 
-    static void InstallInventoryAdapters(Harmony h)
+    static void InstallInventoryAdapters(GamePatcher h)
     {
         InstallChoiceContexts(h);
         h.Patch(AccessTools.Method(typeof(MerchantEntry), nameof(MerchantEntry.OnTryPurchaseUnsynchronized),
@@ -43,7 +48,7 @@ public static partial class RecorderMod
         h.Patch(AccessTools.Method(typeof(Reward), nameof(Reward.SelectUnsynchronized)),
             prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeReward)),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AfterReward)));
-        foreach (var type in new[] { typeof(CardReward), typeof(PotionReward), typeof(RelicReward) })
+        foreach (var type in new[] { typeof(CardReward), typeof(SpecialCardReward), typeof(PotionReward), typeof(RelicReward) })
             h.Patch(AccessTools.DeclaredMethod(type, nameof(Reward.OnSkipped)),
                 postfix: new HarmonyMethod(typeof(RecorderMod), nameof(RewardSkipped)));
         h.Patch(AccessTools.Method(typeof(DiscardPotionGameAction), "ExecuteAction"),
@@ -57,16 +62,14 @@ public static partial class RecorderMod
         h.Patch(AccessTools.Method(typeof(TreasureRoom), nameof(TreasureRoom.DoNormalRewards)),
             prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeChestOpen)),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AfterChestOpen)));
-        h.Patch(AccessTools.Method(typeof(TreasureRoomRelicSynchronizer), "OnPicked"),
-            prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeTreasureVote)),
-            postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AfterVoid)));
+        h.Patch(AccessTools.Method(typeof(MegaCrit.Sts2.Core.Multiplayer.Game.OneOffSynchronizer), "DoTreasureRoomRewards"),
+            prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeTreasureRoomRewards)));
         h.Patch(AccessTools.Method(typeof(RelicCmd), nameof(RelicCmd.Obtain),
             [typeof(RelicModel), typeof(Player), typeof(int)]),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AfterTreasureObtain)));
+        InstallRewardChoiceBinding(h);
         h.Patch(AccessTools.Method(typeof(PlayerChoiceSynchronizer), nameof(PlayerChoiceSynchronizer.SyncLocalChoice)),
             prefix: new HarmonyMethod(typeof(RecorderMod), nameof(RewardCardChoice)));
-        h.Patch(AccessTools.Method(typeof(PlayerChoiceSynchronizer), "OnReceivePlayerChoice"),
-            prefix: new HarmonyMethod(typeof(RecorderMod), nameof(RemoteRewardCardChoice)));
         h.Patch(AccessTools.Method(typeof(CardSelectCmd), nameof(CardSelectCmd.FromSimpleGrid)),
             prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeGrid)),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AfterSelection)));
@@ -99,6 +102,24 @@ public static partial class RecorderMod
             prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeBundle)),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AfterBundle)));
     }
+    // In their own classes, the private-member lookups run (and can fail) only for the code that reads them, never
+    // when RecorderMod loads; the self-check charges each to its readers.
+    static class TreasureVoteRound
+    {
+        internal static readonly AccessTools.FieldRef<TreasureRoomRelicSynchronizer, int> Of =
+            AccessTools.FieldRefAccess<TreasureRoomRelicSynchronizer, int>("_currentRound");
+    }
+    static class HostSendAs
+    {
+        internal static readonly MethodInfo Method =
+            AccessTools.Method(typeof(MegaCrit.Sts2.Core.Multiplayer.NetHostGameService), "SendMessageToClientInternal");
+    }
+    static class RestSites
+    {
+        internal static readonly FieldInfo List = AccessTools.Field(typeof(RestSiteSynchronizer), "_restSites");
+        internal static readonly FieldInfo Completion =
+            AccessTools.Field(AccessTools.Inner(typeof(RestSiteSynchronizer), "PlayerRestSite"), "completionTaskSource");
+    }
     static void ResetInventoryAdapterState()
     {
         if (treasureSynchronizer is not null)
@@ -106,6 +127,7 @@ public static partial class RecorderMod
         treasureSynchronizer = null;
         rewardIndices.Clear();
         currentCardRewards.Clear();
+        cardRewardChoices.Clear();
         pendingTreasureAwards.Clear();
     }
     static void AttachTreasureSynchronizer()
@@ -127,7 +149,7 @@ public static partial class RecorderMod
     }
     static void BeforeUpgrade(Player player, CardSelectorPrefs prefs, out Selection? __state) =>
         __state = CaptureBoundary(() => {
-            Ai.LiveObservation.RememberDeckSelection(player, prefs, ChoiceSource(null));
+            Ai.LiveObservation.RememberDeckSelection(player, prefs, ChoiceSource(null), upgrade: true);
             return NewSelection(player, player.Deck.Cards.Where(c => c.IsUpgradable));
         });
     static void BeforeTransform(Player player, CardSelectorPrefs prefs, out Selection? __state) =>
@@ -259,6 +281,17 @@ public static partial class RecorderMod
         System.Runtime.CompilerServices.StrongBox<bool>> chests = new();
     internal static bool ChestOpened(TreasureRoom room) => chests.TryGetValue(room, out var opened) && opened.Value;
     internal static bool ChestOpening(TreasureRoom room) => chests.TryGetValue(room, out var opened) && !opened.Value;
+    // Each multiplayer seat opens its own chest (OneOffSynchronizer.DoTreasureRoomRewards for the local click and for
+    // every TreasureChestOpenedMessage), the native MpRun treasure_opened (sim run/mp/treasure.rs open_treasure).
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TreasureRoom, HashSet<Player>> openedBy = new();
+    internal static bool ChestOpenedBy(TreasureRoom room, Player player) =>
+        openedBy.TryGetValue(room, out var players) && players.Contains(player);
+    static void BeforeTreasureRoomRewards(Player player)
+    {
+        if (player.RunState.CurrentRoom is not TreasureRoom room) return;
+        openedBy.GetOrCreateValue(room).Add(player);
+        MarkAdvisorDirty();
+    }
     /// The solo chest open is its own input: CurrentRelics is filled on room entry
     /// (TreasureRoomRelicSynchronizer.BeginRelicPicking via TreasureRoom.EnterInternal), so the
     /// room's decisions before and after the chest differ only in this click's gold and RNG.
@@ -293,10 +326,21 @@ public static partial class RecorderMod
             MarkAdvisorDirty();
         }
     }
-    static void BeforeTreasureVote(Player player, int? index, out RecordedAction? __state)
+    /// <summary>MultiplayerRecording: a multiplayer treasure room is decided by vote (OnPicked), which solo rooms never
+    /// use. Without it only solo runs are recorded (StartCore).</summary>
+    static void InstallMultiplayerRecording(GamePatcher h) =>
+        h.Patch(AccessTools.Method(typeof(TreasureRoomRelicSynchronizer), "OnPicked"),
+            prefix: new HarmonyMethod(typeof(RecorderMod), nameof(BeforeTreasureVote)),
+            postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AfterVoid)));
+    // 0.114.0: every treasure vote carries its round (Blitz has two). OnPicked discards a vote for an earlier round
+    // and buffers one for a later round, which re-enters OnPicked when that round opens.
+    internal static int TreasureRound(TreasureRoomRelicSynchronizer synchronizer) => TreasureVoteRound.Of(synchronizer);
+    static void BeforeTreasureVote(TreasureRoomRelicSynchronizer __instance, Player player, int? index, int roundIndex,
+        out RecordedAction? __state)
     {
         __state = null;
         if (run is null || journal is null || run.Players.Count < 2) return;
+        if (roundIndex != TreasureRound(__instance)) return;
         try
         {
             if (index is null)
@@ -401,22 +445,21 @@ public static partial class RecorderMod
         {
             var reward=rewards.Rewards[i];rewardIndices[reward]=i;
             if(reward is CardReward card)foreach(var candidate in card.Cards)PerRunContentGate.Seen(candidate);
+            if(reward is SpecialCardReward special)PerRunContentGate.Seen(SpecialCard(special));
             if(reward is RelicReward {Relic:{} relic})PerRunContentGate.Seen(relic);
             if(reward is PotionReward {Potion:{} potion})PerRunContentGate.Seen(potion);
         }
     });
     static void BeforeRewards(RewardsSet __instance) => IndexRewards(__instance);
     static void BeforeSynchronizedRewards(RewardsSet __0) => IndexRewards(__0);
+    internal static CardModel SpecialCard(SpecialCardReward reward) =>
+        (CardModel)AccessTools.Field(typeof(SpecialCardReward), "_card").GetValue(reward)!;
     static string RewardType(Reward reward) => reward switch {
         CardReward => "card", GoldReward => "gold", PotionReward => "potion",
-        RelicReward => "relic", _ => "unsupported"
+        RelicReward => "relic", SpecialCardReward => "special_card", _ => "unsupported"
     };
     static void BeforeReward(Reward __instance, out RecordedAction? __state)
     {
-        // An AI seat's card-reward default (pick the first card) must exist even
-        // when recording below gives up on this reward.
-        if (__instance is CardReward aiCards && MultiplayerAi.IsAi(__instance.Player.NetId))
-            currentCardRewards[__instance.Player] = aiCards;
         __state = CaptureBoundary<RecordedAction>(() => {
             if (run is null || journal is null) return null;
             if (!rewardIndices.TryGetValue(__instance, out int index) || RewardType(__instance) == "unsupported")
@@ -429,6 +472,8 @@ public static partial class RecorderMod
                 RelicReward r => new("PickRelicReward", seat, reward_index: index, reward_type: "relic",
                     relic_id: r.Relic?.Id.Entry),
                 CardReward => new("OpenReward", seat, reward_index: index, reward_type: "card"),
+                SpecialCardReward s => new("PickSpecialCard", seat, reward_index: index, reward_type: "special_card",
+                    index: 0, card: new(SpecialCard(s).Id.Entry, SpecialCard(s).CurrentUpgradeLevel)),
                 _ => new("Collect", seat, reward_index: index, reward_type: "gold")
             };
             return Stamp(action);
@@ -436,26 +481,22 @@ public static partial class RecorderMod
     }
     static void AfterReward(Reward __instance, ref Task<bool> __result, RecordedAction? __state)
     {
-        // Unrecorded AI card reward: FinishReward will not run, so the AI default
-        // registered in BeforeReward ends with the reward's own selection loop.
-        if (__state is null && __instance is CardReward && MultiplayerAi.IsAi(__instance.Player.NetId))
-            __result = ForgetAiCardReward(__result, __instance.Player);
-        if (__state is null || journal is null || run is null) return;
-        __result = FinishReward(__result, __state, run, journal);
+        if (run is null) return;
+        __result = FinishReward(__result, __instance, __state, run, journal);
     }
-    static async Task<bool> ForgetAiCardReward(Task<bool> task, Player player)
+    static async Task<bool> FinishReward(Task<bool> task, Reward reward, RecordedAction? action,
+        MegaCrit.Sts2.Core.Runs.RunState state, LocalJournal? destination)
     {
-        try { return await task; }
-        finally { currentCardRewards.Remove(player); }
-    }
-    static async Task<bool> FinishReward(Task<bool> task, RecordedAction action,
-        MegaCrit.Sts2.Core.Runs.RunState state, LocalJournal destination)
-    {
-        try { return await ObserveRest(task, action, state, destination); }
+        try { return action is null || destination is null ? await task : await ObserveRest(task, action, state, destination); }
         finally
         {
-            if (action.kind == "OpenReward" && action.player >= 0 && action.player < state.Players.Count)
-                currentCardRewards.Remove(state.Players[action.player]);
+            if (reward is CardReward card)
+            {
+                if (currentCardRewards.TryGetValue(card.Player, out var open) && open == card)
+                    currentCardRewards.Remove(card.Player);
+                foreach (var choice in cardRewardChoices.Where(binding => binding.Value == card).Select(binding => binding.Key).ToArray())
+                    cardRewardChoices.Remove(choice);
+            }
         }
     }
     static void RewardSkipped(Reward __instance) => CaptureBoundary(() => {
@@ -481,9 +522,39 @@ public static partial class RecorderMod
         }
         catch (Exception) { journal.Invalidate(); }
     }
+    /// <summary>Routes the card reward's own ReserveChoiceId call (CardReward.OnSelect) through ReserveRewardChoice
+    /// with that reward.</summary>
+    internal static void InstallRewardChoiceBinding(GamePatcher h) =>
+        h.Patch(AccessTools.AsyncMoveNext(AccessTools.Method(typeof(CardReward), "OnSelect")),
+            transpiler: new HarmonyMethod(typeof(RecorderMod), nameof(BindRewardChoices)));
+    static List<CodeInstruction> BindRewardChoices(IEnumerable<CodeInstruction> instructions, MethodBase original)
+    {
+        var reserve = AccessTools.Method(typeof(PlayerChoiceSynchronizer), nameof(PlayerChoiceSynchronizer.ReserveChoiceId));
+        var bound = AccessTools.Method(typeof(RecorderMod), nameof(ReserveRewardChoice));
+        var reward = AccessTools.Field(original.DeclaringType, "<>4__this") ??
+            throw new InvalidOperationException("the card reward's selection has no reward");
+        var code = new List<CodeInstruction>();
+        foreach (var instruction in instructions) {
+            if (instruction.Calls(reserve)) {
+                code.Add(new CodeInstruction(System.Reflection.Emit.OpCodes.Ldarg_0));
+                code.Add(new CodeInstruction(System.Reflection.Emit.OpCodes.Ldfld, reward));
+                instruction.opcode = System.Reflection.Emit.OpCodes.Call;
+                instruction.operand = bound;
+            }
+            code.Add(instruction);
+        }
+        return code.Any(instruction => instruction.Calls(bound)) ? code
+            : throw new InvalidOperationException("no ReserveChoiceId call in the card reward's selection");
+    }
+    static uint ReserveRewardChoice(PlayerChoiceSynchronizer choices, Player player, CardReward reward)
+    {
+        uint choiceId = choices.ReserveChoiceId(player);
+        if (run is not null) cardRewardChoices[(player, choiceId)] = reward;
+        return choiceId;
+    }
     static void RewardCardChoice(Player player, uint choiceId, PlayerChoiceResult result)
     {
-        if (run is null || journal is null || !currentCardRewards.TryGetValue(player, out var reward)) return;
+        if (run is null || journal is null || !cardRewardChoices.Remove((player, choiceId), out var reward)) return;
         try
         {
             int? index = result.AsIndexOrNull();
@@ -511,6 +582,10 @@ public static partial class RecorderMod
                 else if (alternative == rerollAlternative)
                     action = new("RerollCardReward", seat,
                         reward_index: rewardIndices[reward], reward_type: "card", choice_id: choiceId);
+                else if (MegaCrit.Sts2.Core.Entities.CardRewardAlternatives.CardRewardAlternative.Generate(reward)
+                    .ElementAtOrDefault(alternative)?.OptionId == "SACRIFICE")
+                    action = new("SacrificeCardReward", seat,
+                        reward_index: rewardIndices[reward], reward_type: "card", choice_id: choiceId);
                 else
                 { journal.Invalidate(); return; } // Unknown/custom alternatives stay fail-closed.
             }
@@ -518,12 +593,6 @@ public static partial class RecorderMod
             // it is not a claim that the acquired card is already in the deck.
             _ = Observe(Task.CompletedTask, action, run, journal);
         }
-        catch (Exception) { journal.Invalidate(); }
-    }
-    static void RemoteRewardCardChoice(Player player, uint choiceId, NetPlayerChoiceResult result)
-    {
-        if (run is null || journal is null || LocalContext.IsMe(player)) return;
-        try { RewardCardChoice(player, choiceId, PlayerChoiceResult.FromNetData(player, run, result)); }
         catch (Exception) { journal.Invalidate(); }
     }
     static Player? RemotePlayer(ulong senderId) => run?.Players.FirstOrDefault(p => p.NetId == senderId);
@@ -547,7 +616,7 @@ public static partial class RecorderMod
         // below would otherwise leave its pending choice with nothing to submit.
         AiOfferSelection(player,candidates);
         foreach(var candidate in candidates)PerRunContentGate.Seen(candidate);
-        return new(player,candidates,Stamp(new("Choose",run.GetPlayerSlotIndex(player))));
+        return new(player,candidates,Stamp(new("Choose",run.GetPlayerSlotIndex(player))),Ai.LiveObservation.CurrentSelection(player));
     }
     static void AfterSelection(ref Task<IEnumerable<CardModel>> __result, Selection? __state)
     {
@@ -559,7 +628,12 @@ public static partial class RecorderMod
     {
         IEnumerable<CardModel> selected;
         try { selected = await task; }
-        finally { Ai.LiveObservation.ForgetSelection(selection.Player); }
+        finally {
+            // An AI seat's selections can finish in any order: only this command's own is forgotten, and the seat's
+            // open waits show theirs (AiOpenChoice). A human has one selection screen at a time.
+            if (MultiplayerAi.IsAi(selection.Player.NetId)) Ai.LiveObservation.ForgetOwnSelection(selection.Player, selection.Shown);
+            else Ai.LiveObservation.ForgetSelection(selection.Player);
+        }
         try
         {
             var chosen = selected.ToArray();

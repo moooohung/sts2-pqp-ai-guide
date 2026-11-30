@@ -8,7 +8,7 @@ namespace HumanPlayRecorder;
 
 public static partial class RecorderMod
 {
-    static void InstallAiOwnerRules(Harmony harmony) =>
+    static void InstallAiOwnerRules(GamePatcher harmony) =>
         harmony.Patch(AccessTools.Method(typeof(MembershipCard), nameof(MembershipCard.ModifyMerchantPrice)),
             postfix: new HarmonyMethod(typeof(RecorderMod), nameof(AiMembershipPrice)));
 

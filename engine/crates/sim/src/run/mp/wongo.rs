@@ -10,9 +10,6 @@ impl MpRun {
 
     pub(super) fn initialize_wongo_event(&mut self,seat:usize,event:&mut EventState)
         ->Result<(), &'static str> {
-        if !self.saved_wongo_points[seat].is_some_and(|points|points>=0) {
-            return Err("Wongo saved progress input missing");
-        }
         let featured=self.pull_wongo_shop_relic(seat,2);
         event.relics.push(featured);
         let gold=self.roster.player(seat).unwrap().gold;
@@ -41,9 +38,9 @@ impl MpRun {
             }
         } else {
             let (cost,points)=match option.id {
-                EventOptionId::WelcomeToWongosInitialBargainBin=>(100,32),
-                EventOptionId::WelcomeToWongosInitialFeaturedItem=>(200,16),
-                EventOptionId::WelcomeToWongosInitialMysteryBox=>(300,8),
+                EventOptionId::WelcomeToWongosInitialBargainBin=>(crate::run::event_vars::welcome_to_wongos::BARGAIN_BIN_COST,32),
+                EventOptionId::WelcomeToWongosInitialFeaturedItem=>(crate::run::event_vars::welcome_to_wongos::FEATURED_ITEM_COST,16),
+                EventOptionId::WelcomeToWongosInitialMysteryBox=>(crate::run::event_vars::welcome_to_wongos::MYSTERY_BOX_COST,8),
                 _=>return Err("invalid Wongo option"),
             };
             let saved=self.saved_wongo_points[seat].filter(|points|*points>=0)
@@ -62,7 +59,7 @@ impl MpRun {
                 self.record_relic_seen(seat,RelicId::WongoCustomerAppreciationBadge);
             }
         }
-        self.finish_event_seat(seat);
+        self.finish_event(seat, event);
         Ok(())
     }
 }
@@ -111,6 +108,22 @@ mod tests {
         let before=format!("{run:?}");
         assert_eq!(run.choose_event_option(101,1,0),Err("Wongo saved progress input missing"));
         assert_eq!(format!("{run:?}"),before);
+    }
+
+    #[test]
+    fn wongo_reduces_dingy_dagger_by_exactly_one_level() {
+        let mut run = event();
+        let dagger = crate::card::Card::from_factory(crate::tables::CardId::DingyDagger, true, 500).unwrap();
+        let mut expected = dagger.clone();
+        assert!(expected.repeat_upgrade());
+        let mut offered = expected.clone();
+        assert!(offered.repeat_upgrade());
+        run.roster.player_mut(1).unwrap().deck = vec![offered];
+        run.choose_event_option(101, 1, 3).unwrap();
+        let card = &run.roster.player(1).unwrap().deck[0];
+        assert_eq!(card.instance_id, 500);
+        assert_eq!(card.current_upgrade_level(), 2);
+        assert_eq!(card.damage, expected.damage);
     }
 
     #[test]

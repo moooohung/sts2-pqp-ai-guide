@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using Godot;
 using HarmonyLib;
+using HumanPlayRecorder.Ai;
 using HumanPlayRecorder.Settings;
 using MegaCrit.Sts2.addons.mega_text;
 using MegaCrit.Sts2.Core.Commands;
@@ -33,10 +34,6 @@ public static class MultiplayerAi
     internal static bool PolicyAvailable => admissionPolicy?.IsCompletedSuccessfully == true ||
         HumanPlayRecorder.Ai.AiAdvisor.Status == HumanPlayRecorder.Ai.AdvisorStatus.Ready;
     const ulong FirstId = 0x5051504149000001;
-    static readonly Lazy<bool> compatible = new(() => {
-        using var stream = File.OpenRead(typeof(RunState).Assembly.Location);
-        return Convert.ToHexStringLower(SHA256.HashData(stream)) == GameBuild.Sha256;
-    });
     static readonly FieldInfo bus = AccessTools.Field(typeof(NetHostGameService), "_messageBus");
     static readonly MethodInfo broadcast = AccessTools.Method(typeof(NetHostGameService), "BroadcastMessage")
         .MakeGenericMethod(typeof(INetMessage));
@@ -55,7 +52,7 @@ public static class MultiplayerAi
     internal static bool HostsAi => RunManager.Instance.NetService?.Type == NetGameType.Host &&
         RunManager.Instance.DebugOnlyGetState() is { } state && HasAi(state);
 
-    internal static void Install(Harmony harmony)
+    internal static void Install(GamePatcher harmony)
     {
         if (!GameBuild.PolicyEnabled) return;
         harmony.Patch(AccessTools.Method(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.InitializeMultiplayerAsHost)),
@@ -82,9 +79,10 @@ public static class MultiplayerAi
             prefix: new HarmonyMethod(typeof(MultiplayerAi), nameof(PeerVersion)));
         // Lobby code sends per-player notifications too. Virtual peers have no
         // transport socket and must never be passed to Steam/ENet.
-        foreach (var type in new[] { typeof(NetHost).Assembly, typeof(MultiplayerAi).Assembly,
-            Assembly.GetEntryAssembly() ?? typeof(MultiplayerAi).Assembly }.Distinct()
-            .SelectMany(a => a.GetTypes()).Where(type => !type.IsAbstract && typeof(NetHost).IsAssignableFrom(type)))
+        // The mod itself declares no NetHost, so only the game's and the host executable's (a test runner's) are
+        // searched; enumerating the mod's own types is refused by live-vocabulary-test.
+        foreach (var type in typeof(NetHost).Assembly.GetTypes().Concat(Assembly.GetEntryAssembly()?.GetTypes() ?? [])
+            .Distinct().Where(type => !type.IsAbstract && typeof(NetHost).IsAssignableFrom(type)))
         {
             if (AccessTools.DeclaredMethod(type, nameof(NetHost.SendMessageToClient)) is { } send)
                 harmony.Patch(send, prefix: new HarmonyMethod(typeof(MultiplayerAi), nameof(SendToPeer)));
@@ -93,7 +91,8 @@ public static class MultiplayerAi
         }
         harmony.Patch(AccessTools.Method(typeof(NetHostGameService), nameof(NetHostGameService.DisconnectClient)),
             prefix: new HarmonyMethod(typeof(MultiplayerAi), nameof(DisconnectPeer)));
-        OriginalRulesSettings.Changed += ReconcileOriginalRules;
+        harmony.Activate(() => OriginalRulesSettings.Changed += ReconcileOriginalRules,
+            () => OriginalRulesSettings.Changed -= ReconcileOriginalRules);
         RecorderMod.InstallAiTeammates(harmony);
     }
 
@@ -129,23 +128,46 @@ public static class MultiplayerAi
         return false;
     }
 
-    internal static string? CannotAdd(StartRunLobby target)
+    /// <summary>Why the host cannot add an AI seat now. Each reason has its own tooltip text (<see cref="RefusalKey"/>).</summary>
+    enum AddRefusal { PolicyPaused, FeatureOff, LobbyLocked, LobbyFull, PolicyLoading, NoPolicyForBuild, Offline, PolicyFailed }
+
+    static string RefusalKey(AddRefusal refusal) => refusal switch {
+        AddRefusal.PolicyPaused => "compat_policy_paused",
+        AddRefusal.FeatureOff => "mp_ai_cannot_add_feature_off",
+        AddRefusal.LobbyLocked => "mp_ai_cannot_add_lobby_locked",
+        AddRefusal.LobbyFull => "mp_ai_cannot_add_lobby_full",
+        AddRefusal.PolicyLoading => "ai_status_updating",
+        AddRefusal.NoPolicyForBuild => "mp_ai_cannot_add_version_mismatch",
+        AddRefusal.Offline => "ai_status_unavailable_offline",
+        AddRefusal.PolicyFailed => "mp_ai_cannot_add_policy_failed",
+        _ => throw new ArgumentOutOfRangeException(nameof(refusal)),
+    };
+
+    /// <summary>The Add AI tooltip's reason text, or null when a seat can be added.</summary>
+    internal static string? CannotAdd(StartRunLobby target) =>
+        WhyCannotAdd(target) is { } refusal ? UiText.Get(RefusalKey(refusal)) : null;
+
+    static AddRefusal? WhyCannotAdd(StartRunLobby target)
     {
-        if (!GameBuild.PolicyEnabled) return UiText.Get("compat_policy_paused");
+        if (!GameBuild.PolicyEnabled) return AddRefusal.PolicyPaused;
+        // A runtime failure can turn the feature off while its lobby button is still on screen.
+        if (!GameFeatures.Enabled(GameFeature.AiTeammates)) return AddRefusal.FeatureOff;
         if (target.NetService.Type != NetGameType.Host ||
             (bool)AccessTools.Field(typeof(StartRunLobby), "_isBeginningRun").GetValue(target)! ||
-            target.LocalPlayer.isReady) return UiText.Get("mp_ai_cannot_add_note");
-        if (target.Players.Count >= MaxPlayers(target))
-            return UiText.Get("mp_ai_cannot_add_lobby_full");
-        if (!PolicyAvailable) return UiText.Get(admissionPolicy is { IsCompleted: false }
-            ? "ai_status_updating" : "ai_status_unavailable_offline");
-        if (!compatible.Value) return UiText.Get("mp_ai_cannot_add_version_mismatch");
-        return null;
+            target.LocalPlayer.isReady) return AddRefusal.LobbyLocked;
+        if (target.Players.Count >= MaxPlayers(target)) return AddRefusal.LobbyFull;
+        if (PolicyAvailable) return null;
+        return admissionPolicy switch {
+            { IsCompleted: false } => AddRefusal.PolicyLoading,
+            { Exception.InnerException: PolicyLoadException { Kind: AiFailureKind.NoPolicyForBuild } } => AddRefusal.NoPolicyForBuild,
+            { Exception.InnerException: PolicyLoadException { Kind: AiFailureKind.Offline } } => AddRefusal.Offline,
+            _ => AddRefusal.PolicyFailed,
+        };
     }
 
     internal static bool Add(StartRunLobby target)
     {
-        if (CannotAdd(target) is not null) return false;
+        if (WhyCannotAdd(target) is not null) return false;
         ulong id = Enumerable.Range(0, 3).Select(i => FirstId + (ulong)i)
             .First(value => target.Players.All(p => p.id != value));
         var local = target.LocalPlayer;
@@ -310,7 +332,7 @@ public static class MultiplayerAi
     // through the lobby's own join handler and ready up like a real peer.
     static void RejoinSavedAi(LoadRunLobby __instance)
     {
-        if (__instance.NetService.Type != NetGameType.Host || !compatible.Value) return;
+        if (__instance.NetService.Type != NetGameType.Host) return;
         foreach (ulong id in __instance.Run.Players.Select(p => p.NetId).Where(IsAi).ToList())
         {
             if (__instance.Players.Any(p => p.id == id)) continue;
@@ -473,7 +495,7 @@ public static class MultiplayerAi
             column.MoveChild(ai.Box, -1);
         // A full lobby has no seat to fill, and one more row would wrap the column.
         ai.Box.Visible = lobby.Players.Count < MaxPlayers(lobby);
-        bool enabled = CannotAdd(lobby) is null;
+        bool enabled = WhyCannotAdd(lobby) is null;
         if (ai.Button.IsEnabled != enabled) ai.Button.SetEnabled(enabled);
         ai.Box.Modulate = enabled ? Colors.White : new Color(1, 1, 1, .5f);
     }

@@ -61,16 +61,17 @@ pub(crate) fn card(event: &EventState, instance: u32) -> Result<Card, &'static s
         _ => return Err("invalid TinkerTime type"),
     };
     card.target = if card.card_type == CardType::Attack { TargetType::AnyEnemy } else { TargetType::Self_ };
-    card.damage = (card.card_type == CardType::Attack).then_some(12);
-    card.block = (card.card_type == CardType::Skill).then_some(8);
+    use crate::run::event_vars::tinker_time as v;
+    card.damage = (card.card_type == CardType::Attack).then_some(v::DAMAGE);
+    card.block = (card.card_type == CardType::Skill).then_some(v::BLOCK);
     card.vars.clear();
     card.vars.extend([
-        (VarKey::Damage, 12), (VarKey::Block, 8),
-        (VarKey::SappingWeak, 2), (VarKey::SappingVulnerable, 2),
-        (VarKey::ViolenceHits, 3), (VarKey::ChokingDamage, 6),
-        (VarKey::EnergizedEnergy, 2), (VarKey::WisdomCards, 3),
-        (VarKey::ExpertiseStrength, 2), (VarKey::ExpertiseDexterity, 2),
-        (VarKey::CuriousReduction, 1), (VarKey::Rider, event.ints[2]),
+        (VarKey::Damage, v::DAMAGE), (VarKey::Block, v::BLOCK),
+        (VarKey::SappingWeak, v::SAPPING_WEAK), (VarKey::SappingVulnerable, v::SAPPING_VULNERABLE),
+        (VarKey::ViolenceHits, v::VIOLENCE_HITS), (VarKey::ChokingDamage, v::CHOKING_DAMAGE),
+        (VarKey::EnergizedEnergy, v::ENERGIZED_ENERGY), (VarKey::WisdomCards, v::WISDOM_CARDS),
+        (VarKey::ExpertiseStrength, v::EXPERTISE_STRENGTH), (VarKey::ExpertiseDexterity, v::EXPERTISE_DEXTERITY),
+        (VarKey::CuriousReduction, v::CURIOUS_REDUCTION), (VarKey::Rider, event.ints[2]),
     ]);
     Ok(card)
 }

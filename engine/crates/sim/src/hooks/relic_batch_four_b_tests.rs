@@ -99,7 +99,9 @@ fn b4_power_cell_moves_only_two_locally_free_non_x_cards_without_drawing() {
         assert_eq!(c.players[owner].hand.len(), 2);
         assert_eq!(c.players[owner].draw.len(), 3);
         assert!(c.players[other].hand.is_empty());
-        assert_eq!(c.run.rngs.combat_card_selection.counter - counter, 3);
+        // PowerCell.cs:23 (0.113.0): non-Innate and Innate groups shuffle separately,
+        // one UnstableShuffle parent draw each (the empty Innate group included).
+        assert_eq!(c.run.rngs.combat_card_selection.counter - counter, 2);
         for &k in &c.players[owner].hand {
             assert!(!c.cards[k as usize].x_cost);
             assert_eq!(c.cards[k as usize].local_energy_cost(), 0);

@@ -1,0 +1,54 @@
+{
+  "from_capture": "0861BFA1DF347538D932F22D580E75420F08082792EB914E53B4882764ACDBE9",
+  "to_capture": "A6CC282C52B96AD2E01D5692B1144B33AA8E3BA4E969582F648ECB13B2F751D7",
+  "renames": [
+    {
+      "registry": "VarKey",
+      "from": "Hits",
+      "to": "HitCount"
+    },
+    {
+      "registry": "Hook",
+      "from": "AfterTransformedFrom",
+      "to": "AfterThisWasTransformedIntoInternal"
+    },
+    {
+      "registry": "Hook",
+      "from": "IsAllowed",
+      "to": "IsAllowedInternal"
+    },
+    {
+      "registry": "EventOptionId",
+      "from": "FakeMerchantNFakeMerchantHideScreen",
+      "to": "FakeMerchantNFakeMerchantOnProceedButtonReleased"
+    },
+    {
+      "registry": "PowerId",
+      "from": "Ambergris",
+      "to": "ExtraTurn"
+    },
+    {
+      "registry": "Command",
+      "from": "PowerCmd.Apply<AmbergrisPower>",
+      "to": "PowerCmd.Apply<ExtraTurnPower>"
+    }
+  ],
+  "dropped": [
+    {
+      "registry": "Hook",
+      "name": "IsHealthBarVisible"
+    },
+    {
+      "registry": "Command",
+      "name": "CardCmd.ApplySingleTurnRetain"
+    },
+    {
+      "registry": "Command",
+      "name": "CardSelectCmd.PushSelector"
+    },
+    {
+      "registry": "Read",
+      "name": "Creature.GetPowerAmount()<StrengthPower>"
+    }
+  ]
+}

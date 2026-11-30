@@ -48,6 +48,7 @@ impl MpRun {
             rngs.rewards = stream(seat_seed, "rewards");
             rngs.shops = stream(seat_seed, "shops");
             rngs.transformations = stream(seat_seed, "transformations");
+            rngs.non_combat_generation = stream(seat_seed, "non_combat_generation");
         }
         for (seat, rng) in self.neow_rngs.iter_mut().enumerate() {
             *rng = stream(seed.wrapping_add(seat as u64), "neow");

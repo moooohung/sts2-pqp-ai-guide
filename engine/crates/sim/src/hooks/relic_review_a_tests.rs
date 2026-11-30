@@ -43,7 +43,10 @@ fn reviewer_sozu_stops_frond_after_one_factory_attempt_for_every_owner() {
         c.run.potions = vec![None; 3];
         for seat in 0..4 {
             c.players[seat].character = Some(Character::Ironclad);
-            if seat > 0 { c.players[seat].potions = Some(vec![None; 3]); }
+            if seat > 0 {
+                c.players[seat].potions = Some(vec![None; 3]);
+                c.players[seat].non_combat_generation_rng = Some(crate::rng::Rng::new(1));
+            }
         }
         for id in [RelicId::DelicateFrond, RelicId::Sozu] {
             let mut r = Relic::new(id); r.owner = owner; c.run.relics.push(r);
@@ -52,7 +55,9 @@ fn reviewer_sozu_stops_frond_after_one_factory_attempt_for_every_owner() {
         // callbacks remain fail-closed, but TryToProcure's owner veto is ported.
         c.relic_event(0, Hook::BeforeCombatStart, Ev::None);
         assert!(c.relic_owner_potions(owner).unwrap().iter().all(Option::is_none));
-        // Independent factory invariant: one rarity roll and one selection roll.
+        // Independent factory invariant: one rarity roll and one selection roll,
+        // on the owner's NonCombatGeneration (DelicateFrond.cs:14, 0.113.0).
+        let potion = c.run.rngs.combat_potion_generation.counter;
         let mut expected = crate::rng::Rng::new(1);
         expected.next_float(1.0);
         let pool = crate::run::potion_pools::cards(Character::Ironclad).unwrap();
@@ -61,7 +66,8 @@ fn reviewer_sozu_stops_frond_after_one_factory_attempt_for_every_owner() {
         let rarity = if roll <= 0.1 { PotionRarity::Rare }
             else if roll <= 0.35 { PotionRarity::Uncommon } else { PotionRarity::Common };
         expected.choice_index(pool.iter().filter(|id| POTION_INFO[id.index()].rarity == rarity).count());
-        assert_eq!(c.run.rngs.combat_potion_generation.counter, expected.counter);
+        assert_eq!(c.non_combat_generation_rng(owner).unwrap().counter, expected.counter);
+        assert_eq!(c.run.rngs.combat_potion_generation.counter, potion);
         assert!(c.fault.is_none(), "{:?}", c.fault);
     }
 }

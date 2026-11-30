@@ -56,6 +56,27 @@ fn hellraiser_pillage_finishes_against_hardened_shell_with_each_owners_original_
 }
 
 #[test]
+fn slither_skips_its_cost_roll_for_a_strike_hellraiser_already_played() {
+    // Slither.cs AfterCardDrawn returns unless the card is still in hand; HellraiserPower's
+    // AfterCardDrawnEarly auto-plays a drawn Strike first (gate seed 33380800853288).
+    for hellraiser in [false,true] {
+        let mut run=RunManager::new(1,RunOptions::default()).run_ctx().clone();
+        run.deck.clear();run.relics.clear();
+        let mut c=Combat::new(run,1);
+        c.setup_encounter("SLUDGE_SPINNER_WEAK",&mut Rng::new(1));
+        c.start_combat();
+        if hellraiser {c.apply_power_to(0,PowerId::Hellraiser,1,Some(0));}
+        let strike=c.new_card(0,CardId::StrikeIronclad,false).unwrap();
+        assert!(c.cards[strike as usize].apply_static_enchantment("Slither",1));
+        c.players[0].draw.push(strike);
+        let before=c.run.rngs.combat_energy_costs.counter;
+        c.draw_cards(0,1,false);
+        assert_eq!(c.fault,None);
+        assert_eq!(c.run.rngs.combat_energy_costs.counter-before,u64::from(!hellraiser),"hellraiser {hellraiser}");
+    }
+}
+
+#[test]
 fn prepared_awaits_shuffle_choice_then_discards_its_original_draw_count() {
     for scheduling in [ChoiceScheduling::Sequential,ChoiceScheduling::Live] {
     for owner in 0..4 {for upgraded in [false,true] {

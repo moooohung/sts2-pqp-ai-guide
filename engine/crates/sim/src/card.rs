@@ -24,6 +24,34 @@ pub enum CardAffliction {
     Tainted,
 }
 
+impl CardAffliction {
+    /// ModelId.Entry of the Affliction model (PascalCase class name, slugified).
+    pub fn model_name(self) -> &'static str {
+        match self {
+            Self::Bound => "Bound", Self::Smog => "Smog", Self::Entangled => "Entangled",
+            Self::Galvanized => "Galvanized", Self::Hexed => "Hexed", Self::Ringing => "Ringing",
+            Self::Tainted => "Tainted",
+        }
+    }
+}
+
+/// ModelId.Compare (0.113.0): null first, then ordinal Entry. `a`/`b` are model class
+/// names; the Entry is their SCREAMING_SNAKE slug (`TezcatarasEmber` -> `TEZCATARAS_EMBER`).
+fn model_id_cmp(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
+    fn slug(name: &str) -> impl Iterator<Item = char> + '_ {
+        name.chars().enumerate().flat_map(|(i, c)| {
+            let sep = (i > 0 && c.is_ascii_uppercase()).then_some('_');
+            sep.into_iter().chain(std::iter::once(c.to_ascii_uppercase()))
+        })
+    }
+    match (a, b) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (Some(a), Some(b)) => slug(a).cmp(slug(b)),
+    }
+}
+
 /// Effect vars per card: the r7 maximum is 12 (MAD_SCIENCE); build.rs asserts the table fits.
 pub const MAX_CARD_VARS: usize = 12;
 
@@ -91,6 +119,7 @@ pub const fn wired_card_hooks(id: CardId) -> u32 {
         CardId::RocketPunch => 1 << CardHook::AfterCardGeneratedForCombatHooks as u32,
         // c3: cards/regent.py
         CardId::KinglyKick | CardId::KinglyPunch => 1 << CardHook::AfterCardDrawnHooks as u32,
+        // Bombardment.cs:44-51: AfterAutoPrePlayPhaseEnteredEarly listener.
         CardId::Bombardment => 1 << CardHook::BeforeHandDrawHooks as u32,
         CardId::MakeItSo => 1 << CardHook::LateEffects as u32,
         CardId::SovereignBlade => 1 << CardHook::TargetTypeHooks as u32,
@@ -140,6 +169,8 @@ pub struct CombatVars {
     pub stars_spent_for_play: Option<i32>,
     pub is_clone: bool,
     pub is_dupe: bool,
+    /// CardModel.DupeOf: the combat card a dupe was created from (CreateDupe).
+    pub dupe_of: Option<KRef>,
     pub sly_this_turn: bool,
     pub return_before_hand_draw_round: Option<i32>,
     pub enchant_momentum_bonus: i32,
@@ -151,8 +182,16 @@ pub struct CombatVars {
     pub affliction_amount: i32,
     /// Hex tracks whether it introduced Ethereal so removal does not erase a card's native keyword.
     pub affliction_added_ethereal: bool,
-    /// Dampen tracks the exact combat card instances it temporarily downgraded.
-    pub dampened: bool,
+    /// The DampenPower instance that temporarily downgraded this card. Each player's Dampen
+    /// restores only its own downgradedCardsToOldUpgradeLevels, whoever owns the card later.
+    pub dampened_by: Option<crate::creature::PRef>,
+    /// Upgrade levels past the first that Dampen removed (DampenPower's old CurrentUpgradeLevel - 1).
+    pub dampened_repeat_upgrades: i32,
+    /// TheShot's private exhausted-card counter (Models/Cards/TheShot.cs), cloned by value.
+    pub fool_cards_exhausted: i32,
+    /// MourningBlow's replacement, created during its last OnPlay and consumed after
+    /// the result-pile move (CardModel.TransformIntoAfterPlay).
+    pub fool_transform_after_play: Option<KRef>,
 }
 
 impl core::fmt::Debug for CombatVars {
@@ -177,12 +216,24 @@ impl core::fmt::Debug for CombatVars {
             .field("affliction",&self.affliction)
             .field("affliction_amount",&self.affliction_amount)
             .field("affliction_added_ethereal",&self.affliction_added_ethereal)
-            .field("dampened",&self.dampened);
+            .field("dampened",&self.dampened_by.is_some());
         if self.frantic_escape_cost_increase != 0 {
             d.field("frantic_escape_cost_increase",&self.frantic_escape_cost_increase);
         }
         if self.genetic_algorithm_growth != 0 {
             d.field("genetic_algorithm_growth",&self.genetic_algorithm_growth);
+        }
+        if self.dupe_of.is_some() {
+            d.field("dupe_of",&self.dupe_of);
+        }
+        if self.dampened_repeat_upgrades != 0 {
+            d.field("dampened_repeat_upgrades",&self.dampened_repeat_upgrades);
+        }
+        if self.fool_cards_exhausted != 0 {
+            d.field("fool_cards_exhausted",&self.fool_cards_exhausted);
+        }
+        if self.fool_transform_after_play.is_some() {
+            d.field("fool_transform_after_play",&self.fool_transform_after_play);
         }
         d.finish()
     }
@@ -204,6 +255,9 @@ struct EnergyCostModifier {
 pub struct Card {
     pub id: CardId,
     pub upgraded: bool,
+    /// Upgrades past the first (CardModel.CurrentUpgradeLevel - 1) for cards
+    /// whose MaxUpgradeLevel exceeds one; always 0 for ordinary cards.
+    pub repeat_upgrades: i32,
     pub cost: i32,
     pub original_cost: i32,
     /// C# CardEnergyCost._localModifiers, in application order. `cost` caches the local result
@@ -216,8 +270,10 @@ pub struct Card {
     pub block: Option<i32>,
     /// `KW_*` bits.
     pub keywords: u16,
+    pub(crate) keywords_added_from_outside: u16,
+    pub(crate) keywords_removed_from_outside: u16,
     /// Bit i set = `CardTag::ALL[i]`; already merged with r7's reference canonical tags.
-    pub tags: u8,
+    pub tags: u16,
     pub gen_combat: bool,
     pub gen_modifiers: bool,
     /// Effect vars in r7 dict insertion order.
@@ -247,8 +303,9 @@ pub struct Card {
 }
 
 #[inline]
-pub fn tag_bits(tags: &[CardTag]) -> u8 {
-    tags.iter().fold(0u8, |acc, t| acc | (1 << t.index()))
+pub fn tag_bits(tags: &[CardTag]) -> u16 {
+    const { assert!(CardTag::COUNT <= u16::BITS as usize) };
+    tags.iter().fold(0u16, |acc, t| acc | (1 << t.index()))
 }
 
 impl Card {
@@ -270,6 +327,7 @@ impl Card {
         Some(Card {
             id,
             upgraded: info.upgraded,
+            repeat_upgrades: 0,
             cost: info.cost,
             original_cost: info.cost,
             cost_modifiers: Vec::new(),
@@ -279,6 +337,8 @@ impl Card {
             damage: info.damage,
             block: info.block,
             keywords: info.keywords,
+            keywords_added_from_outside: 0,
+            keywords_removed_from_outside: 0,
             tags: tag_bits(info.tags),
             gen_combat: info.gen_combat,
             gen_modifiers: info.gen_modifiers,
@@ -307,6 +367,65 @@ impl Card {
         enchant::apply_static_enchantment(self, name, amount)
     }
 
+    /// CardModel.MaxUpgradeLevel; DingyDagger.cs overrides it with 999999999.
+    pub fn max_upgrade_level(id: CardId) -> i32 {
+        if id == CardId::DingyDagger { 999_999_999 } else { 1 }
+    }
+
+    /// CardModel.CurrentUpgradeLevel.
+    pub fn current_upgrade_level(&self) -> i32 {
+        self.upgraded as i32 + self.repeat_upgrades
+    }
+
+    /// CardModel.CompareTo (0.113.0, CardModel.cs:2473-2525), given each card's
+    /// already resolved `EnergyCost.GetResolved()`. Ordinal ModelId entries, then
+    /// upgrade level, enchantment, affliction, resolved cost, base replays and the
+    /// shared DynamicVars in ordinal key order; VarKey is declared in that order
+    /// (build.rs collects the keys in a BTreeSet).
+    pub fn model_cmp(&self, other: &Card, cost: i32, other_cost: i32) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        let entry = |c: &Card| card_info(c.id, c.upgraded).or(card_info(c.id, !c.upgraded))
+            .map_or(c.id.name(), |info| info.entry);
+        let enchantment = |c: &Card| c.enchantments.first().map(|&(id, _)| id.name());
+        let order = entry(self).cmp(entry(other))
+            .then(self.current_upgrade_level().cmp(&other.current_upgrade_level()))
+            .then_with(|| model_id_cmp(enchantment(self), enchantment(other)))
+            .then_with(|| model_id_cmp(self.cv.affliction.map(CardAffliction::model_name),
+                other.cv.affliction.map(CardAffliction::model_name)))
+            .then(cost.cmp(&other_cost))
+            .then(self.replay.cmp(&other.replay));
+        if order != Ordering::Equal { return order; }
+        let mut vars: ArrayVec<_, MAX_CARD_VARS> = self.vars.iter().copied().collect();
+        vars.sort_unstable_by_key(|&(key, _)| key);
+        vars.iter().find_map(|&(key, value)| other.var(key).map(|v| value.cmp(&v)).filter(|o| o.is_ne()))
+            .unwrap_or(Ordering::Equal)
+    }
+
+    /// CardModel.IsUpgradable for combat selectors.
+    pub fn is_upgradable(&self) -> bool {
+        if self.upgraded {
+            self.current_upgrade_level() < Self::max_upgrade_level(self.id)
+        } else {
+            card_info(self.id, false).is_some_and(|info| info.upgradable)
+        }
+    }
+
+    /// CardModel.UpgradeInternal on an already-upgraded repeatable card:
+    /// CurrentUpgradeLevel increments before OnUpgrade runs.
+    pub(crate) fn repeat_upgrade(&mut self) -> bool {
+        if !self.upgraded || self.current_upgrade_level() >= Self::max_upgrade_level(self.id) {
+            return false;
+        }
+        self.repeat_upgrades += 1;
+        // DingyDagger.cs:78 OnUpgrade: Damage += 3 + CurrentUpgradeLevel.
+        let delta = crate::content::dingy_upgrade_delta(self.current_upgrade_level());
+        self.damage = Some(self.damage.unwrap_or(0) + delta);
+        if let Some(v) = self.vars.iter_mut().find(|(key, _)| *key == VarKey::Damage) {
+            v.1 += delta;
+        }
+        true
+    }
+
     /// `CardInstance.clone(new_id)`; `combat_vars` gains `_is_clone`.
     pub fn clone_with_id(&self, instance_id: u32) -> Card {
         let mut c = self.clone();
@@ -314,12 +433,29 @@ impl Card {
         c.cv.is_clone = true;
         // DampenPower re-upgrades only the card instances it downgraded (its
         // downgradedCardsToOldUpgradeLevels dictionary); a clone made later is not one of them.
-        c.cv.dampened = false;
+        c.cv.dampened_by = None;
+        c.cv.dampened_repeat_upgrades = 0;
         c.energy_spent = 0;
         c
     }
 
     #[inline] pub fn has_kw(&self, kw: u16) -> bool { self.keywords & kw != 0 }
+    pub fn add_keyword(&mut self, kw: u16) {
+        self.keywords |= kw;
+        self.keywords_added_from_outside |= kw;
+        self.keywords_removed_from_outside &= !kw;
+    }
+
+    pub fn remove_keyword(&mut self, kw: u16) {
+        self.keywords &= !kw;
+        self.keywords_removed_from_outside |= kw;
+        self.keywords_added_from_outside &= !kw;
+    }
+
+    pub fn restore_keywords_after_downgrade(&mut self, canonical: u16) {
+        self.keywords = (canonical | self.keywords_added_from_outside)
+            & !self.keywords_removed_from_outside;
+    }
     #[inline] pub fn exhausts(&self) -> bool { self.has_kw(KW_EXHAUST) }
     #[inline] pub fn is_unplayable(&self) -> bool { self.has_kw(KW_UNPLAYABLE) }
     #[inline] pub fn is_ethereal(&self) -> bool { self.has_kw(KW_ETHEREAL) }
@@ -333,6 +469,13 @@ impl Card {
     #[inline]
     pub fn var(&self, key: VarKey) -> Option<i32> {
         self.vars.iter().find(|(k, _)| *k == key).map(|&(_, v)| v)
+    }
+
+    pub(crate) fn my_shinies_hit_count(&self, gold: i32) -> i32 {
+        let divisor = self.var(VarKey::Gold).unwrap_or(25).max(1) as i64;
+        let base = self.var(VarKey::CalcBase).unwrap_or(1) as i64;
+        let extra = self.var(VarKey::CalcExtra).unwrap_or(1) as i64;
+        ((base * divisor + extra * i64::from(gold)) / divisor) as i32
     }
 
     /// C# CardEnergyCost.GetWithModifiers / LocalCostModifier.Modify. Clamp only after all

@@ -9,6 +9,24 @@ use crate::{relic::Relic, tables::{RelicId, RoomType}};
 enum AwardKind { OnlyOnePlayerVoted, FoughtOver, ConsolationPrize, Skipped }
 
 impl MpRun {
+    pub fn set_blitz_treasure(&mut self, enabled: bool) -> Result<(), &'static str> {
+        if self.phase != MpPhase::Neow { return Err("treasure mode must be set at run start"); }
+        self.blitz_treasure = enabled;
+        Ok(())
+    }
+
+    pub fn treasure_round(&self) -> usize { self.treasure_round }
+
+    /// RunManager.IsSingleplayerOrFakeMultiplayer, explicitly supplied by the
+    /// recording/transport. Real network runs never synthesize another seat's vote.
+    pub fn set_fake_multiplayer(&mut self, local_seat: usize) -> Result<(), &'static str> {
+        let player=self.roster.player(local_seat).ok_or("invalid fake multiplayer local seat")?;
+        if self.phase!=MpPhase::Neow {return Err("transport mode must be set at run start");}
+        self.local_net_id=player.net_id;
+        self.fake_multiplayer_local_seat=Some(local_seat);
+        Ok(())
+    }
+
     pub(super) fn enter_treasure(&mut self) -> Result<(), &'static str> {
         if self.roster.players().iter().flat_map(|p| &p.relics)
             .any(|r| r.id == RelicId::SilverCrucible) {
@@ -21,14 +39,29 @@ impl MpRun {
         self.treasure_relics.clear();
         self.treasure_votes.fill(None);
         self.treasure_opened.fill(false);
-        for _ in self.roster.players() {
+        self.treasure_round = 0;
+        self.buffered_treasure_votes.clear();
+        let rounds = if self.blitz_treasure { 2 } else { 1 };
+        for _ in 0..self.roster.players().len() * rounds {
             let roll = self.world.run.rngs.treasure_room.next_float(1.0) as f32;
             let rarity = if roll < 0.5 { 0 } else if roll < 0.83 { 1 } else { 2 };
             let id = self.world.pull_shared_relic_from_front(&self.roster, rarity);
             self.treasure_relics.push(id);
         }
+        self.vote_for_treasure_dummies();
         self.phase = MpPhase::Treasure;
         Ok(())
+    }
+
+    fn vote_for_treasure_dummies(&mut self) {
+        if self.treasure_relics.is_empty() { return; }
+        if let Some(local)=self.fake_multiplayer_local_seat {
+            for seat in 0..self.roster.players().len() {
+                if seat!=local {
+                    self.treasure_votes[seat]=Some(Some(self.world.run.rngs.treasure_room.choice_index(self.treasure_relics.len())));
+                }
+            }
+        }
     }
 
     /// OneOffSynchronizer.DoTreasureRoomRewards is an owner action independent
@@ -47,11 +80,11 @@ impl MpRun {
             self.world.map.point(crate::run::Coord::new(col, row)))
             .map(|point|point.spoils_quests.clone()).unwrap_or_default();
         let p = self.roster.player_mut(seat).unwrap();
-        let mut gold = p.rngs.rewards.next_int(42, 52) as f64;
-        if self.world.run.ascension >= 3 { gold *= 0.75; }
-        p.gain_gold(&self.world.run,gold as i32);
-        let completed:Vec<_>=p.deck.iter().filter(|c|c.id==crate::tables::CardId::SpoilsMap
-            &&quests.contains(&c.instance_id)).map(|c|c.instance_id).collect();
+        let rolled = p.rngs.rewards.next_int(42, 52) as i32;
+        let gold = super::super::treasure::poverty_gold(rolled, self.world.run.ascension);
+        p.gain_gold(&self.world.run,gold);
+        let completed:Vec<_>=p.deck.iter().filter(|c|!quests.is_empty() && c.id==crate::tables::CardId::SpoilsMap)
+            .map(|c|c.instance_id).collect();
         for instance in &completed {
             p.gain_gold(&self.world.run,600);
             p.retain_deck_cards(|c|c.instance_id!=*instance);
@@ -68,11 +101,43 @@ impl MpRun {
     pub fn vote_treasure(&mut self, net_id: u64, seat: usize, index: Option<usize>) -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::Treasure { return Err("not at treasure relic vote"); }
-        if index.is_some_and(|i| i >= self.treasure_relics.len()) { return Err("invalid treasure relic index"); }
+        self.vote_treasure_round(net_id, seat, index, self.treasure_round)
+    }
+
+    pub fn vote_treasure_round(&mut self, net_id: u64, seat: usize, index: Option<usize>, round: usize) -> Result<(), &'static str> {
+        self.roster.actor(net_id, seat)?;
         let mut next = self.clone();
-        next.treasure_votes[seat] = Some(index);
-        if next.treasure_votes.iter().all(Option::is_some) { next.award_treasure()?; }
+        next.apply_treasure_vote(seat, index, round)?;
         *self = next;
+        Ok(())
+    }
+
+    fn apply_treasure_vote(&mut self, seat: usize, index: Option<usize>, round: usize) -> Result<(), &'static str> {
+        if round < self.treasure_round { return Ok(()); }
+        if round > self.treasure_round {
+            self.buffered_treasure_votes.push((seat, index, round));
+            return Ok(());
+        }
+        if self.phase != MpPhase::Treasure { return Ok(()); }
+        if index.is_some_and(|i| i >= self.treasure_relics.len()) { return Err("invalid treasure relic index"); }
+        self.treasure_votes[seat] = Some(index);
+        if self.treasure_votes.iter().all(Option::is_some) {
+            self.award_treasure()?;
+            self.treasure_round += 1;
+            if !self.blitz_treasure || self.treasure_round == 2 {
+                self.finish_noncombat();
+            } else {
+                self.treasure_votes.fill(None);
+                self.vote_for_treasure_dummies();
+                let opened = self.treasure_round;
+                while let Some(i) = self.buffered_treasure_votes.iter().position(|vote| vote.2 == opened) {
+                    let (seat, index, round) = self.buffered_treasure_votes.remove(i);
+                    // TreasureRoomRelicSynchronizer.OnPicked (0.114.0) lets a replayed vote's fault escape.
+                    self.apply_treasure_vote(seat, index, round)?;
+                    if self.treasure_round != opened { break; }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -82,7 +147,7 @@ impl MpRun {
         for (index, &id) in self.treasure_relics.iter().enumerate() {
             let players: Vec<_> = self.treasure_votes.iter().enumerate().filter_map(|(seat, vote)|
                 (*vote == Some(Some(index))).then_some(seat)).collect();
-            if players.is_empty() { unused.push(id); continue; }
+            if players.is_empty() { unused.push((index, id)); continue; }
             let kind = if players.len() == 1 { AwardKind::OnlyOnePlayerVoted } else { AwardKind::FoughtOver };
             let mut alive = players.clone();
             while alive.len() > 1 {
@@ -95,21 +160,26 @@ impl MpRun {
                     alive.retain(|seat| moves.iter().any(|&(who, value)| &who == seat && value != losing));
                 }
             }
-            awards.push((kind, Some(alive[0]), id));
+            awards.push((kind, Some(alive[0]), index, id));
         }
         let unawarded: Vec<_> = (0..self.roster.players().len()).filter(|seat|
             self.treasure_votes[*seat] != Some(None)
-                && !awards.iter().any(|(_, owner, _)| *owner == Some(*seat))).collect();
-        // AbstractModel comparison for relics is ModelId order.
-        unused.sort_by_key(|id| id.name());
+                && !awards.iter().any(|(_, owner, _, _)| *owner == Some(*seat))).collect();
+        // The original shuffles stock indices, not relic model identities.
+        unused.sort_by_key(|(index, _)| *index);
         self.world.run.rngs.treasure_room.shuffle(&mut unused);
-        for (index, id) in unused.into_iter().enumerate() {
-            let owner = unawarded.get(index).copied();
+        for (order, (index, id)) in unused.into_iter().enumerate() {
+            let owner = unawarded.get(order).copied();
+            if owner.is_none() && self.blitz_treasure && self.treasure_round == 0 { continue; }
             let kind = if owner.is_some() { AwardKind::ConsolationPrize } else { AwardKind::Skipped };
-            awards.push((kind, owner, id));
+            awards.push((kind, owner, index, id));
         }
-        awards.sort_by_key(|(kind, _, _)| *kind);
-        for (_, owner, id) in awards {
+        for &(_, _, _, id) in &awards {
+            let index = self.treasure_relics.iter().position(|&relic| relic == id).unwrap();
+            self.treasure_relics.remove(index);
+        }
+        awards.sort_by_key(|(kind, _, _, _)| *kind);
+        for (_, owner, _, id) in awards {
             // TreasureRoomRelicSynchronizer.AwardRelics selects from the normal
             // Common/Uncommon/Rare grab bags. MpRoster::obtain_inventory_relic
             // covers every C# AfterObtained callback in those bags (Whetstone,
@@ -129,8 +199,6 @@ impl MpRun {
                 if Some(seat) != owner { self.world.move_player_relic_to_fallback(seat, id); }
             }
         }
-        self.treasure_relics.clear();
-        self.finish_noncombat();
         Ok(())
     }
 }
@@ -150,6 +218,48 @@ mod tests {
         run.treasure_relics = vec![RelicId::Vajra, RelicId::BagOfMarbles,
             RelicId::BagOfPreparation, RelicId::AmethystAubergine];
         run
+    }
+
+
+    #[test]
+    fn blitz_awards_twice_and_replays_only_votes_for_the_open_round() {
+        let specs: Vec<_> = (0..3).map(|i| PlayerSpec { net_id: 100 + i,
+            character: Character::Ironclad }).collect();
+        let mut run = MpRun::new("73001", &specs, 0).unwrap();
+        run.set_blitz_treasure(true).unwrap();
+        run.enter_treasure().unwrap();
+        let stock = run.treasure_relics.clone();
+        assert_eq!(stock.len(), 6);
+        for seat in 0..2 {
+            run.vote_treasure_round(100 + seat as u64, seat, Some(seat), 1).unwrap();
+            assert_eq!(run.roster.player(seat).unwrap().relics.len(), 1);
+        }
+        for seat in 0..3 {
+            run.vote_treasure_round(100 + seat as u64, seat, Some(seat), 0).unwrap();
+        }
+        assert_eq!(run.phase, MpPhase::Treasure);
+        assert_eq!(run.treasure_relics, stock[3..]);
+        run.vote_treasure_round(102, 2, Some(99), 0).unwrap();
+        assert_eq!(run.phase, MpPhase::Treasure);
+        run.vote_treasure_round(102, 2, Some(2), 1).unwrap();
+        assert_eq!(run.phase, MpPhase::Map);
+        for seat in 0..3 {
+            let relics = &run.roster.player(seat).unwrap().relics;
+            assert_eq!(relics.len(), 3);
+            assert_eq!((relics[1].id, relics[2].id), (stock[seat], stock[seat + 3]));
+        }
+    }
+
+    #[test]
+    fn faulted_buffered_vote_escapes_the_vote_that_opens_its_round() {
+        let specs: Vec<_> = (0..2).map(|i| PlayerSpec { net_id: 100 + i,
+            character: Character::Ironclad }).collect();
+        let mut run = MpRun::new("73001", &specs, 0).unwrap();
+        run.set_blitz_treasure(true).unwrap();
+        run.enter_treasure().unwrap();
+        run.vote_treasure_round(100, 0, Some(99), 1).unwrap();
+        run.vote_treasure_round(100, 0, Some(0), 0).unwrap();
+        assert_eq!(run.vote_treasure_round(101, 1, Some(1), 0), Err("invalid treasure relic index"));
     }
 
     #[test]
@@ -179,6 +289,28 @@ mod tests {
         assert!(run.vote_treasure(101, 1, Some(1)).is_err());
     }
 
+    /// TreasureRoomRelicSynchronizer.AwardRelics (0.113.0, lines 252-320): votes and
+    /// results carry the stock index, so two identical models (stackable fallback
+    /// Circlets) are awarded per index, and every awarded index leaves the stock.
+    #[test]
+    fn duplicate_model_stock_is_awarded_by_index_and_fully_removed() {
+        let mut run = chest();
+        run.treasure_relics = vec![RelicId::Circlet, RelicId::Vajra, RelicId::Circlet, RelicId::BagOfMarbles];
+        let before = run.world.run.rngs.treasure_room.counter;
+        run.vote_treasure(100, 0, Some(2)).unwrap();
+        run.vote_treasure(101, 1, Some(0)).unwrap();
+        run.vote_treasure(102, 2, Some(3)).unwrap();
+        run.vote_treasure(103, 3, None).unwrap();
+        let last = |seat: usize| run.roster.player(seat).unwrap().relics.last().unwrap().id;
+        assert_eq!((last(0), last(1), last(2)), (RelicId::Circlet, RelicId::Circlet, RelicId::BagOfMarbles));
+        assert_eq!(run.roster.player(3).unwrap().relics.len(), 1, "a skipper gets no consolation");
+        // No fight; the one unvoted index (Vajra) is StableShuffled (one parent draw) and skipped.
+        assert_eq!(run.world.run.rngs.treasure_room.counter, before + 1);
+        assert!(run.treasure_relics.is_empty());
+        for seat in 0..4 { assert!(run.world.player_fallbacks[seat].contains(&RelicId::Vajra)); }
+        assert_eq!(run.phase, MpPhase::Map);
+    }
+
     #[test]
     fn contested_relics_use_seeded_fights_and_skippers_receive_no_consolation() {
         let mut run = chest();
@@ -204,6 +336,27 @@ mod tests {
         assert_eq!(run.roster.player(3).unwrap().deck.iter().filter(|c| c.upgraded).count(), before_upgraded + 2);
         assert!(!run.world.player_bags[3].iter().flatten().any(|other| *other == RelicId::Whetstone));
         assert_eq!(run.phase, MpPhase::Map);
+    }
+
+    #[test]
+    fn another_owners_spoils_marker_activates_openers_later_copy() {
+        let mut run = chest();
+        let marker = run.roster.next_card_id + 1;
+        let later = marker + 1;
+        for (seat, iid) in [(0, marker), (2, later)] {
+            let mut card = crate::card::Card::from_factory(crate::tables::CardId::SpoilsMap, false, iid).unwrap();
+            card.owner = seat as u8;
+            run.roster.player_mut(seat).unwrap().deck.push(card);
+        }
+        run.roster.next_card_id = later;
+        let (col, row) = run.world.run.coord.unwrap();
+        run.world.map.points.iter_mut().find(|p| p.coord == crate::run::Coord::new(col, row))
+            .unwrap().spoils_quests.push(marker);
+        let gold = run.roster.player(2).unwrap().gold;
+        run.open_treasure(102, 2).unwrap();
+        let opener = run.roster.player(2).unwrap();
+        assert!((642..=652).contains(&(opener.gold - gold)));
+        assert!(opener.deck.iter().all(|c| c.instance_id != later));
     }
 
     #[test]

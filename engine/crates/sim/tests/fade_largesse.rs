@@ -39,8 +39,10 @@ fn fade_buffs_each_target_stacks_and_expires_without_touching_other_dexterity() 
 #[test]
 fn largesse_uses_multiplayer_colorless_order_and_target_ownership() {
     let pool = sts2_sim::cardgen::character_pool(sts2_sim::character::CardPool::Colorless, true, None, None).unwrap();
-    // C# ColorlessCardPool: 65 canonical entries, three forbid combat generation.
-    assert_eq!(pool.len(), 62);
+    // C# ColorlessCardPool (0.113.0): 66 canonical entries incl. My Shinies, three
+    // forbid combat generation.
+    assert_eq!(pool.len(), 63);
+    assert!(pool.contains(&CardId::MyShinies));
     assert!(pool.contains(&CardId::CoordinateCard));
     assert!(!pool.contains(&CardId::Alchemize));
     assert!(!pool.contains(&CardId::HandOfGreed));
@@ -55,8 +57,9 @@ fn largesse_uses_multiplayer_colorless_order_and_target_ownership() {
         assert!(c.players[1 - target].hand.is_empty());
         let generated = c.players[target].hand[0];
         assert_eq!(c.cards[generated as usize].owner, target);
-        // C# TakeRandom shuffles the filtered 62-card list (61 RNG calls).
-        assert_eq!(c.run.rngs.combat_card_generation.counter - before, 61);
+        // C# TakeRandom UnstableShuffles the filtered list: one parent draw seeds the
+        // child Rng (ListExtensions.cs:47, 0.113.0).
+        assert_eq!(c.run.rngs.combat_card_generation.counter - before, 1);
         assert!(c.fault.is_none(), "{:?}", c.fault);
     }
 }
@@ -71,6 +74,6 @@ fn jack_of_all_trades_filters_itself_from_multiplayer_pool_before_shuffling() {
     assert!(c.players[0].hand.is_empty());
     assert!(c.players[1].hand.iter().all(|&q| c.cards[q as usize].id != CardId::JackOfAllTrades));
     assert_ne!(c.cards[c.players[1].hand[0] as usize].id, c.cards[c.players[1].hand[1] as usize].id);
-    assert_eq!(c.run.rngs.combat_card_generation.counter - before, 60);
+    assert_eq!(c.run.rngs.combat_card_generation.counter - before, 1);
     assert!(c.fault.is_none(), "{:?}", c.fault);
 }

@@ -13,7 +13,7 @@ use arrayvec::ArrayVec;
 /// Most players the game allows in one run.
 pub const MAX_PLAYERS: usize = 4;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct PlayerCombatState {
     /// The player's creature id (equal to its index in `Players`).
     pub creature: CId,
@@ -36,6 +36,8 @@ pub struct PlayerCombatState {
     pub persistent_deck: Vec<Card>,
     /// Additional owners' persistent PlayerRng.Rewards; absent recordings fail closed.
     pub rewards_rng: Option<crate::rng::Rng>,
+    /// Additional owners' PlayerRng.NonCombatGeneration; absent recordings fail closed.
+    pub non_combat_generation_rng: Option<crate::rng::Rng>,
     /// Original deck cards held by Swipe instances, indexed by their per-instance vars[0].
     pub stolen_deck_cards: Vec<Option<Card>>,
     /// Additional seats' persistent gold. None means the caller did not supply it;
@@ -53,6 +55,9 @@ pub struct PlayerCombatState {
     pub orbs: crate::orbs::OrbQueue,
     /// Draw-pile positions players watched being set; read only by search determinization.
     pub draw_known: DrawKnowledge,
+    /// The Fool's arrows, Impaled membership and melody history, owned by this player
+    /// (PlayerCombatState._arrows; recreated per combat by ResetCombatState).
+    pub fool: crate::fool::FoolState,
 }
 
 /// Draw-pile positions known from watched CardPilePosition.Top/Bottom adds (C# Headbutt,
@@ -107,6 +112,7 @@ impl PlayerCombatState {
             starting_deck: Vec::with_capacity(deck_len),
             persistent_deck: Vec::new(),
             rewards_rng: None,
+            non_combat_generation_rng: None,
             stolen_deck_cards: Vec::new(),
             gold: None,
             potions: None,
@@ -117,6 +123,7 @@ impl PlayerCombatState {
             character_pool: None,
             orbs: Default::default(),
             draw_known: DrawKnowledge::default(),
+            fool: crate::fool::FoolState::new(creature, 0),
         }
     }
 }

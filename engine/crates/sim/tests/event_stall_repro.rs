@@ -42,7 +42,9 @@ impl Recorded {
 
 fn reproduce(seed: u64, event: &str, trace: &[Recorded]) -> RunManager {
     // RunManager::new constructs Ironclad; do not infer character from card colors.
-    let mut run = RunManager::new(seed, RunOptions::default());
+    // The traces were captured on the legacy reward flow (gold auto-claimed,
+    // card modal auto-opened).
+    let mut run = RunManager::new(seed, RunOptions { legacy_reward_modals: true, ..RunOptions::default() });
     for (decision, recorded) in trace.iter().enumerate() {
         let actions = run.available_actions();
         let matches: Vec<_> = actions.iter().filter(|a| recorded.matches(a)).collect();
@@ -70,8 +72,68 @@ fn reproduce(seed: u64, event: &str, trace: &[Recorded]) -> RunManager {
     run
 }
 
+// Both traces are action bindings recorded on the v0.111 simulator (main
+// 238f8d2): 0.113.0 Neow offers and every UnstableShuffle differ, so the
+// recorded bindings no longer describe this seed's run. They pinned a simulator
+// liveness bug, not original behaviour; event-mask liveness is the
+// r8_quarantine census's job.
+#[test]
+#[ignore = "v0.111 simulator trace: the 0.113.0 run of this seed diverges from it; liveness via r8_quarantine"]
+fn seed_4100005_event_mask_is_nonempty() {
+    // At decision 23, just after entering LUMINOUS_CHOIR:
+    // EventState { options: [], ints: [0; 8], flags: 0, cards: [], relics: [] };
+    // pending_run_choice=None. Event RNG base_seed=seed=7871534871067929628,
+    // counter=inner.counter=0, inner.s=[
+    // 8192796350533580931, 10639374645249810122,
+    // 16237274131550750180, 13460440888579673624].
+    // unported="EVENT:LUMINOUS_CHOIR r7 act2.py:705-773 random relic/remove reward flow".
+    // C# Models/Events/LuminousChoir.cs::GenerateInitialOptions should offer
+    // ReachIntoTheFlesh (remove 2 cards, add SporeMind) or OfferTribute (gold/relic).
+    // No choice has been made in this event; no card/reward selector is pending.
+    let mut run = reproduce(4100005, "LUMINOUS_CHOIR", &[
+        Event("cursed"),
+        Indexed(PickCard, 0, Some(PrimalForce)),
+        MoveTo(3, 1),
+        Play(4, StrikeIronclad, Some(0)),
+        Plain(EndTurn),
+        Plain(EndTurn),
+        Play(0, PrimalForce, None),
+        Play(1, DefendIronclad, None),
+        Play(0, DefendIronclad, None),
+        Play(1, DefendIronclad, None),
+        Plain(EndTurn),
+        Play(0, StrikeIronclad, Some(0)),
+        Play(0, StrikeIronclad, Some(0)),
+        Play(1, StrikeIronclad, Some(0)),
+        Plain(EndTurn),
+        Play(4, PrimalForce, None),
+        Play(0, GiantRock, Some(0)),
+        Play(0, GiantRock, Some(0)),
+        Plain(Skip),
+        Plain(SkipRewards),
+        MoveTo(3, 2),
+        Event("trudge_on"),
+        MoveTo(3, 3),
+    ]);
+    let deck = run.run_ctx().deck.len();
+    let reach = *run.available_actions().iter()
+        .find(|a| a.kind == EventChoice && a.option_id == Some("reach")).unwrap();
+    run.take_action(reach).unwrap();
+    let choices: Vec<_> = run.available_actions().into_iter().filter(|a| a.kind == Choose).collect();
+    assert!(choices.len() >= 2);
+    assert!(choices.iter().all(|a| a.card_id != Some(AscendersBane)));
+    run.take_action(choices[0]).unwrap();
+    run.take_action(choices[1]).unwrap();
+    assert_eq!(run.run_ctx().deck.len(), deck);
+    let confirm = *run.available_actions().iter().find(|a| a.kind == ConfirmChoice).unwrap();
+    run.take_action(confirm).unwrap();
+    assert_eq!(run.run_ctx().deck.len(), deck - 1);
+    assert!(run.run_ctx().deck.iter().any(|c| c.id.name() == "SPORE_MIND"));
+    assert_eq!(run.phase(), RunPhase::MapChoice);
+}
 
 #[test]
+#[ignore = "v0.111 simulator trace: the 0.113.0 run of this seed diverges from it; liveness via r8_quarantine"]
 fn seed_4100009_event_mask_is_nonempty() {
     // At decision 48, just after entering BRAIN_LEECH:
     // EventState { options: [], ints: [0; 8], flags: 0, cards: [], relics: [] };

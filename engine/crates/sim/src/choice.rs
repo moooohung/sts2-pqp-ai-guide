@@ -48,6 +48,9 @@ pub(crate) struct DeferredSetupChoice {
     pub choice: PendingChoice,
     pub options: Vec<KRef>,
     pub draw: Option<(i32, bool, Option<usize>)>,
+    /// FromCombatPile without a filter reads the whole draw pile only once the
+    /// queued hook action starts, not when the choice was signalled.
+    pub read_draw_pile_at_start: bool,
 }
 
 /// One suspended live hook action. Other seats may choose without overwriting
@@ -59,6 +62,7 @@ pub(crate) struct LiveChoiceFrame {
     orb_spans: Vec<u64>,
     options: Vec<KRef>,
     selected: Vec<u16>,
+    free_slots: Vec<u16>,
     walk: Option<crate::hooks::TurnStartWalk>,
     turn_end: Option<crate::hooks::TurnEndWalk>,
     setup: Option<(CId, crate::combat::TurnStage)>,
@@ -66,11 +70,15 @@ pub(crate) struct LiveChoiceFrame {
     play: Vec<crate::combat::PendingPlay>,
     autoplay: Vec<(usize, crate::autoplay::AutoplayWork)>,
     draws: Vec<(usize, CId, i32, bool, Option<usize>)>,
+    draw_effects: Vec<(usize, CId, CId, fn(&mut Combat, CId, CId))>,
     drawn_hooks: Vec<(usize,KRef,bool)>,
     exhaust_walks: Vec<(usize, crate::hooks::ExhaustWalk)>,
     damage_walks: Vec<(usize, crate::hooks::DamageReceivedWalk)>,
     puzzle_draws: Vec<(usize, CId, i32)>,
     monster_attacks: Vec<(usize, crate::damage::MonsterAttackWalk)>,
+    /// The action's own AttackCommands (Osty's included): another seat's attack must
+    /// neither join nor finish them while this action is parked.
+    attack_stack: Vec<crate::combat::AttackCtx>,
     shuffle_relics: Option<CId>,
     potion_after: Option<(usize, CId, PotionId, Option<CId>)>,
 }
@@ -108,8 +116,76 @@ mod parked_work_tests {
             assert!(c.activate_choice_for_player(1));
             assert_eq!(c.choice_options,vec![a,cc]);
             assert_eq!(c.choice_selected,vec![1,0]);
-            assert_eq!(c.selected_cards(PileKind::Hand),vec![cc,a]);
+            assert_eq!(c.selected_cards(),vec![cc,a]);
         }
+    }
+
+    #[test]
+    fn foregone_conclusion_adds_draw_pile_picks_to_hand_in_click_order(){
+        // Seed 37442796128904: picking Monologue, then a Defend, puts Monologue first in hand.
+        let run=RunManager::new(1,RunOptions::default()).run_ctx().clone();
+        let mut c=Combat::new(run,1);
+        c.players[0].hand.clear();c.players[0].draw.clear();
+        let mut cards=Vec::new();
+        for id in [CardId::DefendRegent,CardId::DefendRegent,CardId::MonologueCard]{
+            cards.push(c.new_card(0,id,false).unwrap());
+        }
+        c.players[0].draw.extend(cards.iter().copied());
+        let resolver=Resolver{src:ChoiceSrc::Card(CardId::ForegoneConclusion),k:0,target:Some(0),step:1,arg:0};
+        c.request_multi_card_choice(&cards,PileKind::Draw,resolver,2,Some(2),false);
+        assert!(c.resolve_pending_choice(Some(2)));
+        assert!(c.resolve_pending_choice(Some(0)));
+        assert!(c.resolve_pending_choice(None));
+        assert_eq!(c.players[0].hand.as_slice(),&[cards[2],cards[0]]);
+    }
+
+    #[test]
+    fn foregone_conclusion_over_a_small_draw_pile_adds_it_in_pile_order(){
+        // Gate seed 39792215463293: two cards drawn for two picks skip the selector, so Strike
+        // (first in the pile) is not reordered behind the rarity-sorted Defend.
+        let run=RunManager::new(1,RunOptions::default()).run_ctx().clone();
+        let mut c=Combat::new(run,1);
+        c.players[0].hand.clear();c.players[0].draw.clear();
+        let strike=c.new_card(0,CardId::StrikeRegent,false).unwrap();
+        let defend=c.new_card(0,CardId::DefendRegent,false).unwrap();
+        c.players[0].draw.extend([strike,defend]);
+        let sorted=crate::content::draw_selector_order_pub(&c,0);
+        assert_eq!(sorted,vec![defend,strike]);
+        let resolver=Resolver{src:ChoiceSrc::Card(CardId::ForegoneConclusion),k:0,target:Some(0),step:1,arg:0};
+        c.request_multi_card_choice(&sorted,PileKind::Draw,resolver,2,Some(2),false);
+        assert!(c.pending_choice.is_none());
+        assert_eq!(c.players[0].hand.as_slice(),&[strike,defend]);
+    }
+
+    #[test]
+    fn pile_pick_after_a_deselect_refills_the_freed_hash_set_slot(){
+        // NCombatPileCardSelectScreen's HashSet: pick A, B, C; unpick A, then B; pick D, then E.
+        // D refills B's slot and E A's slot, so the screen returns E, D, C.
+        let run=RunManager::new(1,RunOptions::default()).run_ctx().clone();
+        let mut c=Combat::new(run,1);
+        c.players[0].hand.clear();c.players[0].draw.clear();
+        let mut cards=Vec::new();
+        for _ in 0..5{cards.push(c.new_card(0,CardId::DefendRegent,false).unwrap());}
+        c.players[0].draw.extend(cards.iter().copied());
+        let resolver=Resolver{src:ChoiceSrc::Card(CardId::ForegoneConclusion),k:0,target:Some(0),step:1,arg:0};
+        c.request_multi_card_choice(&cards,PileKind::Draw,resolver,3,Some(3),false);
+        for i in [0,1,2,0,1,3,4]{assert!(c.resolve_pending_choice(Some(i)));}
+        assert!(c.resolve_pending_choice(None));
+        assert_eq!(c.players[0].hand.as_slice(),&[cards[4],cards[3],cards[2]]);
+    }
+
+    #[test]
+    fn hand_pick_after_a_deselect_appends_like_a_list(){
+        let run=RunManager::new(1,RunOptions::default()).run_ctx().clone();
+        let mut c=Combat::new(run,1);
+        c.players[0].hand.clear();
+        let mut cards=Vec::new();
+        for _ in 0..3{cards.push(c.new_card(0,CardId::DefendRegent,false).unwrap());}
+        c.players[0].hand.extend(cards.iter().copied());
+        let resolver=Resolver{src:ChoiceSrc::Card(CardId::Brand),k:0,target:None,step:0,arg:0};
+        c.request_multi_card_choice(&cards,PileKind::Hand,resolver,2,Some(2),false);
+        for i in [0,1,0,2]{assert!(c.resolve_pending_choice(Some(i)));}
+        assert_eq!(c.selected_cards(),vec![cards[1],cards[2]]);
     }
 
     #[test]
@@ -147,10 +223,10 @@ mod parked_work_tests {
     }
 
     #[test]
-    fn seed_202611030989_lethal_brand_keeps_its_dead_owners_awaited_choice_resolvable(){
-        // NativeObs scenario 989, generation 213: dead seat 1 still awaits
-        // Brand's mandatory hand exhaust. HandlePlayerDeath defers pile removal
-        // until EndCardOrPotionEffect; hook deactivation is not choice cancellation.
+    fn seed_202611030989_lethal_brand_selects_nothing_for_its_dead_owner(){
+        // Brand.cs:41-45 (0.113.0): the lethal HP loss precedes CardSelectCmd.FromHand,
+        // which now returns no card for a dead player (CardSelectCmd.cs:656), so nothing
+        // is exhausted. HandlePlayerDeath's deferred pile removal still empties the piles.
         let run=RunManager::new(202611030989,RunOptions::default()).run_ctx().clone();
         let mut c=Combat::new(run,202611030989);
         for _ in 1..4{c.add_player(50,50,3,0,&[]);}
@@ -162,13 +238,10 @@ mod parked_work_tests {
         c.players[1].hand.push(brand);c.players[1].hand.push(strike);c.players[1].hand.push(defend);c.cr_mut(1).hp=1;
         assert!(c.play_card(1,0,None));
         assert_eq!(c.cr(1).hp,0);assert!(!c.players[1].hooks_active);
-        assert!(c.pending_choice_for_player(1).is_some());
-        c.park_live_choice();c.restore_first_live_choice();
-        assert!(c.pending_choice_for_player(1).is_some());
-        assert!(c.resolve_pending_choice_for_player(1,Some(0)));
         assert!(c.pending_choice_for_player(1).is_none());
+        assert!(c.players[1].exhaust.is_empty());
         assert!(c.players[1].hand.is_empty());assert!(c.players[1].play.is_empty());
-        assert!(!c.is_over);
+        assert!(!c.is_over);assert!(c.fault.is_none());
     }
 
     #[test]
@@ -388,17 +461,20 @@ impl Combat {
                 orb_spans: std::mem::take(&mut self.pending_choice_orb_spans),
                 options: std::mem::take(&mut self.choice_options),
                 selected: std::mem::take(&mut self.choice_selected),
+                free_slots: std::mem::take(&mut self.choice_free_slots),
                 walk: self.pending_player_turn_hooks.take(),
                 turn_end: self.pending_turn_end_hooks.take(),
                 setup: self.pending_live_setup.take(), stage: self.pending_turn_setup.take(),
                 play: std::mem::take(&mut self.pending_play),
                 autoplay: std::mem::take(&mut self.autoplay_snapshots),
                 draws: std::mem::take(&mut self.pending_draws),
+                draw_effects: std::mem::take(&mut self.pending_draw_effects),
                 drawn_hooks: std::mem::take(&mut self.pending_drawn_hooks),
                 exhaust_walks: std::mem::take(&mut self.pending_exhaust_walks),
                 damage_walks: std::mem::take(&mut self.pending_damage_walks),
                 puzzle_draws: std::mem::take(&mut self.pending_puzzle_draws),
                 monster_attacks: std::mem::take(&mut self.pending_monster_attacks),
+                attack_stack: std::mem::take(&mut self.attack_stack),
                 shuffle_relics: std::mem::take(&mut self.pending_shuffle_relics),
                 potion_after: self.pending_potion_after.take(),
         }
@@ -410,6 +486,7 @@ impl Combat {
         self.pending_choice_orb_spans = frame.orb_spans;
         self.choice_options = frame.options;
         self.choice_selected = frame.selected;
+        self.choice_free_slots = frame.free_slots;
         self.pending_player_turn_hooks = frame.walk;
         self.pending_turn_end_hooks = frame.turn_end;
         self.pending_live_setup = frame.setup;
@@ -417,11 +494,13 @@ impl Combat {
         self.pending_play = frame.play;
         self.autoplay_snapshots = frame.autoplay;
         self.pending_draws = frame.draws;
+        self.pending_draw_effects = frame.draw_effects;
         self.pending_drawn_hooks = frame.drawn_hooks;
         self.pending_exhaust_walks = frame.exhaust_walks;
         self.pending_damage_walks = frame.damage_walks;
         self.pending_puzzle_draws = frame.puzzle_draws;
         self.pending_monster_attacks = frame.monster_attacks;
+        self.attack_stack = frame.attack_stack;
         self.pending_shuffle_relics = frame.shuffle_relics;
         self.pending_potion_after = frame.potion_after;
     }
@@ -531,6 +610,10 @@ impl Combat {
         if self.is_over_or_ending() {
             return;
         }
+        if self.dead_combat_pile_chooser(player, source) {
+            self.resolve_choice_effect(resolver, &[]);
+            return;
+        }
         let choice = PendingChoice { player, resolver, source, allow_skip, min: if allow_skip { 0 } else { 1 }, max: 1, single: true };
         if self.defer_setup_choice(cards, choice.clone()) { return; }
         if !allow_skip && cards.len() <= 1 {
@@ -557,15 +640,31 @@ impl Combat {
         if self.is_over_or_ending() {
             return;
         }
+        if self.dead_combat_pile_chooser(player, source) {
+            self.resolve_choice_effect(resolver, &[]);
+            return;
+        }
         let max = max.unwrap_or(min);
         let choice = PendingChoice { player, resolver, source, allow_skip, min, max, single: false };
         if self.defer_setup_choice(cards, choice.clone()) { return; }
         if !allow_skip && min == max && cards.len() <= min as usize {
-            let picked: Vec<KRef> = cards.to_vec();
+            let mut picked: Vec<KRef> = cards.to_vec();
+            // CardSelectCmd.FromCombatPile returns the filtered pile itself when it holds no more
+            // than MinSelect cards: the draw pile's `orderby Rarity` applies only to a selector.
+            if source == PileKind::Draw {
+                let draw = &self.players[player].draw;
+                picked.sort_by_key(|k| draw.iter().position(|q| q == k).unwrap_or(usize::MAX));
+            }
             self.resolve_choice_effect(resolver, &picked);
             return;
         }
         self.open_choice(cards, choice);
+    }
+
+    /// CardSelectCmd.FromCombatPile/FromHand (0.113.0, N274/N656): a dead player selects
+    /// nothing from a combat pile; the caller continues with the empty result.
+    fn dead_combat_pile_chooser(&self, player: CId, source: PileKind) -> bool {
+        source != PileKind::None && self.cr(player).is_dead()
     }
 
     fn defer_setup_choice(&mut self, cards: &[KRef], choice: PendingChoice) -> bool {
@@ -583,7 +682,7 @@ impl Combat {
             // SignalPlayerChoiceBegun releases the setup task BEFORE FromHand
             // enumerates its options, even if that hand will be empty/automatic.
             self.signalled_setup_choice = Some(DeferredSetupChoice {
-                choice, options: cards.to_vec(), draw: None,
+                choice, options: cards.to_vec(), draw: None, read_draw_pile_at_start: false,
             });
         }
         true
@@ -599,7 +698,7 @@ impl Combat {
         }
         let cards = if choice.source == PileKind::Hand {
             self.players[choice.player].hand.to_vec()
-        } else if drawing {
+        } else if drawing || deferred.read_draw_pile_at_start {
             crate::content::draw_selector_order_pub(self, choice.player)
         } else { deferred.options };
         if cards.is_empty() {
@@ -630,6 +729,7 @@ impl Combat {
         self.choice_options.clear();
         self.choice_options.extend_from_slice(cards);
         self.choice_selected.clear();
+        self.choice_free_slots.clear();
         let orb_context = self.current_orb_context();
         self.pending_choice_orb_spans = self.suspend_orb_context(orb_context);
         self.pending_choice_orb_context = orb_context;
@@ -638,20 +738,11 @@ impl Combat {
         if let Some(probe) = self.on_choice_presented { probe(self); }
     }
 
-    /// Selected cards in r7 order: selection order when every option came from the hand,
-    /// else option order.
-    fn selected_cards(&self, source: PileKind) -> Vec<KRef> {
-        let ordered_pile_selection = self.pending_choice.as_ref().is_some_and(|choice|
-            matches!(choice.resolver.src, ChoiceSrc::Card(crate::tables::CardId::Stratagem | crate::tables::CardId::Dredge)));
-        // StratagemPower.AfterShuffle awaits FromCombatPile, then adds its
-        // returned cards sequentially. C# preserves the chosen order.
-        if source == PileKind::Hand || ordered_pile_selection {
-            self.choice_selected.iter().map(|&i| self.choice_options[i as usize]).collect()
-        } else {
-            let mut idx: Vec<u16> = self.choice_selected.clone();
-            idx.sort_unstable();
-            idx.iter().map(|&i| self.choice_options[i as usize]).collect()
-        }
+    /// Selected cards in the order the screen returns them: NPlayerHand keeps a List, the pile
+    /// and grid screens a HashSet (`choice_selected` holds its enumeration order), and their
+    /// callers (ForegoneConclusionPower, StratagemPower) add the returned cards in that order.
+    fn selected_cards(&self) -> Vec<KRef> {
+        self.choice_selected.iter().map(|&i| self.choice_options[i as usize]).collect()
     }
 
     /// `resolve_pending_choice(index)`: `None` confirms (multi) or skips (single).
@@ -672,7 +763,7 @@ impl Combat {
                     if !(count >= choice.min || (choice.allow_skip && count == 0)) {
                         return false;
                     }
-                    selected = self.selected_cards(choice.source);
+                    selected = self.selected_cards();
                     self.pending_choice = None;
                 }
                 Some(i) => {
@@ -680,27 +771,29 @@ impl Combat {
                     if i >= n {
                         return false;
                     }
+                    let hash_set = choice.source != PileKind::Hand;
                     if let Some(pos) = self.choice_selected.iter().position(|&s| s as usize == i) {
-                        // NCombatPileCardSelectScreen uses HashSet slot reuse:
-                        // A,B,-A,C enumerates C,B, not B,C. Until slot/free-list
-                        // state is represented, reject deselection before mutation.
-                        if matches!(choice.resolver.src, ChoiceSrc::Card(crate::tables::CardId::Stratagem)) {
-                            self.unported("Stratagem deselection requires HashSet slot order");
-                            return false;
+                        if hash_set {
+                            hash_set_remove(&mut self.choice_selected, &mut self.choice_free_slots, pos);
+                        } else {
+                            self.choice_selected.remove(pos);
                         }
-                        self.choice_selected.remove(pos);
                         return true;
                     }
                     if self.choice_selected.len() as u16 >= choice.max {
                         return false;
                     }
-                    self.choice_selected.push(i as u16);
+                    if hash_set {
+                        hash_set_add(&mut self.choice_selected, &mut self.choice_free_slots, i as u16);
+                    } else {
+                        self.choice_selected.push(i as u16);
+                    }
                     // Dredge uses fixed-count CardSelectorPrefs, so the combat
                     // pile screen completes at MaxSelect without confirmation.
                     if matches!(choice.resolver.src, ChoiceSrc::Card(crate::tables::CardId::Dredge))
                         && self.choice_selected.len() as u16 == choice.max
                     {
-                        selected = self.selected_cards(choice.source);
+                        selected = self.selected_cards();
                         self.pending_choice = None;
                     } else {
                         return true;
@@ -724,10 +817,15 @@ impl Combat {
         let context = self.pending_choice_orb_context.take();
         let spans = std::mem::take(&mut self.pending_choice_orb_spans);
         let _orb_context = self.restore_orb_context(context, &spans);
+        // The suspended effect and its play finish inside one GameAction; ActionExecutor.cs:170
+        // checks the win condition only after it, so a lethal choice (a Sly discard) still lets
+        // the card's AfterCardPlayed run while CombatManager.IsInProgress.
+        self.end_defer_depth += 1;
         self.resolve_choice_effect(choice.resolver, selected);
         // r7 order: _resume_pending_draw (not used by ported content), pending play, turn setup.
         if self.pending_choice.is_none() && (!self.pending_play.is_empty()
             || !self.pending_draws.is_empty() || !self.pending_drawn_hooks.is_empty()
+            || !self.pending_draw_effects.is_empty()
             || !self.autoplay_snapshots.is_empty()
             || !self.pending_exhaust_walks.is_empty()
             || !self.pending_damage_walks.is_empty() || !self.pending_puzzle_draws.is_empty()
@@ -735,6 +833,8 @@ impl Combat {
             || self.pending_shuffle_relics.is_some() || self.pending_potion_after.is_some()) {
             self.resume_pending_play(0);
         }
+        self.end_defer_depth -= 1;
+        self.check_combat_end();
         if self.pending_choice.is_none() {
             self.resume_player_turn_hooks();
         }
@@ -744,5 +844,25 @@ impl Combat {
         self.check_combat_end();
         self.dispatch_queued_team_draws();
         self.finish_orb_context(&spans, "end");
+    }
+}
+
+/// .NET `HashSet<T>.Remove`: the entry's slot heads the free list and enumeration skips it.
+/// `live` is the set in enumeration order; `free` holds the freed slots, most recent last.
+pub(crate) fn hash_set_remove<T>(live: &mut Vec<T>, free: &mut Vec<u16>, pos: usize) {
+    let slot = (0u16..).filter(|s| !free.contains(s)).nth(pos).unwrap();
+    free.push(slot);
+    live.remove(pos);
+}
+
+/// .NET `HashSet<T>.AddIfNotPresent`: the most recently freed slot is refilled before the set
+/// appends, so A, B, unpick A, pick C enumerates C, B.
+pub(crate) fn hash_set_add<T>(live: &mut Vec<T>, free: &mut Vec<u16>, value: T) {
+    match free.pop() {
+        Some(slot) => {
+            let pos = slot as usize - free.iter().filter(|&&s| s < slot).count();
+            live.insert(pos, value);
+        }
+        None => live.push(value),
     }
 }

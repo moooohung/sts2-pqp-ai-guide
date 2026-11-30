@@ -122,6 +122,49 @@ fn choice_details_do_not_duplicate_pile_weight_in_actor_or_critic() {
     }
 }
 #[test]
+fn reusing_workspace_caches_stay_within_their_limit_inside_one_streamed_decision() {
+    let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
+    const LIMIT:usize=64;
+    let model=NativePolicy::init_v2(8,&Device::flex());
+    let (cpu,h)=(CpuPolicy::copy_from(&model),model.hidden);
+    // 600 distinct streamed groups span two stream chunks and hold far more distinct
+    // encodings and messages than the limit.
+    let large=decision(600,3,Form::Streamed,false,None);
+    let mut unbounded=CpuWorkspace::reusing(usize::MAX);
+    cpu.forward(&large,&mut unbounded);
+    let [features,_,_,messages,_,_]=unbounded.cache_footprint();
+    assert!(features>4*LIMIT && messages>4*LIMIT,"{features} encodings, {messages} messages");
+    let bits=|w:&CpuWorkspace|w.logp.iter().chain(&w.logits).map(|p|p.to_bits()).collect::<Vec<_>>();
+    let mut bounded=CpuWorkspace::reusing(LIMIT);
+    for d in [&large,&decision(1,3,Form::Streamed,false,None),&large] {
+        let mut fresh=CpuWorkspace::default();
+        let expected=cpu.forward(d,&mut fresh);
+        assert_eq!(cpu.forward(d,&mut bounded).to_bits(),expected.to_bits());
+        assert_eq!(bits(&bounded),bits(&fresh));
+        let [features,feature_values,feature_slots,messages,message_values,message_slots]=bounded.cache_footprint();
+        assert!(features<=LIMIT && messages<=LIMIT,"{features} encodings, {messages} messages");
+        assert!(feature_values<=LIMIT*h && message_values<=LIMIT*h,"{feature_values}, {message_values} floats");
+        assert!(feature_slots<2*LIMIT && message_slots<2*LIMIT,"{feature_slots}, {message_slots} table slots");
+    }
+}
+#[test]
+fn reusing_workspace_releases_capacity_of_a_wider_previous_policy() {
+    let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
+    const LIMIT:usize=64;
+    let wide=CpuPolicy::copy_from(&NativePolicy::init_v2(64,&Device::flex()));
+    let narrow_model=NativePolicy::init_v2(8,&Device::flex());
+    let (narrow,h)=(CpuPolicy::copy_from(&narrow_model),narrow_model.hidden);
+    let d=decision(600,3,Form::Streamed,false,None);
+    let mut w=CpuWorkspace::reusing(LIMIT);
+    wide.forward(&d,&mut w);
+    let [_,wide_features,_,_,wide_messages,_]=w.cache_footprint();
+    assert!(wide_features>LIMIT*h && wide_messages>LIMIT*h,"{wide_features}, {wide_messages} floats");
+    let mut fresh=CpuWorkspace::default();
+    assert_eq!(narrow.forward(&d,&mut w).to_bits(),narrow.forward(&d,&mut fresh).to_bits());
+    let [_,feature_values,_,_,message_values,_]=w.cache_footprint();
+    assert!(feature_values<=LIMIT*h && message_values<=LIMIT*h,"{feature_values}, {message_values} floats");
+}
+#[test]
 fn zero_materialized_multiplicity_is_rejected() {
     let obs=super::v2_tests::observation();
     let mut view=obs.view().unwrap();

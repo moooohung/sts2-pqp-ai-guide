@@ -4,8 +4,19 @@ use sts2_vecenv::{DefaultSim, LaneSim};
 use sts2_wire::WireBatch;
 
 /// Original game identity every AI-play policy and trajectory is bound to.
-pub const GAME_DLL_SHA256: &str = "0861bfa1df347538d932f22d580e75420f08082792eb914e53b4882764acdbe9";
-pub const VANILLA_FINGERPRINT: &str = "be4f87d1704bd6880d1b9d5f8f2989f6ed6b024a0e6a22f168b1e50f4e0820b8";
+pub const GAME_DLL_SHA256: &str = sts2_sim::game_builds::TARGET.dll_sha256;
+pub const GAME_VERSION: &str = sts2_sim::game_builds::TARGET.version;
+/// AI-play observation fingerprint, distinct from the human recorder fingerprint.
+pub const VANILLA_FINGERPRINT: &str = sts2_sim::game_builds::TARGET.ai_play_fingerprint;
+/// The original DLL the observation identity was captured from. 0.114.0 changed the original
+/// sources that identity hashes, so its metadata is recaptured from GAME_DLL_SHA256 itself.
+pub const OBSERVATION_CAPTURE_DLL: &str = "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d";
+
+#[cfg(all(test,feature="native"))]
+#[test]
+fn trajectory_observation_matches_the_capture() {
+    assert!(OBSERVATION_CAPTURE_DLL.eq_ignore_ascii_case(sts2_native_obs::ORIGINAL_DLL_CAPTURE));
+}
 
 /// The current native main policy (NativeObsV1 + NativePolicy): what the browser plays.
 #[cfg(feature = "native")]

@@ -9,16 +9,17 @@ impl MpRun {
             Some(doll_room::random(&mut event))
         } else {
             let take_time = option.is(EventOptionId::DollRoomInitialTakeSomeTime);
-            self.apply_event_effect(seat, EventEffect::LoseHp(if take_time {5} else {15}), &mut event)?;
+            use crate::run::event_vars::doll_room as d;
+            self.apply_event_effect(seat, EventEffect::LoseHp(if take_time { d::TAKE_TIME_HP_LOSS } else { d::EXAMINE_HP_LOSS }), &mut event)?;
             if self.roster.player(seat).unwrap().hp > 0 {
                 doll_room::offer(&mut event, if take_time {2} else {3});
                 self.events[seat] = Some(event);
-            } else { self.finish_event_seat(seat); }
+            } else { self.finish_event(seat, event); }
             return Ok(());
         };
         self.attach_event_relic(seat, relic.unwrap())?;
         self.record_relic_seen(seat, relic.unwrap());
-        self.finish_event_seat(seat);
+        self.finish_event(seat, event);
         Ok(())
     }
 }

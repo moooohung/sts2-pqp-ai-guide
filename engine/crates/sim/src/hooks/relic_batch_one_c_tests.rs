@@ -91,13 +91,15 @@ fn c1_cheese_and_shuffle_generation_only_affect_owner() {
 }
 
 #[test]
-fn c1_knife_heals_owner_after_doom_list_excluding_minions() {
+fn c1_knife_heals_owner_after_doom_list_excluding_allies_and_minions() {
     for owner in 0..4 {
         let mut c = setup(owner, RelicId::BookRepairKnife);
         c.cr_mut(owner).hp = 30;
         let first = c.enemies[0]; let minion = c.enemies[1];
         c.apply_power_to(minion, PowerId::Minion, 1, None);
-        c.doom_kill(&[first, minion]);
+        let teammate = (owner + 1) % 4;
+        c.doom_kill(&[teammate, first, minion]);
+        assert!(!c.cr(teammate).is_alive());
         assert_eq!(c.cr(owner).hp, 33);
         assert!(c.fault.is_none(), "{:?}", c.fault);
     }

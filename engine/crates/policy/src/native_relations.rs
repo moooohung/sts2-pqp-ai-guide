@@ -1,7 +1,52 @@
 use super::*;
 use crate::native_batch::NativeBatch;
-use burn::tensor::IndexingUpdateOp;
+use burn::{module::Param,tensor::IndexingUpdateOp};
 
+/// Whether `device` runs the CubeCL kernels of this module.
+pub(super) fn cube(device:&Device)->bool {
+    let _=device;
+    false
+}
+
+/// One packed edge list: endpoints/types from `edge_i` (3·e ints), per-edge mass at float
+/// `edge_f`, CSR from `csr_i`.
+#[derive(Clone,Copy)]
+pub(super) struct Edges {pub(super) edge_i:usize,pub(super) edge_f:usize,pub(super) csr_i:usize,pub(super) e:usize}
+impl Edges {
+    pub(super) fn main(p:&NativeBatch)->Self {
+        let l=p.layout();
+        Self{edge_i:l.edge_i,edge_f:l.edge_f,csr_i:l.csr_i,e:p.e}
+    }
+    pub(super) fn links(p:&NativeBatch)->Self {
+        let l=p.layout();
+        Self{edge_i:l.link_i,edge_f:l.link_f,csr_i:l.link_csr_i,e:p.le}
+    }
+}
+
+/// Typed messages over one or two edge lists in one pass, each scaled by its packed mass and
+/// by `gates[relation]` (list 1 reads type and gate rows offset by `RELATION_TYPES`);
+/// `residual` adds `state`. `state` includes a zero absent-handle row at index zero.
+pub(super) fn aggregate(p:&NativeBatch,state:Tensor<3>,types:Tensor<2>,gates:Tensor<1>,lists:&[Edges],residual:bool)->Tensor<3> {
+    aggregate_reference(p,state,types,gates,lists,residual)
+}
+fn aggregate_reference(p:&NativeBatch,state:Tensor<3>,types:Tensor<2>,gates:Tensor<1>,lists:&[Edges],residual:bool)->Tensor<3> {
+    let h=state.dims()[2];
+    let mut out=Tensor::<3>::zeros(state.dims(),&state.device());
+    for (list,edges) in lists.iter().enumerate() {
+        let (e,edge_i,offset)=(edges.e,edges.edge_i,list*crate::native_batch::RELATION_TYPES);
+        if e==0 {continue;}
+        let index=|side|p.ints.clone().slice([0..p.b,edge_i+side*e..edge_i+(side+1)*e])
+            .reshape([p.b,e,1]).repeat_dim(2,h);
+        let kinds=p.ints.clone().slice([0..p.b,edge_i+2*e..edge_i+3*e]).reshape([p.b*e])+offset as i64;
+        let typed=types.clone().select(0,kinds.clone()).reshape([p.b,e,h]);
+        let messages=gelu(state.clone().gather(1,index(0))*(typed+1.)+state.clone().gather(1,index(1)));
+        let weights=p.floats.clone().slice([0..p.b,edges.edge_f..edges.edge_f+e])
+            *gates.clone().select(0,kinds).reshape([p.b,e]);
+        out=out.scatter(1,index(1),messages*weights.reshape([p.b,e,1]),IndexingUpdateOp::Add);
+    }
+    if residual {out=out+state;}
+    out
+}
 
 /// A sparse typed message, nonlinear in both endpoints. Reverse messages have
 /// distinct types, so directed map links cannot become undirected edges.
@@ -13,32 +58,119 @@ impl ChildAggregation {
     pub(super) fn init(hidden:usize,device:&Device)->Self {
         Self {types:EmbeddingConfig::new(2*Relation::COUNT+1,hidden).init(device)}
     }
+    fn ones(&self)->Tensor<1> {
+        let weight=self.types.weight.val();
+        Tensor::ones([weight.dims()[0]],&weight.device())
+    }
     /// `state` includes a zero absent-handle row at index zero.
     pub(super) fn forward(&self,p:&NativeBatch,state:Tensor<3>)->Tensor<3> {
-        self.forward_reference(p,state)
-    }
-    fn forward_reference(&self,p:&NativeBatch,state:Tensor<3>)->Tensor<3> {
-        let h=state.dims()[2];
-        let index=|side|p.ints.clone().slice([0..p.b,p.edge_i()+side*p.e..p.edge_i()+(side+1)*p.e])
-            .reshape([p.b,p.e,1]).repeat_dim(2,h);
-        let kinds=p.ints.clone().slice([0..p.b,p.edge_i()+2*p.e..p.edge_i()+3*p.e])
-            .reshape([p.b*p.e,1]).repeat_dim(1,h);
-        let typed=self.types.weight.val().gather(0,kinds).reshape([p.b,p.e,h]);
-        let messages=gelu(state.clone().gather(1,index(0))*(typed+1.)+state.clone().gather(1,index(1)));
-        let weights=p.floats.clone().slice([0..p.b,p.edge_f()..p.edge_f()+p.e]).reshape([p.b,p.e,1]);
-        Tensor::<3>::zeros(state.dims(),&state.device()).scatter(1,index(1),messages*weights,IndexingUpdateOp::Add)
+        aggregate(p,state,self.types.weight.val(),self.ones(),&[Edges::main(p)],false)
     }
 }
 
+/// A fused v7 message round (OBS_FINAL_DESIGN §4.2): `state` plus the typed messages over the
+/// main edges (`children`) and the gated link edges (`links`) in one kernel. `scale` (γ₂ of the
+/// second round) multiplies every gate, so it scales the round's messages but not the residual.
+pub(super) fn round(p:&NativeBatch,state:Tensor<3>,children:&ChildAggregation,links:&LinkAggregation,
+    scale:Option<Tensor<1>>)->Tensor<3> {
+    let normalized=links.normalized_batch(p);
+    let p=normalized.as_ref().unwrap_or(p);
+    let types=Tensor::cat(vec![children.types.weight.val(),links.types.weight.val()],0);
+    let (main,gates)=(children.ones(),links.gates.val());
+    let gates=match scale {
+        None=>Tensor::cat(vec![main,gates],0),
+        Some(scale)=>Tensor::cat(vec![scale.clone().repeat_dim(0,main.dims()[0]),gates*scale],0),
+    };
+    aggregate(p,state,types,gates,&[Edges::main(p),Edges::links(p)],true)
+}
+
+/// Descriptor-link block (OBS_FINAL_DESIGN §4.2.3): typed messages over the link edge list,
+/// normalised by link degrees only, each scaled by a learned gate of its directed relation.
+/// A migrated policy starts with every gate at zero, so its outputs equal the source's.
+#[derive(Module, Debug)]
+pub(super) struct LinkAggregation {
+    pub(super) types: Embedding,
+    pub(super) gates: Param<Tensor<1>>,
+}
+impl LinkAggregation {
+    fn normalized_batch(&self,p:&NativeBatch)->Option<NativeBatch> {
+        if !p.has_impales {return None;}
+        let l=p.layout();
+        let kinds=p.ints.clone().slice([0..p.b,l.link_i+2*p.le..l.link_i+3*p.le]);
+        let target=p.ints.clone().slice([0..p.b,l.link_i+p.le..l.link_i+2*p.le]);
+        let weights=p.floats.clone().slice([0..p.b,l.link_f..l.link_f+p.le]);
+        let fresh=kinds.clone().equal_elem(Relation::Impales.wire_id() as i32).float()
+            +kinds.clone().equal_elem((Relation::Impales.wire_id() as usize+Relation::COUNT) as i32).float();
+        // Existing relations retain the trained degree law. Impales contributes
+        // |gate| to its directed endpoint's degree, so a closed gate is inert.
+        // Detaching only the normalizer keeps the direct gate gradient at zero.
+        let gates=self.gates.val().detach().abs().select(0,kinds.reshape([p.b*p.le])).reshape([p.b,p.le]);
+        let factor=Tensor::<2>::ones([p.b,p.le],&weights.device())-fresh.clone()+fresh*gates;
+        let degree=Tensor::<2>::zeros([p.b,p.r+1],&weights.device())
+            .scatter(1,target.clone(),weights.clone()*factor,IndexingUpdateOp::Add);
+        let denominator=degree.gather(1,target);
+        let denominator=(denominator-weights.clone()).clamp_min(0.)+weights.clone();
+        let denominator=denominator.clone().mask_fill(denominator.equal_elem(0.),1.);
+        let mut normalized=p.clone();
+        normalized.floats=Tensor::cat(vec![
+            p.floats.clone().slice([0..p.b,0..l.link_f]),weights/denominator,
+            p.floats.clone().slice([0..p.b,l.link_f+p.le..p.floats.dims()[1]])],1);
+        Some(normalized)
+    }
+    pub(super) fn init(hidden:usize,gate:f32,device:&Device)->Self {
+        Self::init_sized(Relation::COUNT,hidden,gate,device)
+    }
+    pub(super) fn init_sized(relations:usize,hidden:usize,gate:f32,device:&Device)->Self {
+        Self {types:EmbeddingConfig::new(2*relations+1,hidden).init(device),
+            gates:Param::from_tensor(Tensor::full([2*relations+1],gate,device))}
+    }
+    /// The link messages alone (no residual); the policy runs them fused in [`round`].
+    pub(super) fn forward(&self,p:&NativeBatch,state:Tensor<3>)->Tensor<3> {
+        let normalized=self.normalized_batch(p);
+        let p=normalized.as_ref().unwrap_or(p);
+        aggregate(p,state,self.types.weight.val(),self.gates.val(),&[Edges::links(p)],false)
+    }
+}
+
+/// Key offset of link-block relations in the shared message cache.
+const LINK_KEY:u32=1<<16;
 pub(super) struct CpuChildAggregation {
     types:Vec<f32>,
+    /// Link blocks: per-relation gates over `NativeDecision::links`.
+    gates:Option<Vec<f32>>,
     hidden:usize,
+}
+/// Messages keyed by both endpoint encoding identities and the directed relation;
+/// a message is a pure function of exactly these, so a hit is bit-identical.
+#[derive(Default)]
+pub(super) struct MessageCache {
+    offsets:std::collections::HashMap<[u32;3],usize>,
+    values:Vec<f32>,
+}
+impl MessageCache {
+    pub(super) fn clear(&mut self) {self.offsets.clear();self.values.clear();}
+    /// Releases capacity beyond `limit` entries of width `hidden`; call after `clear`.
+    pub(super) fn shrink_to(&mut self,limit:usize,hidden:usize) {
+        self.offsets.shrink_to(limit);self.values.shrink_to(limit.saturating_mul(hidden));
+    }
+    pub(super) fn len(&self)->usize {self.offsets.len()}
+    pub(super) fn value_bytes(&self)->usize {self.values.len()*std::mem::size_of::<f32>()}
+    /// Entries, value capacity (floats) and table capacity.
+    #[cfg(test)]
+    pub(super) fn footprint(&self)->[usize;3] {[self.offsets.len(),self.values.capacity(),self.offsets.capacity()]}
 }
 impl CpuChildAggregation {
     pub(super) fn copy_from(block:&ChildAggregation)->Self {
-        Self {types:block.types.weight.val().into_data().try_to_vec().unwrap(),
+        Self {types:block.types.weight.val().into_data().try_to_vec().unwrap(),gates:None,
             hidden:block.types.weight.val().dims()[1]}
     }
+    pub(super) fn copy_links(block:&LinkAggregation)->Self {
+        Self {types:block.types.weight.val().into_data().try_to_vec().unwrap(),
+            gates:Some(block.gates.val().into_data().try_to_vec().unwrap()),
+            hidden:block.types.weight.val().dims()[1]}
+    }
+    /// A link block whose every gate is zero adds exactly nothing.
+    pub(super) fn closed(&self)->bool {self.gates.as_ref().is_some_and(|g|g.iter().all(|&x|x==0.))}
     fn message(&self,state:&[f32],source:usize,target:usize,relation:usize,message:&mut [f32]) {
         let h=self.hidden;
         for (j,x) in message.iter_mut().enumerate() {
@@ -46,17 +178,55 @@ impl CpuChildAggregation {
         }
         super::cpu::activate(message);
     }
+    /// `cache` pairs a message cache with the encoding identity of each state row
+    /// after the absent row (`keys[handle-1]`) and the most entries it may hold.
     pub(super) fn forward(&self,d:&NativeDecision,state:&[f32],out:&mut Vec<f32>,
-        message:&mut Vec<f32>,degree:&mut Vec<u64>) {
+        message:&mut Vec<f32>,degree:&mut Vec<u64>,mut cache:Option<(&mut MessageCache,&[u32],usize)>) {
         let h=self.hidden;
         out.resize(state.len(),0.);out.fill(0.);
         message.resize(h,0.);
-        d.fill_degree(degree);
-        for &[from,to,kind] in &d.relations {
-            for (source,target,relation) in [(from,to,kind),(to,from,kind+Relation::COUNT)] {
-                self.message(state,source,target,relation,message);
-                let weight=super::weights::normalized(d.edge_mass(from,to),degree[target]);
-                for (x,&y) in out[target*h..][..h].iter_mut().zip(message.iter()) {*x+=y*weight;}
+        let relations=if self.gates.is_some() {d.fill_link_degree(degree);&d.links}
+            else {d.fill_degree(degree);&d.relations};
+        let key_offset=if self.gates.is_some() {LINK_KEY}else{0};
+        let rel_count=(self.types.len()/h-1)/2;
+        let weighted_degree=self.gates.as_ref().filter(|_|relations.iter().any(|e|
+            e[2]==Relation::Impales.wire_id() as usize)).map(|gates| {
+                let mut out=vec![0f64;d.rows.len()+1];
+                for &[from,to,kind] in relations {
+                    let mass=d.edge_mass(from,to) as f64;
+                    if kind==Relation::Impales.wire_id() as usize {
+                        out[to]+=mass*f64::from(gates[kind].abs());
+                        out[from]+=mass*f64::from(gates[kind+rel_count].abs());
+                    }else{out[to]+=mass;out[from]+=mass;}
+                }
+                out
+            });
+        for &[from,to,kind] in relations {
+            for (source,target,relation) in [(from,to,kind),(to,from,kind+rel_count)] {
+                let gate=self.gates.as_ref().map_or(1.,|g|g[relation]);
+                if gate==0. {continue;}
+                let values:&[f32]=if let Some((cache,keys,limit))=cache.as_mut() {
+                    let id=|handle:usize|handle.checked_sub(1).map_or(0,|row|keys[row]);
+                    let key=[id(source),id(target),relation as u32+key_offset];
+                    if let Some(&offset)=cache.offsets.get(&key) {&cache.values[offset..][..h]}
+                    else {
+                        self.message(state,source,target,relation,message);
+                        if key[0]!=super::cpu::UNCACHED && key[1]!=super::cpu::UNCACHED && cache.offsets.len()<*limit {
+                            cache.offsets.insert(key,cache.values.len());
+                            super::cpu::push_bounded(&mut cache.values,message,limit.saturating_mul(h));
+                        }
+                        &message[..]
+                    }
+                }else{
+                    self.message(state,source,target,relation,message);
+                    &message[..]
+                };
+                let mass=d.edge_mass(from,to);
+                let weight=weighted_degree.as_ref().map_or_else(
+                    ||super::weights::normalized(mass,degree[target]),
+                    |degree|(mass as f64/degree[target].max(mass as f64)) as f32);
+                let weight=if self.gates.is_some() {weight*gate}else{weight};
+                for (x,&y) in out[target*h..][..h].iter_mut().zip(values) {*x+=y*weight;}
             }
         }
     }
@@ -66,7 +236,40 @@ impl CpuChildAggregation {
 mod tests {
     use super::*;
     #[test]
+    fn reviewer_closed_impales_preserves_shared_endpoint_and_gate_gradient() {
+        let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
+        let device=Device::flex().autodiff();
+        let mut before=super::super::tests::public_observation(0.25);
+        before.rows.push(before.rows[1].clone());
+        before.links=vec![[2,1,Relation::Applies.wire_id() as usize]];
+        let mut after=before.clone();
+        after.links.push([3,1,Relation::Impales.wire_id() as usize]);
+        let mut block=LinkAggregation::init(1,1.,&device);
+        let mut gates=vec![1.;2*Relation::COUNT+1];
+        gates[Relation::Impales.wire_id() as usize]=0.;
+        gates[Relation::Impales.wire_id() as usize+Relation::COUNT]=0.;
+        block.gates=Param::from_tensor(Tensor::from_data(TensorData::new(gates,[2*Relation::COUNT+1]),&device).require_grad());
+        let state=Tensor::<3>::from_data(TensorData::new(vec![0.,0.1,0.4,0.8],[1,4,1]),&device);
+        let a=crate::native_batch::NativeHostBatch::pack(&[&before]).upload(&device);
+        let b=crate::native_batch::NativeHostBatch::pack(&[&after]).upload(&device);
+        let expected=block.forward(&a,state.clone());
+        let actual=block.forward(&b,state.clone());
+        assert_eq!(expected.into_data(),actual.clone().into_data(),
+            "closed Impales must not halve an active Applies message at their shared endpoint");
+        let grads=actual.sum().backward();
+        let grad=block.gates.val().grad(&grads).unwrap().into_data().try_to_vec::<f32>().unwrap();
+        assert!(grad[Relation::Impales.wire_id() as usize].abs()>1e-6,
+            "the closed Impales gate must retain a learning path");
+        let cpu=CpuChildAggregation::copy_links(&block);
+        let mut outputs=[Vec::new(),Vec::new()];
+        for (index,input) in [&before,&after].into_iter().enumerate() {
+            cpu.forward(input,&[0.,0.1,0.4,0.8],&mut outputs[index],&mut Vec::new(),&mut Vec::new(),None);
+        }
+        assert_eq!(outputs[0],outputs[1],"production CPU messages must also remain unchanged");
+    }
+    #[test]
     fn typed_messages_aggregate_into_their_owner_and_preserve_reverse_direction() {
+        let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
         analytic_messages(Device::flex().autodiff());
     }
     fn analytic_messages(device:Device) {
@@ -75,7 +278,9 @@ mod tests {
         d.relations=vec![[2,1,Relation::Parent.wire_id() as usize],[3,1,Relation::Owner.wire_id() as usize]];
         let p=crate::native_batch::NativeHostBatch::pack(&[&d]).upload(&device);
         let mut block=ChildAggregation::init(1,&device);
-        let types=(0..2*Relation::COUNT+1).map(|i|i as f32/10.).collect::<Vec<_>>();
+        // Forward types 0.1, 0.2 and reverse types 0.8, 0.9 for Parent (1) and Owner (2).
+        let types=(0..2*Relation::COUNT+1).map(|i|if i>Relation::COUNT {(i-Relation::COUNT+7) as f32/10.}
+            else {i as f32/10.}).collect::<Vec<_>>();
         block.types.weight=block.types.weight.map(|_|Tensor::from_data(
             TensorData::new(types,[2*Relation::COUNT+1,1]),&device).require_grad());
         let mut state=vec![0.;p.r+1];state[1..4].copy_from_slice(&[1.,2.,3.]);
@@ -88,14 +293,14 @@ mod tests {
         assert!((values[3]-phi(4.9)).abs()<2e-6);
         assert_eq!(values[0],0.);
         let mut cpu=Vec::new();
-        CpuChildAggregation::copy_from(&block).forward(&d,&state,&mut cpu,&mut Vec::new(),&mut Vec::new());
+        CpuChildAggregation::copy_from(&block).forward(&d,&state,&mut cpu,&mut Vec::new(),&mut Vec::new(),None);
         assert!(values.iter().zip(cpu).all(|(a,b)|(a-b).abs()<2e-6));
         let grads=result.sum().backward();
         let grad=block.types.weight.grad(&grads).unwrap().into_data().try_to_vec::<f32>().unwrap();
         let derivative=|x:f32|0.5*(1.+libm::erff(x/std::f32::consts::SQRT_2))
             +x*(-0.5*x*x).exp()/(2.*std::f32::consts::PI).sqrt();
         for (index,expected) in [(1,derivative(3.2)),(2,1.5*derivative(4.6)),
-            (8,derivative(3.8)),(9,derivative(4.9))] {assert!((grad[index]-expected).abs()<3e-6);}
+            (1+Relation::COUNT,derivative(3.8)),(2+Relation::COUNT,derivative(4.9))] {assert!((grad[index]-expected).abs()<3e-6);}
         assert_eq!(grad[0],0.);
         let input_grad=input.grad(&grads).unwrap().into_data().try_to_vec::<f32>().unwrap();
         for (i,expected) in [
@@ -105,7 +310,29 @@ mod tests {
         ] {assert!((input_grad[i]-expected).abs()<4e-6);}
     }
     #[test]
+    fn gated_link_messages_match_cpu_and_closed_gates_add_nothing() {
+        let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
+        let device=Device::flex();
+        let mut d=super::super::tests::public_observation(0.);
+        d.rows.extend([d.rows[1].clone(),d.rows[1].clone()]);
+        d.links=vec![[2,1,Relation::Applies.wire_id() as usize],[3,2,Relation::Reads.wire_id() as usize],
+            [4,1,Relation::Applies.wire_id() as usize]];
+        let p=crate::native_batch::NativeHostBatch::pack(&[&d]).upload(&device);
+        let h=4;
+        let state=(0..(p.r+1)*h).map(|i|if i<h {0.}else{((i%11) as f32-5.)/7.}).collect::<Vec<_>>();
+        let input=||Tensor::<3>::from_data(TensorData::new(state.clone(),[1,p.r+1,h]),&device);
+        for gate in [0.,0.7] {
+            let block=LinkAggregation::init(h,gate,&device);
+            let actual=block.forward(&p,input()).into_data().try_to_vec::<f32>().unwrap();
+            let mut expected=Vec::new();
+            CpuChildAggregation::copy_links(&block).forward(&d,&state,&mut expected,&mut Vec::new(),&mut Vec::new(),None);
+            assert!(actual.iter().zip(&expected).all(|(a,b)|(a-b).abs()<3e-6),"gate {gate}");
+            assert_eq!(gate==0.,actual.iter().all(|&x|x==0.));
+        }
+    }
+    #[test]
     fn ragged_relation_transport_survives_batch_permutation_and_slicing() {
+        let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
         let device=Device::flex();
         let mut a=super::super::tests::public_observation(0.);
         a.rows.push(a.rows[1].clone());
@@ -122,7 +349,7 @@ mod tests {
             let actual=block.forward(&slice,Tensor::from_data(TensorData::new(state.clone(),[1,slice.r+1,1]),&device))
                 .into_data().try_to_vec::<f32>().unwrap();
             let mut expected=Vec::new();
-            cpu.forward(d,&state,&mut expected,&mut Vec::new(),&mut Vec::new());
+            cpu.forward(d,&state,&mut expected,&mut Vec::new(),&mut Vec::new(),None);
             assert!(actual.iter().zip(expected).all(|(a,b)|(a-b).abs()<3e-6));
         }
     }

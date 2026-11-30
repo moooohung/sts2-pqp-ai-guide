@@ -1,4 +1,5 @@
 using System.Text.Json;
+using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
@@ -144,8 +145,16 @@ public static class GameOptionAdapters
         if (reward.CanSkip) result.Add(Option(Options.Skip, new("Skip", seat), DecisionAction.Skip));
         if (reward.CanReroll) result.Add(Option(reward, new("RerollCardReward", seat,
             reward_index: rewardIndex, reward_type: "card"), DecisionAction.Select));
+        // Pael's Wing's SACRIFICE alternative (PaelsWing.cs:73-81), the native SacrificeCardReward
+        // (encoder/solo.rs card reward, multiplayer.rs mp_card_sacrifices).
+        if (CanSacrifice(reward)) result.Add(Option(Options.Sacrifice, new("SacrificeCardReward", seat,
+            reward_index: rewardIndex, reward_type: "card"), DecisionAction.Select));
         return result.Select(option => option with { Reward = reward }).ToArray();
     }
+    /// The game's own card reward alternatives (CardRewardAlternative.Generate) offer SACRIFICE.
+    public static bool CanSacrifice(CardReward reward) =>
+        MegaCrit.Sts2.Core.Entities.CardRewardAlternatives.CardRewardAlternative.Generate(reward)
+            .Any(alternative => alternative.OptionId == "SACRIFICE");
 
     public static IReadOnlyList<LiveOption> Events(int seat, IReadOnlyList<EventOption> options,
         int? multiplayerGeneration = null) =>
@@ -158,6 +167,24 @@ public static class GameOptionAdapters
         bundles.Select((bundle, index) => Option(bundle,
             new("PickCardBundle", seat, cards: bundle.Select(Card).ToArray(), index: index),
             DecisionAction.Select)).ToArray();
+
+    // The potion belt outside combat as the native encoder lists it after a decision's own candidates (encoder/solo.rs
+    // solo_inventory_actions: discard, and use for AnyTime potions, Foul Potion only at a shop or the Fake Merchant;
+    // multiplayer.rs mp_inventory_actions: discard only). The game's CanUseOrRemovePotions is the events' lock.
+    internal static IReadOnlyList<LiveOption> InventoryPotions(int seat, Player player, bool use, bool foulUsable)
+    {
+        var result = new List<LiveOption>();
+        if (use && !player.CanUseOrRemovePotions) return result;
+        foreach (var (potion, slot) in player.PotionSlots.Select((potion, slot) => (potion, slot))) {
+            if (potion is null) continue;
+            result.Add(Option(potion, new("DiscardPotion", seat, slot_index: slot, potion_id: potion.Id.Entry),
+                DecisionAction.DiscardPotion) with { Legal = player.CanUseOrRemovePotions });
+            if (use && potion.Usage == PotionUsage.AnyTime && (potion.Id.Entry != "FOUL_POTION" || foulUsable))
+                result.Add(Option(potion, new("UsePotion", seat, slot_index: slot, potion_id: potion.Id.Entry),
+                    DecisionAction.UsePotion));
+        }
+        return result;
+    }
 
     public static IReadOnlyList<LiveOption> Rest(int seat, IReadOnlyList<RestSiteOption> options) =>
         options.Select((option, index) => (option, index)).Where(p => p.option.IsEnabled)
@@ -201,7 +228,17 @@ public static class GameOptionAdapters
     public static IReadOnlyList<LiveOption> Shop(RunState run, Player player, MerchantRoom room)
     {
         int seat = run.GetPlayerSlotIndex(player);
-        return Shop(seat, RunManager.Instance.MerchantSynchronizer.GetInventoryFor(player), run.Players.Count > 1);
+        return Shop(seat, ShopInventory(player), run.Players.Count > 1);
+    }
+
+    // 0.113 keeps each seat's merchant inventory in MerchantSynchronizer (a list by seat, cleared on exit); a seat
+    // without one has no list to advise yet.
+    internal static MerchantInventory ShopInventory(Player player)
+    {
+        try { return RunManager.Instance.MerchantSynchronizer.GetInventoryFor(player); }
+        catch (ArgumentOutOfRangeException) {
+            throw new AdviceUnavailableException(AdviceReason.ShopSyncing, LiveObservation.ShopListUnavailable);
+        }
     }
 
     public static IReadOnlyList<LiveOption> Shop(int seat, MerchantInventory inventory, bool multiplayer)
@@ -229,6 +266,19 @@ public static class GameOptionAdapters
         return result;
     }
 
+    /// Mend's target pick (MendRestSiteOption.OnSelect): each seat it can heal, or none (encoder/multiplayer.rs
+    /// mp_rest: MpRestMend with or without a target).
+    public sealed record MendTarget(Player Player);
+    public static IReadOnlyList<LiveOption> MendTargets(RunState run, int seat, IReadOnlyList<Player> targets) =>
+        targets.Select(target => Option(new MendTarget(target), new("MendTarget", seat, index: run.GetPlayerSlotIndex(target)),
+                DecisionAction.Select))
+            .Append(Option(Options.Skip, new("MendTarget", seat), DecisionAction.Skip)).ToArray();
+
+    // SpecialCardReward keeps its card private (SpecialCardReward.cs:21 _card).
+    static readonly AccessTools.FieldRef<SpecialCardReward, CardModel?> specialCard =
+        AccessTools.FieldRefAccess<SpecialCardReward, CardModel?>("_card");
+    public static CardModel? SpecialCard(SpecialCardReward reward) => specialCard(reward);
+
     public static IReadOnlyList<LiveOption> Rewards(int seat, IReadOnlyList<Reward> rewards, bool canProceed)
     {
         var result = new List<LiveOption>();
@@ -249,6 +299,17 @@ public static class GameOptionAdapters
                     break;
                 case GoldReward:
                     result.Add(Option(reward, new("Collect", seat, reward_index: index, reward_type: "gold"), DecisionAction.Collect));
+                    break;
+                // SpecialCardReward.OnSelect adds its retained card to the deck (encoder/solo.rs PickSpecialCard,
+                // multiplayer.rs MpTakeSpecialCard); the card is the pick's source.
+                case SpecialCardReward special when SpecialCard(special) is { } card:
+                    result.Add(Option(card, new("PickSpecialCard", seat, reward_index: index, reward_type: "special_card",
+                        card: Card(card)), DecisionAction.PickCard));
+                    break;
+                // CardRemovalReward (ForbiddenGrimoirePower) opens the deck removal choice (encoder/solo.rs RemoveCard).
+                case CardRemovalReward:
+                    result.Add(Option(reward, new("OpenReward", seat, reward_index: index, reward_type: "card_removal"),
+                        DecisionAction.OpenReward));
                     break;
                 default: throw new InvalidOperationException("ORIGINAL_REWARD_KIND_UNSUPPORTED");
             }
@@ -293,8 +354,15 @@ public static class GameOptionAdapters
         return result;
     }
 
-    public static IReadOnlyList<LiveOption> Treasure(int seat, IReadOnlyList<RelicModel> relics, bool multiplayer)
+    /// A closed chest offers only its open (NTreasureRoom.OnChestButtonReleased), the native OpenTreasure /
+    /// MpOpenTreasure (encoder/solo.rs RunPhase::Treasure, multiplayer.rs mp_treasure). A multiplayer seat's open
+    /// chest offers a vote per relic and no Skip: NTreasureRoom.OpenChest enables Skip only in a solo run.
+    public static IReadOnlyList<LiveOption> Treasure(int seat, IReadOnlyList<RelicModel> relics, bool multiplayer, bool opened)
     {
+        if (!opened) return [Option(Options.OpenChest, new("OpenChest", seat), DecisionAction.Collect)];
+        if (multiplayer) return relics.Select((relic, index) => Option(relic,
+            new("PickRelicReward", seat, reward_index: index, reward_type: "relic", relic_id: relic.Id.Entry,
+                sync_kind: "treasure_vote"), DecisionAction.Vote)).ToArray();
         var result = relics.Select((relic, index) => Option(relic,
             new(multiplayer ? "PickRelicReward" : "Collect", seat, reward_index: index,
                 reward_type: "relic", relic_id: relic.Id.Entry,

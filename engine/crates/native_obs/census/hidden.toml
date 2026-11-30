@@ -1,0 +1,68 @@
+# Information the original game hides from the player (schema.json "visibility"): never
+# encoded. Each entry names the game code that keeps it off screen.
+
+[hidden]
+"Player.PlayerRng" = "G:Random/PlayerRngSet.cs: per-player RNG streams are never displayed"
+"Player.PlayerOdds" = "G:Odds/PlayerOddsSet.cs: reward odds are internal"
+"Player.RelicGrabBag" = "G:Runs/RelicGrabBag.cs: unrevealed relic order"
+"IRunState.Rng" = "G:Runs/RunRngSet.cs: run RNG streams"
+"RunState.Rng" = "G:Runs/RunRngSet.cs: run RNG streams"
+"RunState.Odds" = "G:Odds/RunOddsSet.cs: unknown-room odds are internal"
+"RunState.SharedRelicGrabBag" = "G:Runs/RelicGrabBag.cs: unrevealed relic order"
+"IRunState.SharedRelicGrabBag" = "G:Runs/RelicGrabBag.cs: unrevealed relic order"
+"RunState.VisitedEventIds" = "G:Runs/RunState.cs: event pool bookkeeping, not shown"
+"MonsterModel.Rng" = "G:Models/MonsterModel.cs: monster RNG"
+"MonsterModel.RunRng" = "G:Models/MonsterModel.cs: monster RNG"
+"MonsterModel.MoveStateMachine" = "G:MonsterMoves: moves beyond the displayed intent"
+"EncounterModel.Rng" = "G:Models/EncounterModel.cs: encounter generation RNG"
+"EncounterModel.MinGoldReward" = "G:Rewards/GoldReward.cs: the gold amount is unrevealed until the reward is offered"
+"EncounterModel.MaxGoldReward" = "G:Rewards/GoldReward.cs: the gold amount is unrevealed until the reward is offered"
+"EventModel.Rng" = "G:Models/EventModel.cs: event RNG"
+"Reward._rngOverride" = "G:Rewards/Reward.cs: reward RNG"
+"GoldReward._min" = "G:Rewards/GoldReward.cs: roll bounds before the amount is revealed"
+"GoldReward._max" = "G:Rewards/GoldReward.cs: roll bounds before the amount is revealed"
+"CombatRoom.GoldProportion" = "G:Rooms/CombatRoom.cs: unrevealed gold split"
+"ActModel._rooms" = "G:Models/ActModel.cs: the act's unrevealed encounter/event lists"
+"ActModel.HasSecondBoss" = "G:Models/ActModel.cs: revealed only on the map's boss node (Boss rows carry revealed bosses)"
+"StandardActMap.ShouldReplaceTreasureWithElites" = "G:Map/StandardActMap.cs: map generation"
+"MapPointTypeCounts.StandardRandomUnknownCount()" = "G:Map: map generation"
+"CardReward.Populate()" = "G:Rewards/CardReward.cs: unrevealed offer generation"
+"CharacterModel.RelicPool" = "G:Runs/RelicGrabBag.cs Populate: fills the unrevealed relic bag"
+"Player.PopulateRelicGrabBagIfNecessary()" = "G:Runs/RunManager.cs InitializeNewRun: fills the unrevealed relic bag"
+"ActModel.AllBossEncounters" = "G:Runs/RunManager.cs GenerateRooms: the boss pool before the act's boss is revealed (Boss rows)"
+"RunState._visitedEventIds" = "G:Runs/RunState.cs: event pool bookkeeping, not shown"
+"RunManager.RollRoomTypeFor()" = "G:Runs/RunManager.cs: unknown-room type roll; the result is shown as the entered room (Global.room_type)"
+"RunManager.BuildRoomTypeBlacklist()" = "G:Runs/RunManager.cs: unknown-room odds inputs, internal"
+"Player.InitializeSeed()" = "G:Runs/RunState.cs AddPlayerDebug: player RNG seeding"
+"Player.CreateForNewRun()" = "G:Runs/RunState.cs CreateForTest: test-only player construction with fresh RNG"
+"SeedHelper.GetRandomSeed()" = "G:Runs/RunState.cs CreateForTest: RNG seed"
+"ActModel.Ancient" = "G:Models/Events/ShrineOfTheWarlord.cs:26, ThermaeNonupeipe.cs:61: read only by IsAllowed of events not yet drawn from the act's event pool"
+"EncounterModel.IsWeak" = "G:Models/EncounterModel.cs: encounter-pool tier; read only by Blitz reward replacement and Dread dominions, never displayed"
+
+[[rule]]
+match = '^(Random|Odds)\|'
+why = "RNG streams and odds tables (G:Random, G:Odds)"
+[[rule]]
+match = '^Runs\|RunRngSet\.'
+why = "named run RNG streams (G:Runs/RunRngSet.cs)"
+[[rule]]
+match = '^MonsterMoves\.MonsterMoveStateMachine\|'
+why = "monster move state machines: moves beyond the displayed intent"
+[[rule]]
+match = '^Models\.Monsters\|'
+why = "monster-local move bookkeeping, damage constants and counters without UI; the displayed intent (Intent rows) and visible powers carry what the player sees"
+[[rule]]
+match = '^Models\.(Acts|Encounters)\|'
+why = "act and encounter generation lists and slot assignment before the room is entered"
+[[rule]]
+match = '^Rooms\|RoomSet\.'
+why = "the act's unrevealed room lists (G:Rooms/RoomSet.cs)"
+[[rule]]
+match = '^Runs\|RelicGrabBag\.'
+why = "queries over the unrevealed relic bag (G:Runs/RelicGrabBag.cs)"
+[[rule]]
+match = '^Models\|BestiaryMonsterMove\.'
+why = "compendium bestiary move lists (MonsterModel.GenerateBestiaryMoveList), never part of a run"
+[[rule]]
+match = '^Models\|CardPoolModel\.Title$|^Models\.CardPools\|'
+why = "pool bookkeeping"

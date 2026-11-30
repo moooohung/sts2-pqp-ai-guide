@@ -2,10 +2,18 @@
 use super::*;
 
 // ModelDb.AllCharacters / UnlockState.Characters, fully unlocked profile.
-pub(in crate::run) const CHARACTERS: [crate::character::Character; 5] = [crate::character::Character::Ironclad, crate::character::Character::Silent, crate::character::Character::Regent, crate::character::Character::Necrobinder, crate::character::Character::Defect];
-pub(in crate::run) const STARTER_CARDS: [(&str, &str); 5] = [
+pub(in crate::run) const CHARACTERS: [crate::character::Character; 6] = [
+    crate::character::Character::Ironclad,
+    crate::character::Character::Silent,
+    crate::character::Character::Regent,
+    crate::character::Character::Necrobinder,
+    crate::character::Character::Defect,
+    crate::character::Character::Fool,
+];
+pub(in crate::run) const STARTER_CARDS: [(&str, &str); 6] = [
     ("BASH", "BREAK"), ("NEUTRALIZE", "SUPPRESS"), ("UNLEASH", "PROTECTOR"),
     ("FALLING_STAR", "METEOR_SHOWER"), ("DUALCAST", "QUADCAST"),
+    ("FOOLISH_SHOT", "DIVINE_SHOT"),
 ];
 
 pub(in crate::run) fn upgraded_starter_relic(id:RelicId)->RelicId {
@@ -15,6 +23,7 @@ pub(in crate::run) fn upgraded_starter_relic(id:RelicId)->RelicId {
         RelicId::DivineRight=>RelicId::DivineDestiny,
         RelicId::BoundPhylactery=>RelicId::PhylacteryUnbound,
         RelicId::CrackedCore=>RelicId::InfusedCore,
+        RelicId::SongBow=>RelicId::Storyteller,
         _=>RelicId::Circlet,
     }
 }
@@ -57,8 +66,6 @@ impl RunManager {
         let second = [(RelicId::AlchemicalCoffer, "Alchemical Coffer"),
             (RelicId::Driftwood, "Driftwood"), (RelicId::RadiantPearl, "Radiant Pearl"),
             (RelicId::SandCastle, "Sand Castle")];
-        let a = first[event.rng.choice_index(first.len())];
-        let b = second[event.rng.choice_index(second.len())];
         // C# TouchOfOrobas.SetupForPlayer / ArchaicTooth.SetupForPlayer.
         let mut third = Vec::new();
         if relics.iter().any(|r| RELIC_INFO[r.id.index()].rarity == RelicRarity::Starter) {
@@ -67,18 +74,23 @@ impl RunManager {
         if deck.iter().any(|c| STARTER_CARDS.iter().any(|&(from, _)| c.id.name() == from)) {
             third.push((RelicId::ArchaicTooth, "Archaic Tooth"));
         }
+        let first: Vec<_> = first.into_iter().map(|(id, label)| (Some(id), label)).collect();
+        let second: Vec<_> = second.into_iter().map(|(id, label)| (Some(id), label)).collect();
+        let mut third: Vec<_> = third.into_iter().map(|(id, label)| (Some(id), label)).collect();
+        // A relic-less locked option passes AllowedOptions, rather than causing
+        // the helper to fill the slot from another pool.
+        if third.is_empty() { third.push((None, "Locked")); }
+        let selected = crate::run::events::ancients_0113::three_pools(
+            &mut event.rng, [&first, &second, &third], |_| true);
         event.options.clear();
         event.relics.clear();
-        for (option, (id, label)) in ["relic_1", "relic_2"].into_iter().zip([a, b]) {
-            event.relics.push(id);
-            event.options.push(super::super::events::EventOption::new(option, label, "Gain a relic"));
-        }
-        let index = event.rng.choice_index(third.len().max(1)); // empty pool becomes C#'s singleton Locked option
-        if let Some(&(id, label)) = third.get(index) {
-            event.relics.push(id);
-            event.options.push(super::super::events::EventOption::new("relic_3", label, "Gain a relic"));
-        } else {
-            event.options.push(super::super::events::EventOption::new("relic_3", "Locked", "No valid relic").disabled());
+        for (option, (id, label)) in ["relic_1", "relic_2", "relic_3"].into_iter().zip(selected) {
+            if let Some(id) = id {
+                event.relics.push(id);
+                event.options.push(super::super::events::EventOption::new(option, label, "Gain a relic"));
+            } else {
+                event.options.push(super::super::events::EventOption::new(option, label, "No valid relic").disabled());
+            }
         }
     }
 
@@ -91,7 +103,7 @@ impl RunManager {
         assert!(!source.is_empty(), "selector site must have a stable name");
         self.pending_run_choice = Some(RunCardChoice {
             wire_source: Some(source),
-            prompt, options, selected: Vec::new(), min_choices: min, max_choices: max,
+            prompt, options, selected: Vec::new(), free_slots: Vec::new(), min_choices: min, max_choices: max,
             allow_skip, single_select: false, effect: RunChoiceEffect::AddCards,
             resume: ChoiceResume::MapChoice, reward_cards: cards,
         });
@@ -136,6 +148,7 @@ impl RunManager {
             }
             RelicId::SeaGlass => {
                 let character = *CHARACTERS.get(event.ints[0] as usize).ok_or("SeaGlass character missing")?;
+                self.run_ctx_mut().relics[obtained].set_sea_glass_character(character);
                 let mut cards = Vec::new();
                 for rarity in [CardRarity::Common, CardRarity::Uncommon, CardRarity::Rare] {
                     let mut group = self.generate_uniform_cards(5, character.into(), rarity, false, false)?;
@@ -154,10 +167,10 @@ impl RunManager {
                 self.run_ctx_mut().max_potion_slots += 4;
                 self.run_ctx_mut().potions.resize(original_slots + 4, None);
                 for i in 0..4 {
-                    let rarity = shop::roll_potion_rarity(&mut self.run_ctx_mut().rngs.combat_potion_generation);
+                    let rarity = shop::roll_potion_rarity(&mut self.run_ctx_mut().rngs.non_combat_generation);
                     let options: Vec<_> = pool.iter().copied().filter(|id| POTION_INFO[id.index()].rarity == rarity).collect();
                     if options.is_empty() { return Err("AlchemicalCoffer potion rarity empty"); }
-                    let pick = self.run_ctx_mut().rngs.combat_potion_generation.choice_index(options.len());
+                    let pick = self.run_ctx_mut().rngs.non_combat_generation.choice_index(options.len());
                     let potion = options[pick];
                     pool.retain(|id| *id != potion);
                     if !self.run_ctx().has_owned_relic(crate::combat::PLAYER, RelicId::Sozu) {
@@ -166,9 +179,9 @@ impl RunManager {
                 }
             }
             RelicId::SandCastle => {
-                let mut rng = self.run_ctx().rngs.niche.clone();
+                let mut rng = self.run_ctx().rngs.non_combat_generation.clone();
                 self.upgrade_random_event_cards(&mut rng, 6);
-                self.run_ctx_mut().rngs.niche = rng;
+                self.run_ctx_mut().rngs.non_combat_generation = rng;
             }
             RelicId::TouchOfOrobas => {
                 let index = self.run_ctx().relics.iter()

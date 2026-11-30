@@ -22,7 +22,7 @@ public static partial class RecorderMod
     }
     static readonly ConditionalWeakTable<Player, UnsupportedChoice> unsupportedChoices = new();
 
-    static void InstallChoiceContexts(Harmony harmony)
+    static void InstallChoiceContexts(GamePatcher harmony)
     {
         harmony.Patch(AccessTools.Method(typeof(RelicCmd), nameof(RelicCmd.Obtain),
             [typeof(RelicModel), typeof(Player), typeof(int)]),

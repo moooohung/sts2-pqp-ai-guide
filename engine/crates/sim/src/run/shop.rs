@@ -46,6 +46,9 @@ pub(super) struct ShopState {
     pub potions: ArrayVec<ShopPotionEntry, 3>,
     pub removal_cost: i32,
     pub removal_used: bool,
+    pub purchase_in_flight: bool,
+    pub parasol_next_entry: Option<usize>,
+    pub parasol_removal: bool,
 }
 
 impl Default for ShopState {
@@ -59,6 +62,9 @@ impl Default for ShopState {
             potions: ArrayVec::new(),
             removal_cost: 75,
             removal_used: false,
+            purchase_in_flight: false,
+            parasol_next_entry: None,
+            parasol_removal: false,
         }
     }
 }
@@ -73,15 +79,16 @@ fn ranged(rng: &mut Rng, lo: f64, hi: f64) -> f64 {
     lo + (hi - lo) * rng.next_float(1.0)
 }
 
-fn merchant_price_modifiers(run: &RunCtx, mut price: i32) -> i32 {
+fn merchant_price_modifiers(run: &RunCtx, price: i32) -> i32 {
+    let mut price = f64::from(price);
     for relic in run.owned_relics(crate::combat::PLAYER).filter(|r| r.enabled) {
         price = match relic.id {
-            RelicId::MembershipCard => py_round(price as f64 * 0.50),
-            RelicId::TheCourier => py_round(price as f64 * 0.80),
+            RelicId::MembershipCard => price * 0.50,
+            RelicId::TheCourier => price * 0.80,
             _ => price,
         };
     }
-    price.max(0)
+    price as i32
 }
 
 fn card_price(
@@ -132,7 +139,7 @@ fn potion_price(run: &RunCtx, rarity: PotionRarity, rng: &mut Rng) -> i32 {
 
 pub(super) fn shop_card_rarity(run: &mut RunCtx, offset: f64) -> CardRarity {
     // C# CardRarityOdds.ShopRareOdds / RollWithoutChangingFutureOdds(Shop).
-    let roll = run.rngs.rewards.next_float(1.0) as f32;
+    let roll = run.rngs.shops.next_float(1.0) as f32;
     shop_card_rarity_with_roll(run.ascension, offset as f32, roll)
 }
 
@@ -282,7 +289,7 @@ pub(super) fn make_character_card(
     let card_id = candidates[idx];
     let iid = run.new_card_id();
     let mut card = Card::from_factory(card_id, false, iid).ok_or("shop card factory")?;
-    run.rngs.rewards.next_float(1.0);
+    run.rngs.shops.next_float(1.0);
     apply_card_creation_hooks(run, &mut card);
     let price = {
         let mut rng = run.rngs.shops.clone();
@@ -330,7 +337,7 @@ pub(super) fn make_colorless_card(
     let id = candidates[run.rngs.shops.choice_index(candidates.len())];
     let iid = run.new_card_id();
     let mut card = Card::from_factory(id, false, iid).ok_or("colorless shop factory")?;
-    run.rngs.rewards.next_float(1.0);
+    run.rngs.shops.next_float(1.0);
     apply_card_creation_hooks(run, &mut card);
     let mut rng = run.rngs.shops.clone();
     let price = card_price(run, card.rarity, &mut rng, true, false);
@@ -397,29 +404,6 @@ pub(super) fn roll_potion_rarity(rng: &mut Rng) -> PotionRarity {
     }
 }
 
-fn potion_pool() -> Vec<PotionId> {
-    let mut character = Vec::new();
-    let mut shared = Vec::new();
-    for id in PotionId::ALL {
-        let info = &POTION_INFO[id.index()];
-        if !matches!(
-            info.rarity,
-            PotionRarity::Common | PotionRarity::Uncommon | PotionRarity::Rare
-        ) {
-            continue;
-        }
-        if info.character_specific {
-            if info.character_pool == Some("Ironclad") {
-                character.push(id);
-            }
-        } else {
-            shared.push(id);
-        }
-    }
-    character.extend(shared);
-    character
-}
-
 pub(super) fn generate(
     state: &mut ShopState,
     run: &mut RunCtx,
@@ -432,30 +416,11 @@ pub(super) fn generate(
     *state = ShopState::default();
     state.character = character;
     state.multiplayer = multiplayer;
-    let sale_index = run.rngs.shops.next_int(0, 4) as usize;
-    let types = [
-        (CardType::Attack, "Attack"),
-        (CardType::Attack, "Attack"),
-        (CardType::Skill, "Skill"),
-        (CardType::Skill, "Skill"),
-        (CardType::Power, "Power"),
-    ];
-    let mut stocked: ArrayVec<CardId, 7> = ArrayVec::new();
-    for (i, (ty, name)) in types.into_iter().enumerate() {
-        let entry = make_character_card(run, character.into(), multiplayer, rarity_offset, ty, name, &stocked, i == sale_index)?;
-        stocked.push(entry.card.as_ref().unwrap().id);
-        state.cards.push(entry);
-    }
-    for rarity in [CardRarity::Uncommon, CardRarity::Rare] {
-        let entry = make_colorless_card(run, multiplayer, rarity, &stocked)?;
-        stocked.push(entry.card.as_ref().unwrap().id);
-        state.colorless_cards.push(entry);
-    }
-
-    // MerchantInventory rolls both reward-stream rarities before any relic pricing.
+    // Constructor argument evaluation builds relics and potions before Setup
+    // populates cards; both relic rarities precede all relic prices.
     let rarities = [
-        roll_relic_rarity(&mut run.rngs.rewards),
-        roll_relic_rarity(&mut run.rngs.rewards),
+        roll_relic_rarity(&mut run.rngs.shops),
+        roll_relic_rarity(&mut run.rngs.shops),
         RelicRarity::Shop,
     ];
     let mut excluded: Vec<RelicId> = run.owned_relics(crate::combat::PLAYER).map(|r| r.id).collect();
@@ -500,6 +465,31 @@ pub(super) fn generate(
         });
     }
 
+    let types = [
+        (CardType::Attack, "Attack"),
+        (CardType::Attack, "Attack"),
+        (CardType::Skill, "Skill"),
+        (CardType::Skill, "Skill"),
+        (CardType::Power, "Power"),
+    ];
+    let mut stocked: ArrayVec<CardId, 7> = ArrayVec::new();
+    for (ty, name) in types {
+        let entry = make_character_card(run, character.into(), multiplayer, rarity_offset, ty, name, &stocked, false)?;
+        stocked.push(entry.card.as_ref().unwrap().id);
+        state.cards.push(entry);
+    }
+    for rarity in [CardRarity::Uncommon, CardRarity::Rare] {
+        let entry = make_colorless_card(run, multiplayer, rarity, &stocked)?;
+        stocked.push(entry.card.as_ref().unwrap().id);
+        state.colorless_cards.push(entry);
+    }
+    let sale_index = run.rngs.shops.choice_index(state.cards.len());
+    let entry = &mut state.cards[sale_index];
+    entry.on_sale = true;
+    let mut rng = run.rngs.shops.clone();
+    entry.price = card_price(run, entry.card.as_ref().unwrap().rarity, &mut rng, false, true);
+    run.rngs.shops = rng;
+
     let removal = if run.ascension >= 6 {
         100 + 50 * removals_used as i32
     } else {
@@ -517,7 +507,7 @@ fn upgrade_random(run: &mut RunCtx, ty: CardType, count: usize) {
         }
     }
     crate::flow::dotnet_sort_cards(&mut candidates, &run.deck);
-    run.rngs.niche.shuffle(&mut candidates);
+    run.rngs.non_combat_generation.shuffle(&mut candidates);
     for index in candidates.into_iter().take(count) {
         let _ = run.upgrade_deck_card(index as usize);
     }
@@ -595,25 +585,6 @@ pub(super) fn procure_potion(run: &mut RunCtx, id: PotionId) -> bool {
     false
 }
 
-pub(super) fn random_potion(run: &mut RunCtx) -> Option<PotionId> {
-    let pool = potion_pool();
-    if pool.is_empty() {
-        return None;
-    }
-    let rarity = roll_potion_rarity(&mut run.rngs.combat_potion_generation);
-    let candidates: Vec<PotionId> = pool
-        .iter()
-        .copied()
-        .filter(|id| POTION_INFO[id.index()].rarity == rarity)
-        .collect();
-    let source = if candidates.is_empty() {
-        &pool
-    } else {
-        &candidates
-    };
-    Some(source[run.rngs.combat_potion_generation.choice_index(source.len())])
-}
-
 pub(super) fn refill_card(
     state: &mut ShopState,
     index: usize,
@@ -662,7 +633,7 @@ pub(super) fn refill_relic(
     if index >= state.relics.len() {
         return Err("invalid shop relic index");
     }
-    let rarity = roll_relic_rarity(&mut run.rngs.rewards);
+    let rarity = roll_relic_rarity(&mut run.rngs.shops);
     let mut excluded: Vec<RelicId> = run.owned_relics(crate::combat::PLAYER).map(|r| r.id).collect();
     excluded.extend(
         state

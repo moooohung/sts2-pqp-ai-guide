@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Source generator: records, while the mod compiles, every game (sts2) constant and enum member the compiler
+       bakes into the mod and every game default argument it fills in, so the start-up self-check can compare them
+       with the loaded game (GameDependencies). -->
+  <PropertyGroup>
+    <!-- Hard external pins: Roslyn loads analyzers only as netstandard2.0, and only against Roslyn versions no newer
+         than the compiler running them. 5.9.0 is the compiler of the .NET SDK 10.0.401 that builds the mod. -->
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IsRoslynComponent>true</IsRoslynComponent>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

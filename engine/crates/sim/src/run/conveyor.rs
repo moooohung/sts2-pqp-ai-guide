@@ -55,7 +55,7 @@ pub(crate) fn resume_conveyor_state(
     let mut grab = EventOption::new("grab",
         if event.ints[0] == 1 { "Grab Something (40g)" } else { "Grab Another (40g)" },
         "Random dish");
-    if gold < 40 {
+    if gold < crate::run::event_vars::endless_conveyor::GOLD {
         grab = EventOption::new("grab", "Locked", "Cannot afford another dish").disabled();
     }
     event.options.push(grab);
@@ -98,11 +98,12 @@ impl RunManager {
             return Ok(());
         }
         let dish = Dish::from_index(event.ints[1]);
-        if dish != Dish::Fysh { self.apply_event_effect(EventEffect::LoseGold(40))?; }
+        use crate::run::event_vars::endless_conveyor as v;
+        if dish != Dish::Fysh { self.apply_event_effect(EventEffect::LoseGold(v::GOLD))?; }
         match dish {
-            Dish::Caviar => self.apply_event_effect(EventEffect::GainMaxHp(4))?,
-            Dish::Clam => self.apply_event_effect(EventEffect::Heal(10))?,
-            Dish::Fysh => self.apply_event_effect(EventEffect::GainGold(75))?,
+            Dish::Caviar => self.apply_event_effect(EventEffect::GainMaxHp(v::CAVIAR_MAX_HP))?,
+            Dish::Clam => self.apply_event_effect(EventEffect::Heal(v::CLAM_ROLL_HEAL))?,
+            Dish::Fysh => self.apply_event_effect(EventEffect::GainGold(v::GOLDEN_FYSH_GOLD))?,
             Dish::Spicy => self.conveyor_upgrade(&mut event),
             Dish::Salad => self.add_card_to_deck(CardId::FeedingFrenzyCard)?,
             Dish::Eel => {

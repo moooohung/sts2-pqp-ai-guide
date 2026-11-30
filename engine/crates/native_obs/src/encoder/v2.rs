@@ -9,7 +9,7 @@ impl NativeEncoder {
         name: &str, amount: PublicAmount, effect: ContentId) -> Result<RowHandle> {
         let mut row = Row { kind: RowKind::EffectParameter,
             model: public_variable(name).ok_or(EncodeError::InvalidState("unknown public parameter"))?,
-            detail: [effect, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], parent, owner, ..Row::default() };
+            detail: [effect, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], parent, owner, ..Row::default() };
         match amount { PublicAmount::Integer(n) => row.numbers.set_integer(0, n)?,
             PublicAmount::Float(n) => row.numbers.set_float(0, n)? }
         Self::row(obs, row)
@@ -30,6 +30,10 @@ impl NativeEncoder {
             let amount = match (relic.id, name) {
                 (RelicId::WingedBoots, "Rooms") => PublicAmount::Integer((3 - relic.counter).max(0)),
                 (RelicId::WongosMysteryTicket, "RemainingCombats") => PublicAmount::Integer((5 - relic.counter).max(0)),
+                // Wuppy.cs:59-96: MaxHp/CurrentHp vars mirror the relic's persisted pet HP
+                // (relic counter2 = MaxHp, counter = CurrentHp).
+                (RelicId::Wuppy, "MaxHp") => PublicAmount::Integer(relic.counter2),
+                (RelicId::Wuppy, "CurrentHp") => PublicAmount::Integer(relic.counter),
                 _ => amount,
             };
             self.parameter(obs, parent, owner, name, amount, ContentId::ABSENT)?;
@@ -45,7 +49,7 @@ impl NativeEncoder {
         let meta = &RELIC_INFO[relic.index()];
         let row = Self::row(obs, Row { kind: RowKind::Relic, model: id(Namespace::RelicId, relic.index()),
             detail: [id(Namespace::RelicRarity, meta.rarity as usize), id(Namespace::RelicPool, meta.pool as usize),
-                ContentId::ABSENT, ContentId::ABSENT], parent, owner,
+                ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], parent, owner,
             legacy_role: LegacyRowRole::V2Only, ..Row::default() })?;
         self.relic_parameters(obs, &Relic::new(relic), row, owner)?;
         Ok(row)
@@ -69,11 +73,19 @@ impl NativeEncoder {
                 add("StrengthGain", 1)?;
                 if let Some(r) = relics.iter().find(|r| r.id == RelicId::Girya) { add("LiftsLeft", (3 - r.counter).max(0))?; }
             }
-            K::Cook => { add("CardsRemove", 2)?; add("MaxHpGain", 9)?; }
+            K::Cook => { add("CardsRemove", sts2_sim::run::COOK_CARDS_REMOVED)?;
+                add("MaxHpGain", sts2_sim::run::COOK_MAX_HP_GAIN)?; }
             K::Clone => add("CardsDuplicate", as_i32(deck.iter().filter(|c|
                 c.enchantments.iter().any(|&(id, _)| id == EnchantmentId::Clone)).count())?)?,
             K::Kindle => add("Combats", 5)?,
             K::Mend => {},
+            K::Evolve => {
+                add("RelicsGain", 1)?;
+                add("CardsTransform", as_i32(deck.iter().filter(|c| c.id == CardId::ByrdSwoop).count())?)?;
+            }
+            K::Restore => if let Some(w) = relics.iter().find(|r| r.id == RelicId::Wuppy) {
+                add("CurrentHp", w.counter2)?;
+            },
         }
         Ok(())
     }
@@ -104,7 +116,7 @@ impl NativeEncoder {
             let mut row = Row { kind: RowKind::EffectParameter,
                 model: public_variable(value.variable).ok_or(EncodeError::InvalidState("unknown event parameter variable"))?,
                 parent, owner, detail: [effect.map_or(ContentId::ABSENT, Into::into),
-                    id(Namespace::PublicEventTiming, value.timing as usize), subject, ContentId::ABSENT], ..Row::default() };
+                    id(Namespace::PublicEventTiming, value.timing as usize), subject, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT], ..Row::default() };
             row.numbers.set_integer(0, value.amount)?;
             if value.fraction != [0.; 2] {
                 row.numbers.set_float(1, value.fraction[0])?; row.numbers.set_float(2, value.fraction[1])?;
@@ -119,7 +131,7 @@ impl NativeEncoder {
         let parent = self.map_rows[start];
         for (kind, count) in MapPointType::ALL.into_iter().zip(self.map_cache.route(map, start)) {
             let mut row = Row { kind: RowKind::RouteSummary, parent,
-                detail: [id(Namespace::MapPointType, kind as usize), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+                detail: [id(Namespace::MapPointType, kind as usize), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
                 ..Row::default() };
             ints(&mut row.numbers, &[(0, count.count)])?;
             if count.count > 0 {
@@ -151,7 +163,7 @@ impl NativeEncoder {
         let Some(upgraded) = ctx.native_upgrade_preview(card) else { return Ok(()); };
         let owner = self.seat_rows[usize::from(self.decision.actor)];
         let marker = Self::row(obs, Row { kind: RowKind::UpgradePreview, model: id(Namespace::CardId, card.id.index()),
-            detail: [purpose.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+            detail: [purpose.into(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
             owner, parent, ..Row::default() })?;
         obs.push_edge(Edge { from: marker, to: source, relation: Relation::Source })?;
         let after = self.card(obs, &upgraded, owner, marker, PileKind::None, None, None)?;
@@ -175,7 +187,7 @@ impl NativeEncoder {
             counts[lane] += 1;
         }
         let mut row = Row { kind: RowKind::PileSummary,
-            detail: [id(Namespace::PileKind, pile as usize), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+            detail: [id(Namespace::PileKind, pile as usize), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
             owner, parent: owner, ..Row::default() };
         for (lane, count) in counts.into_iter().enumerate() { row.numbers.set_integer(lane, count)?; }
         Self::row(obs, row)
@@ -190,8 +202,9 @@ impl NativeEncoder {
             let variable = public_variable(value.name).ok_or(EncodeError::InvalidState("unknown display variable"))?;
             let mut row = Row { kind: RowKind::CardPreview,
                 model: id(Namespace::CardId, card.index()),
-                detail: [variable, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+                detail: [variable, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
                 parent, owner, ..Row::default() };
+            if !self.legacy_mode { row.detail[5] = super::links::preview_power_token(card.index(), variable); }
             ints(&mut row.numbers, &[(0, value.value), (1, value.enchanted)])?;
             for (lane, value) in [(2, hits), (3, energy), (4, stars)] {
                 if let Some(value) = value { ints(&mut row.numbers, &[(lane, value)])?; }
@@ -205,7 +218,7 @@ impl NativeEncoder {
             for (name, lane, amount) in [("EnergyX", 3, energy), ("StarX", 4, stars)] {
                 if let Some(amount) = amount {
                     let mut row = Row { kind: RowKind::CardPreview, model: id(Namespace::CardId, card.index()),
-                        detail: [public_variable(name).unwrap(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
+                        detail: [public_variable(name).unwrap(), ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT, ContentId::ABSENT],
                         parent, owner, ..Row::default() };
                     ints(&mut row.numbers, &[(0, amount), (lane, amount)])?; Self::row(obs, row)?;
                 }

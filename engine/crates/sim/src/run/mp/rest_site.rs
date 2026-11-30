@@ -16,7 +16,14 @@ pub(super) struct SeatRest {
     heal_pending: bool,
     heal_cards: Vec<Vec<Card>>,
     heal_potions: Vec<PotionId>,
+    /// RestSiteSynchronizer's completionTaskSource: no option remains (ChooseOption,
+    /// RestSiteSynchronizer.cs:209-213) or the seat skipped the rest (:126-136).
     completed: bool,
+    // NRestSiteRoom enables proceed only after AfterSelectingOptionAsync.
+    option_selected: bool,
+    /// The seat clicked NRestSiteRoom's proceed (OnProceedButtonReleased opens the map,
+    /// NRestSiteRoom.cs:466-469); the room exits once every seat has.
+    proceeded: bool,
 }
 
 #[cfg(test)]
@@ -58,6 +65,45 @@ mod tests {
     }
 
     #[test]
+    fn clone_option_follows_the_nonlocal_owners_deck() {
+        let specs = [
+            crate::run::mp::PlayerSpec { net_id: 100, character: crate::run::mp::Character::Ironclad },
+            crate::run::mp::PlayerSpec { net_id: 101, character: crate::run::mp::Character::Silent },
+        ];
+        let mut run = MpRun::new("73001", &specs, 0).unwrap();
+        let owner = run.roster.player_mut(1).unwrap();
+        assert!(owner.deck[0].apply_static_enchantment(crate::tables::EnchantmentId::Clone, 4));
+        run.enter_rest_site().unwrap();
+        assert!(!run.rest_options(100, 0).unwrap().contains(&("CLONE", true)));
+        assert!(run.rest_options(101, 1).unwrap().contains(&("CLONE", true)));
+        run.roster.player_mut(1).unwrap().deck.remove(0);
+        run.enter_rest_site().unwrap();
+        assert!(!run.rest_options(101, 1).unwrap().iter().any(|(id, _)| *id == "CLONE"));
+    }
+
+    #[test]
+    fn clone_option_disables_once_its_card_leaves_the_deck_during_the_rest_site() {
+        let specs = [
+            crate::run::mp::PlayerSpec { net_id: 100, character: crate::run::mp::Character::Ironclad },
+            crate::run::mp::PlayerSpec { net_id: 101, character: crate::run::mp::Character::Silent },
+        ];
+        let mut run = MpRun::new("73001", &specs, 0).unwrap();
+        let owner = run.roster.player_mut(1).unwrap();
+        assert!(owner.deck[0].apply_static_enchantment(crate::tables::EnchantmentId::Clone, 4));
+        let mut tent = Relic::new(RelicId::MiniatureTent);
+        tent.owner = 1;
+        owner.relics.push(tent);
+        run.enter_rest_site().unwrap();
+        assert!(run.rest_options(101, 1).unwrap().contains(&("CLONE", true)));
+        run.roster.player_mut(1).unwrap().deck.remove(0);
+        let heal = run.rest_options(101, 1).unwrap().iter().position(|o| o.0 == "HEAL").unwrap();
+        run.choose_rest_option(101, 1, heal).unwrap();
+        assert!(run.rest_options(101, 1).unwrap().contains(&("CLONE", false)));
+        let clone = run.rest_options(101, 1).unwrap().iter().position(|o| o.0 == "CLONE").unwrap();
+        assert_eq!(run.choose_rest_option(101, 1, clone), Err("rest option disabled"));
+    }
+
+    #[test]
     fn lift_and_dig_apply_only_to_the_rest_option_owner() {
         for (id,option) in [(RelicId::Girya,"LIFT"),(RelicId::Shovel,"DIG")] {
             let mut run=party();
@@ -82,15 +128,19 @@ mod tests {
         let mut run=party();
         let mut egg=crate::card::Card::from_factory(crate::tables::CardId::ByrdonisEgg,false,900).unwrap();
         egg.owner=1;
+        let mut second = egg.clone();
+        second.instance_id = 901;
         run.roster.player_mut(1).unwrap().deck.push(egg);
-        run.roster.next_card_id=900;
+        run.roster.player_mut(1).unwrap().deck.push(second);
+        run.roster.next_card_id=901;
         run.enter_rest_site().unwrap();
+        assert_eq!(run.rest_options(101,1).unwrap().iter().filter(|o|o.0=="HATCH").count(),1);
         let index=run.rest_options(101,1).unwrap().iter().position(|o|o.0=="HATCH").unwrap();
         run.choose_rest_option(101,1,index).unwrap();
         let p=run.roster.player(1).unwrap();
         assert!(p.relics.iter().any(|r|r.id==RelicId::Byrdpip && r.owner==1));
         assert!(!p.deck.iter().any(|c|c.id==crate::tables::CardId::ByrdonisEgg));
-        assert!(p.deck.iter().any(|c|c.id==crate::tables::CardId::ByrdSwoop && c.owner==1));
+        assert_eq!(p.deck.iter().filter(|c|c.id==crate::tables::CardId::ByrdSwoop && c.owner==1).count(),2);
         assert!(run.rest_options(101,1).unwrap().is_empty());
         assert!(!run.roster.player(0).unwrap().relics.iter().any(|r|r.id==RelicId::Byrdpip));
     }
@@ -115,11 +165,50 @@ mod tests {
             assert_eq!(run.roster.player(owner).unwrap().hp, 12 + 24 + 15);
             assert_eq!(run.phase, MpPhase::RestSite);
             for other in 0..4 {
-                if other != owner { assert_eq!(run.roster.player(other).unwrap().hp, 80); }
-                run.skip_rest_remaining(100 + other as u64, other).unwrap();
+                if other == owner { continue; }
+                assert_eq!(run.roster.player(other).unwrap().hp, 80);
+                // NRestSiteRoom proceed stays disabled until an option is chosen.
+                assert!(run.skip_rest_remaining(100 + other as u64, other).is_err());
+                run.choose_rest_option(100 + other as u64, other, 0).unwrap();
+            }
+            // Every seat chose: each now sees only its enabled proceed, and the party
+            // leaves once all of them clicked it.
+            for seat in 0..4 {
+                assert_eq!(run.phase, MpPhase::RestSite);
+                assert!(run.native_rest_completed(seat) && !run.native_rest_menu_available(seat));
+                assert!(run.native_rest_proceed_available(seat));
+                run.skip_rest_remaining(100 + seat as u64, seat).unwrap();
+                assert!(run.skip_rest_remaining(100 + seat as u64, seat).is_err() || run.phase == MpPhase::Map);
             }
             assert_eq!(run.phase, MpPhase::Map);
         }
+    }
+
+    #[test]
+    fn a_proceeded_seat_votes_on_its_map_while_teammates_still_choose() {
+        // NRestSiteRoom proceed opens that player's map with travel enabled
+        // (NRestSiteRoom.cs:458-469); the room exits once every rest site completed
+        // (RestSiteRoom.cs:45) and the travel needs every seat's vote (MapSelectionSynchronizer.cs:72).
+        let mut run = party();
+        run.enter_rest_site().unwrap();
+        let (col, row) = run.world.run.coord.unwrap();
+        // MpRun::vote's arrival (AfterMapLocationChanged).
+        run.voting.on_location_changed(run.world.run.act_index as usize, crate::run::Coord::new(col, row));
+        let child = run.world.map.point(crate::run::Coord::new(col, row)).unwrap().children[0];
+        let dest = run.world.map.points[child as usize].coord;
+        for seat in 0..4 { run.choose_rest_option(100 + seat as u64, seat, 0).unwrap(); }
+        assert!(run.vote(100, 0, dest).is_err(), "the map opens on proceed");
+        for seat in 0..3 {
+            run.skip_rest_remaining(100 + seat as u64, seat).unwrap();
+            run.vote(100 + seat as u64, seat, dest).unwrap();
+        }
+        assert_eq!(run.phase, MpPhase::RestSite);
+        assert!(run.vote(103, 3, dest).is_err(), "seat 3 is still on its rest screen");
+        run.skip_rest_remaining(103, 3).unwrap();
+        assert_eq!(run.phase, MpPhase::Map);
+        assert!(run.voting.votes()[..3].iter().all(Option::is_some), "votes cast from the rest map survive the room exit");
+        run.vote(103, 3, dest).unwrap();
+        assert_eq!(run.world.run.coord, Some((dest.col, dest.row)));
     }
 
     #[test]
@@ -247,15 +336,80 @@ mod tests {
         // applies the target's normal rest-site heal amount.
         let mut run = party();
         run.roster.player_mut(2).unwrap().hp = 20;
+        // RegalPillow.cs:28-36,56-60: Active on rest-site entry until the
+        // Owner's AfterRestSiteHeal, which a Mend on the Owner also fires.
+        for seat in [1, 2] {
+            let mut pillow = Relic::new(RelicId::RegalPillow);
+            pillow.owner = seat as u8;
+            pillow.flag1 = true;
+            run.roster.player_mut(seat).unwrap().relics.push(pillow);
+        }
+        let healed_here = |run: &MpRun, seat: usize| run.roster.player(seat).unwrap().relics.iter()
+            .find(|r| r.id == RelicId::RegalPillow).unwrap().flag1;
         run.enter_rest_site().unwrap();
+        assert!(!healed_here(&run, 1) && !healed_here(&run, 2));
         run.choose_rest_option(101, 1, 2).unwrap();
         let targets = run.rest_mend_targets(101, 1).unwrap().unwrap().to_vec();
         assert!(!targets.contains(&1));
         assert!(targets.contains(&2));
         assert!(run.select_rest_mend(100, 1, Some(2)).is_err());
         run.select_rest_mend(101, 1, Some(2)).unwrap();
-        assert_eq!(run.roster.player(2).unwrap().hp, 44);
+        let max_hp = run.roster.player(2).unwrap().max_hp;
+        assert_eq!(run.roster.player(2).unwrap().hp, 20 + rest::heal_amount(max_hp, true));
         assert_eq!(run.roster.player(1).unwrap().hp, 80);
+        assert!(healed_here(&run, 2) && !healed_here(&run, 1));
+    }
+
+
+    #[test]
+    fn evolve_and_restore_are_owner_scoped_and_preserve_non_combat_generation_stream() {
+        let mut run = party();
+        run.roster.player_mut(2).unwrap().rngs.non_combat_generation.choice_index(5);
+        let expected_rng = run.roster.player(2).unwrap().rngs.non_combat_generation.clone();
+        let mut pip = crate::relic::Relic::new(RelicId::Byrdpip);
+        pip.owner = 2;
+        pip.counter = 5;
+        run.roster.player_mut(2).unwrap().relics.push(pip);
+        let mut wuppy = crate::relic::Relic::new(RelicId::Wuppy);
+        wuppy.owner = 2;
+        wuppy.counter = 60;
+        wuppy.counter2 = 60;
+        wuppy.flag2 = true;
+        run.roster.player_mut(2).unwrap().relics.push(wuppy);
+        run.enter_rest_site().unwrap();
+        let opts = run.rest_options(102, 2).unwrap();
+        assert!(!opts.iter().any(|(id, _)| *id == "EVOLVE"));
+        assert_eq!(opts.iter().find(|(id, _)| *id == "RESTORE"), Some(&("RESTORE", false)));
+        assert_eq!(run.roster.player(2).unwrap().rngs.non_combat_generation, expected_rng);
+
+        let mut run = party();
+        let mut pip = crate::relic::Relic::new(RelicId::Byrdpip);
+        pip.owner = 1;
+        pip.counter = 6;
+        run.roster.player_mut(1).unwrap().relics.insert(0, pip);
+        let mut w1 = crate::relic::Relic::new(RelicId::Wuppy);
+        w1.owner = 2;
+        w1.counter = 18;
+        w1.counter2 = 60;
+        w1.flag2 = true;
+        let mut w2 = crate::relic::Relic::new(RelicId::Wuppy);
+        w2.owner = 2;
+        w2.counter = 12;
+        w2.counter2 = 30;
+        w2.flag2 = true;
+        run.roster.player_mut(2).unwrap().relics.extend([w1, w2]);
+        let other = format!("{:?}", run.roster.player(0).unwrap());
+        run.enter_rest_site().unwrap();
+        let evolve_idx = run.rest_options(101, 1).unwrap().iter().position(|&(id, ok)| id == "EVOLVE" && ok).unwrap();
+        let restore_idx = run.rest_options(102, 2).unwrap().iter().position(|&(id, ok)| id == "RESTORE" && ok).unwrap();
+        assert_eq!(run.rest_options(102, 2).unwrap().iter().filter(|(id, _)| *id == "RESTORE").count(), 1);
+        run.choose_rest_option(101, 1, evolve_idx).unwrap();
+        assert_eq!(run.roster.player(1).unwrap().relics[0].id, RelicId::Byrdine);
+        assert_eq!(run.roster.player(1).unwrap().relics[0].owner, 1);
+        run.choose_rest_option(102, 2, restore_idx).unwrap();
+        assert!(run.roster.player(2).unwrap().relics.iter()
+            .filter(|r| r.id == RelicId::Wuppy).all(|r| r.counter == r.counter2));
+        assert_eq!(format!("{:?}", run.roster.player(0).unwrap()), other);
     }
 }
 
@@ -276,6 +430,7 @@ impl MpRun {
         run.rngs.rewards=p.rngs.rewards.clone();
         run.rngs.shops=p.rngs.shops.clone();
         run.rngs.transformations=p.rngs.transformations.clone();
+        run.rngs.non_combat_generation=p.rngs.non_combat_generation.clone();
         run.relics = p.relics.clone();
         // Adapt the existing synchronous owner-zero hooks, not a solo manager.
         for relic in &mut run.relics { relic.owner = 0; }
@@ -299,6 +454,7 @@ impl MpRun {
         p.rngs.rewards=run.rngs.rewards;
         p.rngs.shops=run.rngs.shops;
         p.rngs.transformations=run.rngs.transformations;
+        p.rngs.non_combat_generation=run.rngs.non_combat_generation;
         p.relics = run.relics;
         self.roster.next_card_id = run.next_card_id;
         self.world.run.next_card_id = run.next_card_id;
@@ -343,9 +499,32 @@ impl MpRun {
     pub fn native_rest_completed(&self, seat: usize) -> bool {
         self.rest_sites.get(seat).is_some_and(|state| state.completed)
     }
+    /// The seat has left the rest site screen for the map.
+    pub fn native_rest_proceeded(&self, seat: usize) -> bool {
+        self.rest_sites.get(seat).is_some_and(|state| state.proceeded)
+    }
+    /// NRestSiteRoom's proceed button: disabled on entry (NRestSiteRoom.cs:219) and
+    /// enabled only by ShowProceedButton, after a successful option
+    /// (AfterSelectingOptionAsync :449, called by NRestSiteButton.SelectOption on success,
+    /// NRestSiteButton.cs:195-198) or when the option list is empty (OnActiveScreenUpdated
+    /// :541). A non-empty list of disabled options leaves it disabled: the game offers
+    /// no exit then (map travel is enabled by the same ShowProceedButton, :462). The game
+    /// never reaches that before a selection: RestSiteOption.Generate always adds
+    /// HealRestSiteOption (RestSiteOption.cs:52), which keeps the base IsEnabled => true
+    /// (:34; only Smith and Cook override it), and no ModifyRestSiteOptions hook removes it
+    /// (Midas removes only Smith, Midas.cs:31-39).
+    pub fn rest_proceed_enabled(&self, seat: usize) -> bool {
+        self.rest_sites.get(seat).is_some_and(|state| state.option_selected || state.native_options.is_empty())
+    }
+    /// Proceed is clickable: enabled, no option screen open, and not yet clicked.
+    pub fn native_rest_proceed_available(&self, seat: usize) -> bool {
+        self.rest_sites.get(seat).is_some_and(|state| !state.proceeded && state.smith.is_none()
+            && state.cook.is_none() && state.mend.is_none() && !state.heal_pending)
+            && self.rest_proceed_enabled(seat)
+    }
     pub fn native_rest_menu_available(&self, seat: usize) -> bool {
-        self.rest_sites.get(seat).is_some_and(|state| !state.completed && state.smith.is_none()
-            && state.mend.is_none() && !state.heal_pending)
+        self.rest_sites.get(seat).is_some_and(|state| !state.completed && !state.proceeded && state.smith.is_none()
+            && state.cook.is_none() && state.mend.is_none() && !state.heal_pending)
     }
 
     pub fn rest_smith_choices(&self, net_id: u64, seat: usize) -> Result<Option<&[u32]>, &'static str> {
@@ -414,7 +593,7 @@ impl MpRun {
                     let mut next_id = self.roster.next_card_id;
                     let cards = super::rewards::generate_card_reward(
                         self.roster.player_mut(seat).unwrap(), seat as u8,
-                        ascension, act, &mut next_id, 3, crate::tables::RoomType::Monster,&mut self.world.run.rngs.niche)?;
+                        ascension, act, &mut next_id, 3, crate::tables::RoomType::Monster,&mut self.world.run.rngs.niche,false)?;
                     self.roster.next_card_id = next_id;
                     self.rest_sites[seat].heal_cards.push(cards);
                 }
@@ -446,22 +625,20 @@ impl MpRun {
         self.roster.actor(net_id, seat)?;
         if self.phase != MpPhase::RestSite { return Err("not at rest site"); }
         let state = &self.rest_sites[seat];
-        if state.completed || state.smith.is_some() || state.cook.is_some() || state.mend.is_some() || state.heal_pending {
+        if state.completed || state.proceeded || state.smith.is_some() || state.cook.is_some() || state.mend.is_some() || state.heal_pending {
             return Err("rest choice unavailable");
         }
         let &(kind, enabled) = state.native_options.get(index).ok_or("invalid rest option")?;
         if !enabled { return Err("rest option disabled"); }
         // DreamCatcher creates a Monster-source CardReward, so CardFactory's
         // creation/option hooks and CardReward alternatives still apply at a
-        // rest site. Only SilkenTress is implemented by the MP reward factory.
+        // rest site. Unsupported reward alternatives and pools require a refusal.
         // LastingCandy's early hook requires a combat room, unlike these hooks.
         // Refuse unsupported owner combinations before healing or drawing RNG.
         let relics = &self.roster.player(seat).unwrap().relics;
         if kind == rest::RestOptionKind::Heal && relics.iter().any(|r| r.enabled && r.id == RelicId::DreamCatcher)
             && relics.iter().any(|r| r.enabled && matches!(r.id,
-                RelicId::DingyRug
-                | RelicId::Glitter | RelicId::LavaLamp
-                | RelicId::PaelsWing | RelicId::PrismaticGem | RelicId::SilverCrucible
+                RelicId::PaelsWing | RelicId::PrismaticGem | RelicId::SilverCrucible
                 ))
         {
             return Err("unported multiplayer rest card reward modifier");
@@ -517,6 +694,7 @@ impl MpRun {
                 relic.owner=seat as u8;
                 relic.floor_added_to_deck=next.world.run.total_floor;
                 next.roster.player_mut(seat).unwrap().relics.push(relic);
+                next.record_relic_seen(seat, RelicId::Byrdpip);
                 let eggs:Vec<_>=next.roster.player(seat).unwrap().deck.iter()
                     .filter(|c|c.id==crate::tables::CardId::ByrdonisEgg).map(|c|c.instance_id).collect();
                 for egg in eggs {
@@ -529,7 +707,30 @@ impl MpRun {
                 }
                 next.finish_rest_choice(seat,rest::RestOptionKind::Hatch);
             }
-            rest::RestOptionKind::Clone => return Err("unported multiplayer rest option"),
+            rest::RestOptionKind::Evolve => {
+                if !rest::execute_evolve(&mut run, crate::combat::PLAYER)? {
+                    return Err("rest evolve unavailable");
+                }
+                next.carry_rest_context(seat, run);
+                next.record_relic_seen(seat, RelicId::Byrdine);
+                next.finish_rest_choice(seat, rest::RestOptionKind::Evolve);
+            }
+            rest::RestOptionKind::Restore => {
+                rest::execute_restore(&mut run.relics, crate::combat::PLAYER);
+                next.carry_rest_context(seat, run);
+                next.finish_rest_choice(seat, rest::RestOptionKind::Restore);
+            }
+            rest::RestOptionKind::Clone => {
+                let originals: Vec<_> = next.roster.player(seat).unwrap().deck.iter()
+                    .filter(|card| card.enchantments.iter().any(|(id, _)| *id == crate::tables::EnchantmentId::Clone))
+                    .cloned().collect();
+                for mut card in originals {
+                    next.roster.next_card_id += 1;
+                    card.instance_id = next.roster.next_card_id;
+                    super::cards::add(&mut next.roster, &mut next.world.run, seat, card)?;
+                }
+                next.finish_rest_choice(seat, kind);
+            }
         }
         *self = next;
         Ok(())
@@ -577,35 +778,67 @@ impl MpRun {
     }
 
     fn finish_rest_choice(&mut self, seat: usize, kind: rest::RestOptionKind) {
+        self.rest_sites[seat].option_selected = true;
         let keep = rest::miniature_tent(&self.rest_context(seat));
         if keep {
             self.rest_sites[seat].options.retain(|(option, _)| *option != kind.legacy_id());
             self.rest_sites[seat].native_options.retain(|(candidate, _)| *candidate != kind);
+            // AfterSelectingOptionAsync rebuilds the buttons (UpdateRestSiteOptions,
+            // NRestSiteRoom.cs:448, 339-341) from the live IsEnabled (NRestSiteButton.cs:150):
+            // Smith needs an upgradable card (SmithRestSiteOption.cs:49), Cook two removable
+            // cards (CookRestSiteOption.cs:36); every other option keeps the base true
+            // (RestSiteOption.cs:34).
+            let mut run = self.rest_context(seat);
+            let smith = !rest::upgradable_indices(&mut run).is_empty();
+            let cook = rest::removable_indices(&run).len() >= 2;
+            let restore = rest::restore_option(&run.relics, crate::combat::PLAYER).unwrap_or(false);
+            // CloneRestSiteOption.IsEnabled (0.114.0) needs a Clone card still in the deck.
+            let clone = rest::has_clone_card(&run.deck);
+            let state = &mut self.rest_sites[seat];
+            for (option, (candidate, enabled)) in state.options.iter_mut().zip(state.native_options.iter_mut()) {
+                *enabled = match candidate {
+                    rest::RestOptionKind::Smith => smith,
+                    rest::RestOptionKind::Cook => cook,
+                    rest::RestOptionKind::Restore => restore,
+                    rest::RestOptionKind::Clone => clone,
+                    _ => true,
+                };
+                option.1 = *enabled;
+            }
         } else {
             self.rest_sites[seat].options.clear();
             self.rest_sites[seat].native_options.clear();
         }
+        // The seat stays on the rest screen with proceed enabled (ShowProceedButton).
         if self.rest_sites[seat].options.is_empty() { self.rest_sites[seat].completed = true; }
-        self.advance_rest();
     }
 
+    /// NRestSiteRoom proceed: opens the map. Options left behind (Miniature Tent) are skipped
+    /// when the room exits (RestSiteRoom.Exit -> BeforeLocalRestSiteExited, RestSiteRoom.cs:43;
+    /// RestSiteSynchronizer.cs:217-226), so the sim skips them here.
     pub fn skip_rest_remaining(&mut self, net_id: u64, seat: usize) -> Result<(), &'static str> {
         self.roster.actor(net_id, seat)?;
-        if !matches!(self.phase, MpPhase::RestSite | MpPhase::Map) ||
-            self.world.run.room_type != RoomType::RestSite || self.rest_sites.is_empty() {
+        if self.phase != MpPhase::RestSite || self.world.run.room_type != RoomType::RestSite || self.rest_sites.is_empty() {
             return Err("not at rest site");
         }
+        if self.rest_sites[seat].proceeded { return Err("rest seat already proceeded"); }
         if self.rest_sites[seat].smith.is_some() { return Err("rest smith selection pending"); }
         if self.rest_sites[seat].cook.is_some() { return Err("rest cook selection pending"); }
+        if self.rest_sites[seat].mend.is_some() { return Err("rest mend selection pending"); }
         if self.rest_sites[seat].heal_pending { return Err("rest heal rewards pending"); }
+        if !self.rest_proceed_enabled(seat) { return Err("rest proceed disabled before an option is selected"); }
         self.rest_sites[seat].options.clear();
         self.rest_sites[seat].native_options.clear();
         self.rest_sites[seat].completed = true;
+        self.rest_sites[seat].proceeded = true;
         self.advance_rest();
         Ok(())
     }
 
+    /// RestSiteRoom.Exit awaits AfterAllRestSitesCompleted (RestSiteRoom.cs:45); the party
+    /// travels once every seat has proceeded to the map. Seats that proceeded earlier may
+    /// already have voted (MpRun::vote); those votes are kept.
     fn advance_rest(&mut self) {
-        if self.rest_sites.iter().all(|s| s.completed) { self.finish_noncombat(); }
+        if self.rest_sites.iter().all(|s| s.proceeded) { self.phase = MpPhase::Map; }
     }
 }

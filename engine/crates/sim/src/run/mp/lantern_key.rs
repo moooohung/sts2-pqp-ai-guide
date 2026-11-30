@@ -10,7 +10,7 @@ impl MpRun {
             match lantern_key::choose(&mut event, option)? {
                 Action::Return(effect) => {
                     self.apply_event_effect(seat, effect, &mut event)?;
-                    self.finish_event_seat(seat);
+                    self.finish_event(seat, event);
                 }
                 Action::Keep => {
                     self.events[seat] = Some(event);

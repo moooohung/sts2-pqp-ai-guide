@@ -1,7 +1,8 @@
 use sts2_sim::{combat::Combat, rng::Rng, run::{RunManager, RunOptions}, tables::{CardId, PowerId}};
 
 #[test]
-fn stratagem_deselect_fails_closed_before_losing_hashset_order() {
+fn stratagem_pick_after_a_deselect_refills_the_freed_hash_set_slot() {
+    // NCombatPileCardSelectScreen's HashSet: A, B, unpick A, pick C returns C, B.
     for owner in 0..4 {
         let mut run = RunManager::new(1, RunOptions::default()).run_ctx().clone();
         run.deck.clear();
@@ -15,11 +16,10 @@ fn stratagem_deselect_fails_closed_before_losing_hashset_order() {
         }
         c.apply_power_to(owner, PowerId::Stratagem, 2, Some(owner));
         c.shuffle_if_needed(owner);
-        assert!(c.resolve_pending_choice(Some(0)));
-        assert!(c.resolve_pending_choice(Some(1)));
-        let selected = c.choice_selected.clone();
-        assert!(!c.resolve_pending_choice(Some(0)));
-        assert_eq!(c.choice_selected, selected);
-        assert_eq!(c.fault, Some("Stratagem deselection requires HashSet slot order"));
+        let options = c.choice_options.clone();
+        for i in [0, 1, 0, 2] { assert!(c.resolve_pending_choice(Some(i))); }
+        assert!(c.resolve_pending_choice(None));
+        assert_eq!(c.fault, None);
+        assert_eq!(c.players[owner].hand.as_slice(), &[options[2], options[1]]);
     }
 }

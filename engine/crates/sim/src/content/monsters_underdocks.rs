@@ -417,7 +417,8 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
 
         (MonsterKind::GasBomb, "EXPLODE_MOVE") => {
             c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 9, 8), 1);
-            c.kill_creature(e);
+            // GasBomb.cs:71: skip Kill if the attack already killed it.
+            if !c.cr(e).is_dead() { c.kill_creature(e); }
         }
         (MonsterKind::LivingFog, "ADVANCED_GAS_MOVE") => {
             c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 9, 8), 1);
@@ -631,7 +632,8 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
             add(c, MonsterKind::FossilStalker, 0);
         }
         E::GremlinMercNormal => {
-            add(c, MonsterKind::GremlinMerc, 0);
+            let (cr, ai) = c.create_monster(MonsterKind::GremlinMerc, 0);
+            c.add_enemy_in_slot(cr, ai, Some("merc"));
         }
         E::HauntedShipNormal => {
             add(c, MonsterKind::HauntedShip, 0);

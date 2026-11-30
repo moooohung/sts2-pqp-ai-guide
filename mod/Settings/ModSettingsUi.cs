@@ -30,8 +30,12 @@ static partial class ModSettingsUi
         internal static readonly StringName Rules = "hpr_original_rules";
         internal static readonly StringName Clone = "hpr_ai_recommendations";
     }
-    static readonly AccessTools.FieldRef<NRunTimerHoverTip, IHoverTip> hoverTip =
-        AccessTools.FieldRefAccess<NRunTimerHoverTip, IHoverTip>("_hoverTip");
+    // Its own class: the lookup runs, and can fail, only when a row's hover tip is set.
+    static class HoverTip
+    {
+        internal static readonly AccessTools.FieldRef<NRunTimerHoverTip, IHoverTip> Of =
+            AccessTools.FieldRefAccess<NRunTimerHoverTip, IHoverTip>("_hoverTip");
+    }
 
     internal enum RowKind { Option, Status }
     // One row in screen order: its label, its hover tip and what its tickbox reads and writes. AddRows clones a
@@ -45,38 +49,40 @@ static partial class ModSettingsUi
     static readonly List<MegaRichTextLabel> modTitles = new();
     static readonly List<(NModInfoContainer Info, Mod Mod)> modInfos = new();
 
-    static void Patch(Harmony harmony, Type type, string method, string? prefix = null, string? postfix = null) =>
+    static void Patch(GamePatcher harmony, Type type, string method, string? prefix = null, string? postfix = null) =>
         harmony.Patch(AccessTools.DeclaredMethod(type, method) ?? throw new MissingMethodException(type.Name, method),
             prefix: prefix is null ? null : new HarmonyMethod(typeof(ModSettingsUi), prefix),
             postfix: postfix is null ? null : new HarmonyMethod(typeof(ModSettingsUi), postfix));
 
-    internal static void Install(Harmony harmony)
+    internal static void Install(GamePatcher harmony)
     {
-        VanillaGuard.ContentPools.Install(harmony);
+        GameFeatures.Install(GameFeature.OriginalRules, harmony.Harmony, patcher => VanillaGuard.ContentPools.Install(patcher));
         // The run-timer guards go first: without them a cloned tickbox would drive the real
         // run-timer setting, so a failure there leaves the rows out (the exception aborts).
         foreach (string name in new[] { "OnTick", "OnUntick" })
             Patch(harmony, typeof(NRunTimerTickbox), name, prefix: nameof(OriginalUnlessClone));
         Patch(harmony, typeof(NRunTimerTickbox), nameof(NRunTimerTickbox.SetFromSettings), prefix: nameof(SetCloneFromSettings));
         Patch(harmony, typeof(NSettingsScreen), nameof(NSettingsScreen._Ready), postfix: nameof(AddRows));
-        AiAdvisor.Changed += Refresh;
-        RecommendationSettings.ShowRecommendationsChanged += Refresh;
-        RecommendationSettings.BadgeVisibilityChanged += Refresh;
-        OriginalRulesSettings.Changed += Refresh;
-        InstallSharing();
-        UiText.LanguageChanged += RefreshLanguage;
-        UiText.Subscribe();
         UiGuard.Run("mod name hooks", () =>
         {
             Patch(harmony, typeof(NModMenuRow), nameof(NModMenuRow._Ready), postfix: nameof(NameModRow));
             Patch(harmony, typeof(NModInfoContainer), nameof(NModInfoContainer.Fill), postfix: nameof(NameModInfo));
         });
+        harmony.Activate(() => AiAdvisor.Changed += Refresh, () => AiAdvisor.Changed -= Refresh);
+        harmony.Activate(() => RecommendationSettings.ShowRecommendationsChanged += Refresh,
+            () => RecommendationSettings.ShowRecommendationsChanged -= Refresh);
+        harmony.Activate(() => RecommendationSettings.BadgeVisibilityChanged += Refresh,
+            () => RecommendationSettings.BadgeVisibilityChanged -= Refresh);
+        harmony.Activate(() => OriginalRulesSettings.Changed += Refresh, () => OriginalRulesSettings.Changed -= Refresh);
+        InstallSharing(harmony);
+        // The game's own locale subscription is UiText's, shared by every feature that shows text (UiText.Get).
+        harmony.Activate(() => UiText.LanguageChanged += RefreshLanguage, () => UiText.LanguageChanged -= RefreshLanguage);
     }
 
     delegate RowDef OptionRow(string name, Func<string> title, Func<bool> read, Action<bool> write,
         Func<bool> visible, bool disclosure = false, Func<string>? description = null);
     // Online edition only (ModSettingsUi.Sharing.cs): sharing settings, data deletion and policy links.
-    static partial void InstallSharing();
+    static partial void InstallSharing(GamePatcher harmony);
     static partial void AddSharingRows(List<RowDef> defs, OptionRow option);
 
     // On a failure both prefixes run the game's original, as if the mod were absent.
@@ -160,7 +166,8 @@ static partial class ModSettingsUi
     // status line says why; consent, replay saving, deletion, local storage and the links are always shown.
     internal static IReadOnlyList<RowDef> Definitions()
     {
-        bool guide = GameBuild.PolicyEnabled;
+        // A feature the start-up self-check turned off (GameFeatures) shows no toggle.
+        bool guide = GameBuild.PolicyEnabled && GameFeatures.Enabled(GameFeature.Recommendations);
         bool expanded = false; // per settings screen, like every row's state below
         string Ai() => UiText.Get("settings_show_ai_recommendations");
         string AiTip() => (UiText.Get("settings_show_ai_recommendations_description") + "\n\n" + StatusText()).TrimEnd();
@@ -186,8 +193,8 @@ static partial class ModSettingsUi
             () => RecommendationSettings.TopPickOnly, value => RecommendationSettings.TopPickOnly = value,
             () => guide && RecommendationSettings.ShowRecommendations && expanded));
         defs.Add(new(RulesName, () => UiText.Get("settings_original_rules"), () => UiText.Get("settings_original_rules"),
-            () => UiText.Get("settings_original_rules_description"), Read: () => OriginalRulesSettings.Enabled,
-            Write: value => OriginalRulesSettings.Enabled = value));
+            () => UiText.Get("settings_original_rules_description"), () => GameFeatures.Enabled(GameFeature.OriginalRules),
+            Read: () => OriginalRulesSettings.Enabled, Write: value => OriginalRulesSettings.Enabled = value));
         AddSharingRows(defs, Option);
         defs.Add(new(StatusName, StatusText, Ai, AiTip, () => ShouldShowStatus(StatusText()), Kind: RowKind.Status));
         return defs;
@@ -272,7 +279,7 @@ static partial class ModSettingsUi
             else if (row.Tickbox is { } tickbox && def.Read is { } read) tickbox.IsTicked = read();
             // Its own guard: a tip that cannot be built never leaves the other rows with the cloned line's text.
             if (row.Tip is { } tip && GodotObject.IsInstanceValid(tip))
-                UiGuard.Run("settings hover tip", () => hoverTip(tip) = Tip(def));
+                UiGuard.Run("settings hover tip", () => HoverTip.Of(tip) = Tip(def));
         }
         foreach (var panel in resized)
         {

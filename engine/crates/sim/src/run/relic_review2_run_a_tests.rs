@@ -117,7 +117,9 @@ fn foreign_discard_potion_refuses_in_every_phase_before_local_inventory_changes(
             let mut action = RunAction::new(RunActionKind::DiscardPotion);
             action.player_id = Some(PLAYER_ID + seat);
             action.slot_index = Some(0); action.potion_id = Some(PotionId::Firepotion);
-            assert_eq!(mgr.take_action(action), Err("owner pickup needs MP run layer"));
+            // An ended run refuses every action before owner routing.
+            assert_eq!(mgr.take_action(action), Err(if phase == RunPhase::RunOver {
+                "run is over" } else { "owner pickup needs MP run layer" }));
             assert_eq!(format!("{:?}", mgr.run_ctx()), before, "{phase:?} seat {seat}");
         }
     }
@@ -165,17 +167,27 @@ fn driftwood_action_and_execution_both_require_local_owner() {
     }
 }
 
+/// Claims every GoldReward button (GoldReward.OnSelect -> PlayerCmd.GainGold);
+/// gold sorts first in the RewardsSet (RewardsSetIndex 1).
+fn claim_gold(mgr: &mut RunManager) {
+    while mgr.reward.items.iter().any(|i| !i.consumed && matches!(i.kind, RewardItemKind::Gold(_))) {
+        mgr.collect_gold_reward(0).unwrap();
+    }
+}
+
 #[test]
 fn combat_reward_gold_uses_shared_ectoplasm_owner_aware_gain_path() {
     for room in [RoomType::Monster, RoomType::Elite, RoomType::Boss] {
         let mut baseline = manager(); baseline.run_ctx_mut().gold = 100;
         baseline.generate_combat_rewards(room);
+        claim_gold(&mut baseline);
         assert!(baseline.run_ctx().gold > 100);
         for owner in 0..4 {
             let mut mgr = manager(); mgr.run_ctx_mut().gold = 100;
             let mut r = Relic::new(RelicId::Ectoplasm); r.owner = owner;
             mgr.run_ctx_mut().relics.push(r);
             mgr.generate_combat_rewards(room);
+            claim_gold(&mut mgr);
             assert_eq!(mgr.run_ctx().gold, if owner == 0 { 100 } else { baseline.run_ctx().gold });
             assert_eq!(mgr.run_ctx().rngs.rewards.counter, baseline.run_ctx().rngs.rewards.counter);
         }

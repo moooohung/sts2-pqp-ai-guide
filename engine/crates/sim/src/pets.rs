@@ -1,7 +1,7 @@
 //! Event-pet allies used by Byrdpip and Pael's Legion.
 
 use crate::card::{CId, KRef};
-use crate::combat::{AttackCtx, Combat, Props};
+use crate::combat::{Combat, Props};
 use crate::creature::Creature;
 use crate::hooks::Ev;
 use crate::tables::{Hook, PowerId, RelicId};
@@ -116,14 +116,9 @@ impl Combat {
         self.flush_pending_attack();
         let previous_card = self.active_card.replace(k);
         self.damage_depth += 1;
-        self.attack_stack.push(AttackCtx {
-            attacker: Some(pet), target, props: Props::MOVE, base_damage: None, results: Vec::new(),
-        });
-        self.fire(Hook::BeforeAttack, Ev::Attack {
-            attacker: Some(pet), target, props: Props::MOVE, card: Some(k),
-        }, None);
+        self.begin_attack(Some(pet), target, Props::MOVE, Some(k));
         let mut lost = 0;
-        for _ in 0..hits {
+        for _ in 0..self.attack_hit_count(k, hits) {
             if self.cr(pet).is_dead() { break; }
             let random_target;
             let targets = if random {
@@ -149,8 +144,11 @@ impl Combat {
                 self.kill_creature(t);
             }
         }
-        let attack = self.attack_stack.pop().unwrap();
-        self.finish_attack_hooks(attack);
+        // The command's Hook.AfterAttack waits for damage callbacks parked behind a choice;
+        // the card's frame, which owns the command, then finishes it.
+        if self.pending_choice.is_none() {
+            self.flush_pending_attack();
+        }
         self.damage_depth -= 1;
         self.active_card = previous_card;
         if self.damage_depth == 0 {
@@ -169,7 +167,41 @@ impl Combat {
         if !matches!(id, RelicId::Byrdpip | RelicId::PaelsLegion) || !self.cr(owner).is_player {
             return None;
         }
-        let name = id.name();
+        self.add_named_pet(owner, id.name(), EVENT_PET_HP, EVENT_PET_HP)
+    }
+
+    /// Byrdine.cs:76-84: PlayerCmd.AddPet<ByrdineMonster> (9999 HP, not interactable).
+    pub(crate) fn summon_byrdine(&mut self, owner: CId) -> Option<CId> {
+        if !self.cr(owner).is_player { return None; }
+        self.add_named_pet(owner, "BYRDINE_MONSTER", EVENT_PET_HP, EVENT_PET_HP)
+    }
+
+    /// Wuppy.cs:132-139: a fresh Wuppy monster with the relic's MaxHp/CurrentHp
+    /// (relic counter2/counter), registered as the owner's pet.
+    pub(crate) fn summon_wuppy(&mut self, owner: CId, relic: usize) -> Option<CId> {
+        if !self.cr(owner).is_player { return None; }
+        let (max_hp, hp) = (self.run.relics[relic].counter2, self.run.relics[relic].counter);
+        // Wuppy.cs:134-137: CreateCreature at the monster's own 50 HP (Monsters/Wuppy.cs:15-17),
+        // WuppysLoyaltyPower(1) while it is still alive (another loyalty's ShouldAllowHitting
+        // refuses a dead creature), and only then SetMaxHp / SetCurrentHp from the relic.
+        let created = self.creatures.len();
+        let pet = self.add_named_pet(owner, "WUPPY", 50, 50)?;
+        if usize::from(pet) == created {
+            self.apply_power_to(pet, PowerId::WuppysLoyalty, 1, None);
+            let creature = self.cr_mut(pet);
+            creature.max_hp = max_hp;
+            creature.hp = hp.clamp(0, max_hp.max(0));
+        }
+        Some(pet)
+    }
+
+    /// The owner's WuppysLoyaltyPower pet (Owner.PetOwner == owner), dead or alive.
+    pub(crate) fn wuppy(&self, owner: CId) -> Option<CId> {
+        if !self.players.is_player(owner) { return None; }
+        self.players[owner].pets.iter().copied().find(|&c| self.has_power(c, PowerId::WuppysLoyalty))
+    }
+
+    fn add_named_pet(&mut self, owner: CId, name: &'static str, max_hp: i32, hp: i32) -> Option<CId> {
         if let Some(&existing) = self.players[owner].pets.iter().find(|&&c| {
             let ally = self.cr(c);
             ally.is_pet && ally.pet_owner == Some(owner) && ally.monster_id == name
@@ -181,7 +213,7 @@ impl Combat {
             return None;
         }
 
-        let mut pet = Creature::player(EVENT_PET_HP, EVENT_PET_HP);
+        let mut pet = Creature::player(max_hp, hp);
         pet.is_player = false;
         pet.is_pet = true;
         pet.pet_owner = Some(owner);

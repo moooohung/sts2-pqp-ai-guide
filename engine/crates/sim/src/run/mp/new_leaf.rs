@@ -51,7 +51,7 @@ impl MpRun {
     }
 
     fn finish_new_leaf(&mut self, seat: usize, instance_id: u32) -> Result<(), &'static str> {
-        // NewLeaf.cs:22-27 passes RunState.Rng.Niche to CardCmd.TransformToRandom.
+        // NewLeaf.cs:22-27 passes Owner.PlayerRng.Transformations to CardCmd.TransformToRandom.
         // CardCmd.Transform materializes the replacement before removing the
         // original, then runs normal owner-local deck-add hooks.
         let original = self.roster.player(seat).unwrap().deck.iter()
@@ -62,7 +62,7 @@ impl MpRun {
         }
         let candidates = super::super::card_pools::transformations(&original, true)?;
         if candidates.is_empty() { return Err("empty multiplayer transform pool"); }
-        let id = candidates[self.world.run.rngs.niche.choice_index(candidates.len())];
+        let id = candidates[self.roster.player_mut(seat).unwrap().rngs.transformations.choice_index(candidates.len())];
         self.roster.next_card_id += 1;
         let mut replacement = Card::from_factory(id, false, self.roster.next_card_id)
             .ok_or("transform card factory")?;

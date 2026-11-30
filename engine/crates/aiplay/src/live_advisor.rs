@@ -11,6 +11,9 @@ pub struct SeatAdvice {
     pub decision:DecisionId,
     pub slots:Vec<usize>,
     pub options:Vec<(Binding,f32)>,
+    /// The policy's log-probabilities, aligned with `options`. A distribution over part of
+    /// the options is renormalised from these: their probabilities may underflow to zero.
+    pub logp:Vec<f32>,
 }
 
 /// Longest one seat's search may run before it is abandoned and the plain advice stands.
@@ -31,8 +34,8 @@ pub struct Advisor {
     workspace:CpuWorkspace,
     relational:bool,
     pub meta:WebPolicyMeta,
-    // The mirror replays the whole run from its seed; one replay serves every request
-    // until the next consumed input (the C# side sends one request per seat).
+    // The mirror's pending decisions serve every request until the next consumed input
+    // (the C# side sends one request per seat).
     replayed:Option<Vec<sts2_human_replay::live::Pending>>,
     // The replayed run holds the hidden future; only search reads it, through determinization.
     replayed_run:Option<sts2_human_replay::live::LiveRun>,
@@ -65,40 +68,41 @@ impl Advisor {
                         None=>None,
                     };
                     let search=search_config(&request).map_err(error)?;
-                    let replay=if request["prefer_live"]==true {Err(fail_live("LIVE_REQUESTED"))}
-                        else {self.checked_pending(&request,search.as_ref())};
-                    match replay {
-                        Ok(value) if value.as_array().is_some_and(|v|!v.is_empty()) &&
-                            live.as_ref().is_none_or(|snapshot|self.live_parity(snapshot,None)
-                                .is_ok_and(|p|p["identical"]==true))=>Ok(value),
-                        other=>{
-                            if other.is_err() || live.is_some() {
-                                self.replay_clean=false;
-                            }
-                            if let Some(snapshot)=&live {
-                                self.live_pending(snapshot).map_err(error)
-                            }else{other.map_err(error)}
-                        },
+                    let (replay,accepted)=if request["prefer_live"]==true {(Err(fail_live("LIVE_REQUESTED")),false)}
+                        else {self.on_replay(|advisor|{
+                            let replay=advisor.checked_pending(&request,search.as_ref());
+                            // The replay's answer stands only when it advises a seat and agrees with the live state,
+                            // compared with the decision the seat's options reach (`live_parity`).
+                            let accepted=replay.as_ref().is_ok_and(|(value,reached)|value.as_array().is_some_and(|v|!v.is_empty()) &&
+                                live.as_ref().is_none_or(|snapshot|advisor.live_parity(snapshot,None,
+                                    reached.iter().find(|(seat,_)|*seat==snapshot.seat).map(|(_,p)|p))
+                                    .is_ok_and(|p|p["identical"]==true)));
+                            ((replay.map(|(value,_)|value),accepted),accepted)
+                        })};
+                    if accepted {return replay.map_err(error);}
+                    if replay.is_err() || live.is_some() {
+                        self.replay_clean=false;
                     }
+                    if let Some(snapshot)=&live {
+                        self.live_pending(snapshot).map_err(error)
+                    }else{replay.map_err(error)}
                 },
                 Some("live_parity")=>{
                     let snapshot=live_snapshot(&request["live_state"]).map_err(error)?;
-                    self.live_parity(&snapshot,Some(&request["live_state"])).map_err(error)
+                    self.on_replay(|advisor|{
+                        let report=advisor.live_parity(&snapshot,Some(&request["live_state"]),None);
+                        // A replay that disagrees with the live state may be the one at fault.
+                        let ok=report.as_ref().is_ok_and(|r|r["identical"]==true);
+                        (report,ok)
+                    }).map_err(error)
                 },
                 Some("pending")=>{
                     let search=search_config(&request).map_err(error)?;
-                    let pending=self.pending().map_err(error)?;
-                    let searched=match &search {Some(config)=>Some(self.search(config,None).map_err(error)?),None=>None};
-                    Ok(Value::Array(pending.into_iter().map(|s|{
-                        let mut seat=json!({"seat":s.decision.actor,"generation":s.decision.generation.to_string(),
-                            "options":s.options.iter().map(|(binding,probability)|
-                                json!({"binding":format!("{binding:?}"),"probability":probability})).collect::<Vec<_>>()});
-                        if let Some(searched)=&searched {
-                            seat["search"]=search_json(searched,s.decision.actor,|slot|s.slots.iter().position(|x|*x==slot)
-                                .map(|i|json!(format!("{:?}",s.options[i].0))));
-                        }
-                        seat
-                    }).collect()))
+                    self.on_replay(|advisor|{
+                        let pending=advisor.pending_json(search.as_ref());
+                        let ok=pending.is_ok();
+                        (pending,ok)
+                    }).map_err(error)
                 },
                 _=>Err(json!({"code":"UNKNOWN_OPERATION"})),
             }
@@ -118,10 +122,42 @@ impl Advisor {
             relational:observation_mode(&policy_fields(weights)?)?,replayed:None,replayed_run:None,advised:None,
             search_ws:None,searched:None,search_stalled:&SEARCH_STALLED_IN_PROCESS,search:super::search::search})
     }
+    /// `op`, a whole request on the replay at the consumed inputs, returning its answer and
+    /// whether that answer stands. When the replay was advanced rather than replayed from the
+    /// run start and `op` panics or its answer does not stand, everything derived from that
+    /// replay is dropped and `op` runs again on a fresh replay; that answer is final, and a
+    /// panic there propagates as before.
+    fn on_replay<T>(&mut self,mut op:impl FnMut(&mut Self)->(T,bool))->T {
+        let attempt=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||op(self)));
+        if self.mirror.as_ref().is_none_or(LiveMirror::fresh) {
+            return match attempt {Ok((answer,_))=>answer,Err(panic)=>std::panic::resume_unwind(panic)};
+        }
+        if let Ok((answer,true))=attempt {return answer;}
+        // Unwind safety: every field a panic may have left mid-update is reset here.
+        self.replayed=None;self.replayed_run=None;self.advised=None;self.searched=None;
+        self.workspace=CpuWorkspace::default();
+        self.mirror.as_mut().unwrap().restart();
+        op(self).0
+    }
+    fn pending_json(&mut self,search:Option<&super::search::SearchConfig>)->Result<Value,Failure>{
+        let pending=self.pending()?;
+        let searched=match search {Some(config)=>Some(self.search(config,None)?),None=>None};
+        Ok(Value::Array(pending.into_iter().map(|s|{
+            let mut seat=json!({"seat":s.decision.actor,"generation":s.decision.generation.to_string(),
+                "options":s.options.iter().map(|(binding,probability)|
+                    json!({"binding":format!("{binding:?}"),"probability":probability})).collect::<Vec<_>>()});
+            if let Some(searched)=&searched {
+                seat["search"]=search_json(searched,s.decision.actor,|slot|s.slots.iter().position(|x|*x==slot)
+                    .map(|i|json!(format!("{:?}",s.options[i].0))));
+            }
+            seat
+        }).collect()))
+    }
     fn replayed(&mut self)->Result<&[sts2_human_replay::live::Pending],Failure>{
         if self.replayed.is_none() {
-            let mirror=self.mirror.as_ref().ok_or_else(||fail_live("REPLAY_UNAVAILABLE"))?;
-            let (pending,run)=mirror.pending_with_run(sts2_policy::native::encoder_for_policy(self.relational))?;
+            let relational=self.relational;
+            let mirror=self.mirror.as_mut().ok_or_else(||fail_live("REPLAY_UNAVAILABLE"))?;
+            let (pending,run)=mirror.pending_with_run(||sts2_policy::native::encoder_for_policy(relational))?;
             self.replayed=Some(pending);self.replayed_run=Some(run);
         }
         Ok(self.replayed.as_deref().unwrap())
@@ -197,7 +233,7 @@ impl Advisor {
         Ok(())
     }
     fn live_pending(&mut self,snapshot:&sts2_native_obs::live::Snapshot)->Result<Value,Failure>{
-        let obs=snapshot.encode().map_err(|path|Failure{code:"LIVE_ENCODING_FAILED",seq:None,path})?;
+        let obs=snapshot.encode(self.relational).map_err(|path|Failure{code:"LIVE_ENCODING_FAILED",seq:None,path})?;
         let view=obs.view().map_err(|_|fail_live("LIVE_OBSERVATION_FAILED"))?;
         if !snapshot.options.iter().any(|option|option.legal){return Ok(json!([]));}
         let decision=NativeDecision::from_view(view).map_err(|_|fail_live("LIVE_POLICY_OBSERVATION_FAILED"))?;
@@ -219,20 +255,39 @@ impl Advisor {
     }
     /// `report` (the request's raw live state) asks for the full diagnostic report; the
     /// advice gate passes None and reads only `identical`.
-    fn live_parity(&mut self,snapshot:&sts2_native_obs::live::Snapshot,report:Option<&Value>)->Result<Value,Failure>{
-        let live=snapshot.encode().map_err(|path|Failure{code:"LIVE_ENCODING_FAILED",seq:None,path})?;
+    ///
+    /// The live screen is compared with what it shows: the replay's published decision as
+    /// the state, and as the actions those of `reached`, the decision the live options lead
+    /// to through their shared leading clicks (`checked_pending`: the solo chest button
+    /// before the relic choice the mod publishes on room entry), else the published one's.
+    /// The held-potion rule of `checked_pending` applies: potion candidates are compared
+    /// only when the live screen offers potion options.
+    fn live_parity(&mut self,snapshot:&sts2_native_obs::live::Snapshot,report:Option<&Value>,
+        reached:Option<&sts2_human_replay::live::Pending>)->Result<Value,Failure>{
+        use sts2_native_obs::ActionKind;
+        let live=snapshot.encode(self.relational).map_err(|path|Failure{code:"LIVE_ENCODING_FAILED",seq:None,path})?;
         let relational=self.relational;
         let pending=self.replayed()?;
         let replay=pending.iter().find(|p|p.decision.actor==snapshot.seat)
             .ok_or_else(||fail_live("REPLAY_SEAT_UNAVAILABLE"))?;
         let live_view=live.view().map_err(|_|fail_live("LIVE_OBSERVATION_FAILED"))?;
         let replay_view=replay.observation.view().map_err(|_|fail_live("NATIVE_OBSERVATION_FAILED"))?;
-        let counts=(live_view.state_len,replay_view.state_len,live_view.candidate_len,replay_view.candidate_len);
+        let actions_view=reached.unwrap_or(replay).observation.view().map_err(|_|fail_live("NATIVE_OBSERVATION_FAILED"))?;
+        let counts=(live_view.state_len,replay_view.state_len,live_view.candidate_len,actions_view.candidate_len);
+        let kinds=actions_view.candidates.action.to_vec();
         let a=NativeDecision::from_original_view(live_view).map_err(|_|fail_live("LIVE_POLICY_OBSERVATION_FAILED"))?;
         let b=NativeDecision::from_original_view(replay_view).map_err(|_|fail_live("POLICY_OBSERVATION_FAILED"))?;
+        let actions=NativeDecision::from_original_view(actions_view).map_err(|_|fail_live("POLICY_OBSERVATION_FAILED"))?;
+        let potions=snapshot.options.iter().any(|o|matches!(o.action.as_str(),"UsePotion"|"DiscardPotion"));
+        let kept:Vec<usize>=(0..actions.slots.len()).filter(|&p|potions||!matches!(
+            kinds[actions.slots[p] as usize],ActionKind::UsePotion|ActionKind::DiscardPotion)).collect();
         let a_json=a.trajectory_json(relational).unwrap();
-        let b_json=b.trajectory_json(relational).unwrap();
-        let Some(live_state)=report else {return Ok(json!({"identical":a_json==b_json}));};
+        let parse=|text:String|serde_json::from_str::<Value>(&text).unwrap();
+        let reference=spliced(&parse(b.trajectory_json(relational).unwrap()),
+            &parse(actions.trajectory_json(relational).unwrap()),&kept);
+        let identical=parse(a_json.clone())==reference;
+        let b_json=reference.to_string();
+        let Some(live_state)=report else {return Ok(json!({"identical":identical}));};
         let feature_rows=|text:&str|{
             let value:Value=serde_json::from_str(text).unwrap();
             let mut counts=std::collections::BTreeMap::<String,u64>::new();
@@ -244,7 +299,7 @@ impl Advisor {
         };
         let a_features=feature_rows(&a_json);let b_features=feature_rows(&b_json);
         let matching:u64=a_features.iter().map(|(row,count)|(*count).min(*b_features.get(row).unwrap_or(&0))).sum();
-        let mut report=json!({"identical":a_json==b_json,
+        let mut report=json!({"identical":identical,
             "live_rows":counts.0,"replay_rows":counts.1,"live_options":counts.2,"replay_options":counts.3,
             "matching_row_features":matching,"live_feature_rows":a_features.values().sum::<u64>(),
             "replay_feature_rows":b_features.values().sum::<u64>()});
@@ -255,8 +310,12 @@ impl Advisor {
         report["live_snapshot"]=live_state.clone();
         Ok(report)
     }
-    fn checked_pending(&mut self,request:&Value,search:Option<&super::search::SearchConfig>)->Result<Value,Failure>{
+    /// The advice for each requested seat, and for a seat whose options share leading clicks
+    /// the decision those clicks reach (the parity gate's actions, `live_parity`).
+    fn checked_pending(&mut self,request:&Value,search:Option<&super::search::SearchConfig>)
+        ->Result<(Value,Vec<(u8,sts2_human_replay::live::Pending)>),Failure>{
         let fail=|code|Failure{code,seq:None,path:String::new()};
+        let mut reached_decisions=Vec::new();
         let live=request["decisions"].as_array().ok_or_else(||fail("MISSING_LIVE_DECISIONS"))?;
         if live.len()>4 {return Err(fail("INVALID_LIVE_SEATS"));}
         let requested:Vec<u8>=live.iter().filter_map(|d|d["seat"].as_u64()).filter(|n|*n<4).map(|n|n as u8).collect();
@@ -269,8 +328,6 @@ impl Advisor {
             if seats.contains(&actor){return Err(fail("DUPLICATE_LIVE_SEAT"));}
             seats.push(actor);
             let options=decision["options"].as_array().ok_or_else(||fail("MISSING_LIVE_OPTIONS"))?;
-            let Some(native)=pending.iter().find(|s|s.decision.actor==actor) else {continue};
-            if options.len()!=native.options.len(){return Err(fail("LIVE_LEGAL_SET_MISMATCH"));}
             let parent=if decision["parent_seq"].is_null(){None}else{
                 Some(decision["parent_seq"].as_u64().and_then(|n|usize::try_from(n).ok())
                     .ok_or_else(||fail("INVALID_PARENT_SEQUENCE"))?)
@@ -284,26 +341,78 @@ impl Advisor {
                 if action["player"].as_u64()!=Some(actor as u64){return Err(fail("LIVE_OPTION_SEAT_MISMATCH"));}
                 originals.push(action);
             }
-            let resolved=self.mirror.as_ref().ok_or_else(||fail("REPLAY_UNAVAILABLE"))?
-                .resolve_many(&originals,decision["before"].clone(),parent,
-                ||sts2_policy::native::encoder_for_policy(self.relational))?;
-            for (option,chosen) in options.iter().zip(resolved) {
+            let relational=self.relational;
+            let encoder=move||sts2_policy::native::encoder_for_policy(relational);
+            let mirror=self.mirror.as_mut().ok_or_else(||fail("REPLAY_UNAVAILABLE"))?;
+            let sequences=mirror.resolve_sequences(&originals,&decision["before"],parent,encoder)?;
+            // Each option is one native step after leading clicks all options share: the solo
+            // treasure relic choice the mod publishes on room entry (AdvisorDecisions.cs:137-139,
+            // GameOptionAdapters.Treasure) is the chest button, then the relic or the Skip
+            // (NTreasureRoom.cs:203-245). The options are the candidates of the decision those
+            // clicks reach; the first click is checked against the published decision.
+            let prefix:Vec<_>=sequences.first().map(|s|s[..s.len()-1].to_vec()).unwrap_or_default();
+            let same=|a:&sts2_human_replay::party::ReplayStep,b:&sts2_human_replay::party::ReplayStep|
+                a.actor==b.actor&&a.command==b.command&&a.candidate_slot==b.candidate_slot;
+            // Options reaching different decisions are not one decision's candidates.
+            if sequences.iter().any(|s|s.len()!=prefix.len()+1||!s.iter().zip(&prefix).all(|(a,b)|same(a,b))) {
+                return Err(fail("LIVE_LEGAL_SET_MISMATCH"));
+            }
+            let native=if let Some(first)=prefix.first() {
+                let published=self.replayed()?.iter().find(|p|p.decision.actor==actor)
+                    .ok_or_else(||fail("REPLAY_SEAT_UNAVAILABLE"))?;
+                if first.actor!=actor || !published.legal.iter().any(|(slot,b)|*slot==first.candidate_slot&&b.command==first.command) {
+                    return Err(fail("LIVE_OPTION_NOT_LEGAL"));
+                }
+                let after=self.mirror.as_mut().unwrap().pending_after(&prefix,encoder)?;
+                let seat=after.into_iter().find(|p|p.decision.actor==actor).ok_or_else(||fail("REPLAY_SEAT_UNAVAILABLE"))?;
+                let reached=self.advise(std::slice::from_ref(&seat))?;
+                reached_decisions.push((actor,seat));
+                let Some(native)=reached.into_iter().next() else {continue};
+                native
+            } else {
+                let Some(native)=pending.iter().find(|s|s.decision.actor==actor) else {continue};
+                native.clone()
+            };
+            // The held-potion rule. Potions are their own decision surface: out of combat the
+            // mod's screens offer no potion option (GameOptionAdapters.cs:112-129 adds them to
+            // Combat only; LiveObservation.cs:575 encodes them only while fighting), while native
+            // solo and party screens outside combat carry the held potions' discard/use candidates
+            // (encoder/solo.rs solo_inventory_actions, encoder/multiplayer.rs mp_inventory_actions).
+            // A screen without potion options is compared with the native candidates of that
+            // screen, its probabilities conditioned on not acting through the potion slots; the
+            // parity gate drops the same candidates (`live_parity`).
+            use sts2_native_obs::{Command,SoloCommand};
+            let potion=|c:Command|matches!(c,Command::Solo(SoloCommand::UsePotion{..}|SoloCommand::DiscardPotion{..})|
+                Command::MpUsePotion{..}|Command::MpDiscardPotion{..});
+            let potions_offered=originals.iter().any(|a|matches!(a["kind"].as_str(),Some("UsePotion"|"DiscardPotion")));
+            let surface:Vec<usize>=(0..native.options.len()).filter(|&i|potions_offered||!potion(native.options[i].0.command)).collect();
+            if options.len()!=surface.len(){return Err(fail("LIVE_LEGAL_SET_MISMATCH"));}
+            let conditioned=if surface.len()==native.options.len() {None}
+                else {Some(renormalized(&native.logp,&surface).ok_or_else(||fail("INVALID_POLICY_DISTRIBUTION"))?)};
+            for (option,sequence) in options.iter().zip(sequences) {
+                let chosen=sequence.last().unwrap();
                 let binding=option.as_str().unwrap();
                 let position=native.slots.iter().position(|slot|*slot==chosen.candidate_slot)
-                    .ok_or_else(||fail("LIVE_OPTION_NOT_LEGAL"))?;
+                    .filter(|p|surface.contains(p)).ok_or_else(||fail("LIVE_OPTION_NOT_LEGAL"))?;
                 if chosen.actor!=actor || native.options[position].0.command!=chosen.command ||
                     positions.contains(&position) {return Err(fail("LIVE_BINDING_MISMATCH"));}
                 positions.push(position);
-                checked.push(json!({"binding":binding,"probability":native.options[position].1}));
+                let probability=match &conditioned {
+                    Some(conditioned)=>conditioned[surface.iter().position(|p|*p==position).unwrap()],
+                    None=>native.options[position].1,
+                };
+                checked.push(json!({"binding":binding,"probability":probability}));
             }
             let mut seat=json!({"seat":actor,"path":"replay","options":checked});
             if let Some(searched)=&searched {
-                seat["search"]=search_json(searched,actor,|slot|native.slots.iter().position(|x|*x==slot)
-                    .and_then(|native|positions.iter().position(|p|*p==native)).map(|i|options[i].clone()));
+                // Search roots are the published decisions, not one reached through leading clicks.
+                seat["search"]=if !prefix.is_empty() {json!({"reason":"not_searched"})}
+                    else {search_json(searched,actor,|slot|native.slots.iter().position(|x|*x==slot)
+                    .and_then(|native|positions.iter().position(|p|*p==native)).map(|i|options[i].clone()))};
             }
             results.push(seat);
         }
-        Ok(Value::Array(results))
+        Ok((Value::Array(results),reached_decisions))
     }
     pub fn pending(&mut self)->Result<Vec<SeatAdvice>,Failure>{
         if let Some(advice)=&self.advised {return Ok(advice.clone());}
@@ -334,7 +443,8 @@ impl Advisor {
                 || (sum-1.).abs()>1e-5 {return Err(fail("INVALID_POLICY_DISTRIBUTION"));}
             advice.push(SeatAdvice{decision:seat.decision,
                 slots:seat.legal.iter().map(|(slot,_)|*slot).collect(),
-                options:seat.legal.iter().zip(probabilities).map(|((_,b),p)|(*b,p)).collect()});
+                options:seat.legal.iter().zip(probabilities).map(|((_,b),p)|(*b,p)).collect(),
+                logp:self.workspace.logp.clone()});
         }
         Ok(advice)
     }
@@ -387,7 +497,7 @@ pub(super) fn parity_rows(view:&sts2_native_obs::ObservationView<'_>)->Value {
 /// Re-encode captured live facts while retaining the independently frozen reference.
 pub fn encode_live_diagnostic(value:&Value,relational:bool)->Result<Value,String>{
     let snapshot:sts2_native_obs::live::Snapshot=serde_json::from_value(value.clone()).map_err(|e|e.to_string())?;
-    let obs=snapshot.encode()?;
+    let obs=snapshot.encode(relational)?;
     let view=obs.view().map_err(|e|format!("{e:?}"))?;
     let raw=parity_rows(&view);
     let counts=(view.state_len,view.candidate_len);
@@ -398,6 +508,32 @@ pub fn encode_live_diagnostic(value:&Value,relational:bool)->Result<Value,String
 }
 
 fn fail_live(code:&'static str)->Failure {Failure{code,seq:None,path:String::new()}}
+/// The policy's distribution over the options at `kept` alone: a log-softmax of their
+/// log-probabilities with the largest shifted to zero, in f64, so options whose f32
+/// probabilities underflow keep their share. None when no kept option has a finite one.
+fn renormalized(logp:&[f32],kept:&[usize])->Option<Vec<f32>>{
+    let max=kept.iter().map(|&i|f64::from(logp[i])).fold(f64::NEG_INFINITY,f64::max);
+    if !max.is_finite() {return None;}
+    let total:f64=kept.iter().map(|&i|(f64::from(logp[i])-max).exp()).sum();
+    Some(kept.iter().map(|&i|((f64::from(logp[i])-max).exp()/total) as f32).collect())
+}
+/// `state`'s policy input (a `NativeDecision`'s trajectory JSON) with the actions of
+/// `actions`, a decision of the same row layout, at its positions `kept`.
+pub(super) fn spliced(state:&Value,actions:&Value,kept:&[usize])->Value{
+    let pick=|values:&Value|Value::Array(kept.iter().map(|&p|values[p].clone()).collect());
+    let mut out=state.clone();
+    for key in ["candidates","sources","targets","slots","actors"] {
+        match actions.get(key) {
+            Some(values)=>out[key]=pick(values),
+            None=>{out.as_object_mut().unwrap().remove(key);},
+        }
+    }
+    if let Some(seats)=actions.pointer("/direct/seats") {out["direct"]["seats"]=pick(seats);}
+    if let (Some(state),Some(actions))=(state.get("projection"),actions.get("projection")) {
+        out["projection"]=spliced(state,actions,kept);
+    }
+    out
+}
 /// Search runs only when a request carries a `search` object; absent or null keeps it off.
 fn search_config(request:&Value)->Result<Option<super::search::SearchConfig>,Failure>{
     let fail=|path|Failure{code:"INVALID_SEARCH_CONFIG",seq:None,path};

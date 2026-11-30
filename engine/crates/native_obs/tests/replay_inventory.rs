@@ -21,12 +21,16 @@ fn solo_frame(run: &RunManager) -> Value {
 fn solo_rest_exports_the_public_heal_and_updated_map_hp_not_retained_combat_hp() {
     let mut run = RunManager::new_for_character(2026110201,
         RunOptions { ascension: 10, ..Default::default() }, Character::Silent);
+    let mut damaged = false;
     for _ in 0..500 {
         if run.phase() == RunPhase::Combat {
-            // Take real enemy damage before exercising the ordinary carryback.
-            let end = run.available_actions().into_iter()
-                .find(|a| a.kind == RunActionKind::EndTurn).unwrap();
-            run.take_action(end).unwrap();
+            // Take real enemy damage once before exercising the ordinary carryback; one
+            // turn per combat kills this 0.113 seeded route before its first rest site.
+            if !std::mem::replace(&mut damaged, true) {
+                let end = run.available_actions().into_iter()
+                    .find(|a| a.kind == RunActionKind::EndTurn).unwrap();
+                run.take_action(end).unwrap();
+            }
             run.debug_win_combat().unwrap();
             continue;
         }

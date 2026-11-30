@@ -32,6 +32,8 @@ impl Props {
     pub const UNBLOCKABLE: Props = Props(2);
     pub const UNPOWERED: Props = Props(4);
     pub const MOVE: Props = Props(8);
+    /// ValueProp.FromArrow (ValueProps/ValueProp.cs:18): set by the Fool's shots only.
+    pub const FROM_ARROW: Props = Props(0x20);
     #[inline] pub const fn has(self, p: Props) -> bool { self.0 & p.0 != 0 }
     #[inline] pub const fn is_card_or_monster_move(self) -> bool { self.has(Props::MOVE) }
     #[inline] pub const fn is_powered_attack(self) -> bool { self.has(Props::MOVE) && !self.has(Props::UNPOWERED) }
@@ -58,6 +60,8 @@ pub struct RunRngs {
     pub rewards: Rng,
     pub shops: Rng,
     pub transformations: Rng,
+    /// PlayerRngSet.NonCombatGeneration (0.113.0) for the RunCtx seat.
+    pub non_combat_generation: Rng,
 }
 
 /// Run-level state a combat reads or writes (r7 PlayerState/RunState pieces).
@@ -178,6 +182,7 @@ pub struct PendingPlay {
     pub(crate) exhaust_caller: Option<crate::content::exhaust_calls::ExhaustCaller>,
     pub(crate) result_started: bool,
     pub(crate) result_added: bool,
+    pub(crate) end_owner_turn: bool,
     pub team_draw_after_owner: Option<(CId, i32)>,
     /// Work that C# performs after an awaited card draw resumes.  Modded is the
     /// current case: AddSlots -> await Draw -> AddThisCombat(1).
@@ -187,15 +192,54 @@ pub struct PendingPlay {
     pub(crate) post_draw_discard_card: Option<KRef>,
     pub(crate) post_draw_constellation: Option<(KRef,CId)>,
     pub(crate) post_draw_power: Option<(CId,PowerId,i32)>,
+    /// OnPlay statements after an awaited AttackCommand whose callbacks opened a choice.
+    pub(crate) post_attack: Option<crate::damage::PostAttack>,
+    /// This repeat's Enchantment.OnPlay finished (it may await a shuffle choice).
+    pub(crate) enchantment_played: bool,
+    /// Owner token (`Combat::attack_scope`) of the AttackCommands this play's OnPlay issues.
+    pub(crate) attack_scope: u32,
+    /// The Fool card's remaining awaited OnPlay statements (E `cards_fool`).
+    pub fool_sequence: Option<crate::content::cards_fool::FoolSequence>,
+    /// Identity of this repeat's C# CardPlay (nonzero once created).
+    pub(crate) play_id: i32,
 }
 
+/// One AttackCommand. `id` is the command's identity (never reused in a combat), so
+/// per-command bindings survive the command being parked with its action's choice.
 #[derive(Clone, Debug)]
 pub struct AttackCtx {
+    pub id: i32,
     pub attacker: Option<CId>,
     pub target: Option<CId>,
     pub props: Props,
+    /// AttackCommand.ModelSource: the card that issued the command.
+    pub card: Option<KRef>,
+    /// The code that issued the command (`Combat::attack_scope`): only it adds hits to the
+    /// command and finishes it, as only the C# caller holds its AttackCommand object.
+    pub scope: u32,
     pub base_damage: Option<i32>,
-    pub results: Vec<(CId, i32)>,
+    pub results: Vec<AttackHit>,
+    /// AttackCommand.Execute's `attackerWasDead`: such a command does not finish the death.
+    pub attacker_was_dead: bool,
+    /// Creature.IsAttacking: only AttackCommand.Execute sets it. An AttackContext's command
+    /// (Timber, Rain Shot, Echoing Slash, Omnislice) and power damage leave it unset.
+    pub attacking: bool,
+}
+
+/// One immutable DamageResult of an AttackCommand (DamageResult.cs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AttackHit {
+    pub receiver: CId,
+    pub blocked: i32,
+    pub unblocked: i32,
+    pub overkill: i32,
+    /// Creature.LoseHpInternal: CurrentHp > 0 && amount >= CurrentHp.
+    pub was_target_killed: bool,
+}
+
+impl AttackHit {
+    /// DamageResult.TotalDamage.
+    pub fn total(&self) -> i32 { self.blocked + self.unblocked }
 }
 
 /// r7 turn-resolution resume points after a pending card choice.
@@ -246,6 +290,7 @@ pub struct DamageEvent {
 pub struct BlockEvent {
     pub target: CId,
     pub props: Props,
+    pub play_owner: Option<CId>,
     /// Identity of the in-flight card play, not the card instance. Replays get distinct tokens.
     pub play_token: Option<i32>,
 }
@@ -281,6 +326,8 @@ pub struct History {
     pub ethereal_plays_finished: [i32; crate::player::MAX_PLAYERS],
     /// CardPlayStartedEntry attack types/players are snapshots, not mutable card references.
     pub attack_starts_this_turn: [i32; crate::player::MAX_PLAYERS],
+    /// FeralPower.cs:33 counts this turn's Attack starts whose Resources.EnergyValue was 0.
+    pub zero_energy_attack_starts_this_turn: [i32; crate::player::MAX_PLAYERS],
     /// DeathsDoor reads PowerReceivedEntry.Applier, including zero-offset stacks.
     pub doom_appliers_this_turn: [bool; crate::player::MAX_PLAYERS],
     /// `CardPlayStartedEntry` count for the current side turn.
@@ -288,6 +335,8 @@ pub struct History {
     pub play_starts_this_turn: i32,
     /// `_card_play_starts_this_turn` cards, in start order (FOLLOW_THROUGH reads the last one).
     pub play_start_cards: Vec<KRef>,
+    /// CardPlay objects created this combat; the latest is the running play's identity.
+    pub card_plays_created: i32,
     /// C# CardPlayStartedEntry.IsFirstInSeries actors, in the current side turn.
     pub first_series_actors: Vec<CId>,
     /// `_discard_events_this_turn` length (solo play: every discarded card is the player's).
@@ -297,6 +346,7 @@ pub struct History {
     /// Card-exhaust history count for the current side turn.
     // fire: core/combat.py was_card_exhausted_this_turn
     pub exhausted_this_turn: i32,
+    pub exhausted_by_owner_this_turn: [i32; crate::player::MAX_PLAYERS],
     /// C# CombatHistory CardExhaustedEntry count, across all players and turns.
     pub exhausted_combat: i32,
     pub cards_drawn_combat: i32,
@@ -329,6 +379,7 @@ impl History {
         self.damage_turn_start = self.damage.len();
         self.attacked_this_turn.clear();
         self.attack_starts_this_turn.fill(0);
+        self.zero_energy_attack_starts_this_turn.fill(0);
         self.doom_appliers_this_turn.fill(false);
         self.play_starts_this_turn = 0;
         self.play_start_cards.clear();
@@ -338,6 +389,7 @@ impl History {
         self.discarded_this_turn = 0;
         self.discarded_by_owner_this_turn.fill(0);
         self.exhausted_this_turn = 0;
+        self.exhausted_by_owner_this_turn.fill(0);
         self.stars_gained_this_turn.fill(0);
         self.block_this_turn.clear();
     }
@@ -430,6 +482,7 @@ impl Combat {
         self.hist.block_this_turn.push(BlockEvent {
             target,
             props,
+            play_owner: card.map(|k| self.cards[k as usize].owner),
             play_token: self.card_play_token(card),
         });
     }
@@ -462,12 +515,14 @@ pub struct Combat {
     pub(crate) signalled_setup_choice: Option<crate::choice::DeferredSetupChoice>,
     // None walk: a branched card draw, queued behind the parent action.
     pub(crate) deferred_setup_choices: Vec<(CId, Option<crate::hooks::TurnStartWalk>, crate::choice::DeferredSetupChoice)>,
-    pub(crate) setup_enchant_pending: [bool; crate::player::MAX_PLAYERS],
     pub(crate) setup_auto_pre_play_done: [bool; crate::player::MAX_PLAYERS],
     /// Zero means the ordinary whole-party turn; otherwise only these seats play.
     pub extra_turn_players: u8,
+    pub(crate) extra_turn_sources: [Option<crate::extra_turn::ExtraTurnSource>; crate::player::MAX_PLAYERS],
     /// C# `CombatTurnState.PlayersReadyToEndTurn`, one bit per seated player.
     pub(crate) players_ready_to_end_turn: u8,
+    /// C# `CombatTurnState.PlayersThatCannotUnEndTurn` (SetReadyToEndTurn canBackOut=false).
+    pub(crate) players_cannot_unend_turn: u8,
     /// C# `CombatTurnState.PlayersReadyToBeginEnemyTurn`, one bit per seated player.
     pub(crate) players_ready_to_begin_enemy_turn: u8,
     /// Phase one has completed; C# can now accept `ReadyToBeginEnemyTurnAction`s.
@@ -487,6 +542,11 @@ pub struct Combat {
     pub players: crate::player::Players,
     pub round: i32,
     pub side: Side,
+    /// (total_floor, round, Σ enemy HP) at the moment the enemy side's turn last started: after
+    /// the player side's turn end and the enemy side's turn-start effects, before any enemy
+    /// move; (.., 0) when the players won during their own turn. A trainer-side record (the
+    /// auxiliary enemy-HP target, OBS_FINAL_DESIGN.md §5.1): no game logic reads it.
+    pub enemy_turn_start: Option<(i32, i32, i32)>,
     pub turn_count: i32,
     pub is_over: bool,
     pub is_ending: bool,
@@ -494,6 +554,12 @@ pub struct Combat {
     pub combat_started: bool,
     /// C# GremlinMercNormal.MarkGoldStolen, set by SurprisePower.AfterDeath.
     pub gremlin_gold_stolen: bool,
+    /// CombatRoom.Encounter (set by `setup_encounter_id`); selects the
+    /// CalculateGoldProportion override.
+    pub encounter: Option<crate::identity::EncounterId>,
+    /// Successful in-combat PotionCmd.TryToProcure results (owner, potion) in order; the
+    /// run layer drains them for SaveManager.MarkPotionAsSeen.
+    pub procured_potions: Vec<(CId, PotionId)>,
     /// Player.ExtraFields.DamageDealt. Counts unblocked HP loss from direct
     /// player dealers to non-player receivers, excluding overkill.
     pub player_damage_dealt: [i32; crate::player::MAX_PLAYERS],
@@ -502,13 +568,13 @@ pub struct Combat {
     /// Pending rewards emitted at their AfterCombatEnd listener positions.
     pub end_rewards: Vec<EndReward>,
     pub in_play_phase: bool,
-    pub end_turn_after_play: bool,
     pub pending_play: Vec<PendingPlay>,
     /// MonologuePower's per-instance dictionary of cards awaiting AfterCardPlayed.
     pub(crate) monologue_plays: Vec<(PRef, KRef)>,
     /// Awaited Eidolon snapshot: parent play depth and remaining cards.
     pub(crate) autoplay_snapshots: Vec<(usize, crate::autoplay::AutoplayWork)>,
     pub(crate) pending_draws: Vec<(usize, CId, i32, bool, Option<usize>)>,
+    pub(crate) pending_draw_effects: Vec<(usize, CId, CId, fn(&mut Combat, CId, CId))>,
     pub(crate) pending_drawn_hooks: Vec<(usize, KRef, bool)>,
     pub(crate) pending_exhaust_walks: Vec<(usize, crate::hooks::ExhaustWalk)>,
     pub(crate) pending_damage_walks: Vec<(usize, crate::hooks::DamageReceivedWalk)>,
@@ -523,10 +589,17 @@ pub struct Combat {
     pub next_enemy_combat_id: u8,
     /// Only offline room-entry copies defer AfterAddedToRoom starting powers.
     pub(crate) replay_room_entry: bool,
+    /// The running action's AttackCommands; a parked action keeps its own (LiveChoiceFrame).
     pub attack_stack: Vec<AttackCtx>,
-    pub(crate) completed_attack_results: Vec<(CId, i32)>,
+    pub(crate) completed_attack_results: Vec<AttackHit>,
     pub(crate) stolen_power_amounts: Vec<(PRef, CId, i32)>,
-    pub pending_auto_attack: bool,
+    pub(crate) next_attack_id: i32,
+    /// The command whose Hook.AfterAttack is running (its Results: completed_attack_results).
+    pub(crate) completed_attack_id: i32,
+    /// Owner token of the running code's AttackCommands: a card play, a hook dispatch, a
+    /// CreatureCmd.Damage or a resumed walk. Nested code runs under a token of its own.
+    pub attack_scope: u32,
+    pub(crate) next_attack_scope: u32,
     pub active_card: Option<KRef>,
     pub active_target: Option<CId>,
     pub hist: History,
@@ -534,6 +607,8 @@ pub struct Combat {
     pub fault: Option<&'static str>,
     /// Result of the latest `apply_damage`.
     pub last_damage: DamageOut,
+    /// `DamageResult.WasFullyBlocked` of the result whose AfterDamageGiven is firing.
+    pub(crate) damage_given_fully_blocked: bool,
     /// r7 `_pending_turn_setup`: the stage to resume once the pending choice resolves.
     pub pending_turn_setup: Option<TurnStage>,
     /// The player whose `SetupPlayerTurn` the per-player turn stages run for (C# runs the
@@ -564,10 +639,13 @@ pub struct Combat {
     pub(crate) pending_choice_orb_spans: Vec<u64>,
     pub choice_options: Vec<KRef>,
     pub choice_selected: Vec<u16>,
+    /// Free list of a pile or grid pick's `HashSet<CardModel>`: the entry slots its deselects
+    /// freed, most recent last (see `choice::hash_set_add`).
+    pub(crate) choice_free_slots: Vec<u16>,
     /// r7 `_amounts_for_played_cards` of Afterimage/Serpent Form: (owner, power, card, amount).
     pub power_card_amounts: Vec<(CId, PowerId, KRef, i32)>,
-    /// NightmarePower `_selected_cards`: (owner, hidden clone, copies).
-    pub nightmare_cards: Vec<(CId, KRef, i32)>,
+    /// Selected card snapshot per Nightmare instance.
+    pub nightmare_cards: Vec<(PRef, KRef)>,
     /// C# ImitationLearningPower.Data: source/clone pairs per watching instance.
     pub imitation_clones: Vec<(PRef, KRef, KRef)>,
     /// OblivionPower.Data.amountsForPlayedCards, scoped to each per-applier instance.
@@ -655,14 +733,15 @@ impl Combat {
             collect_setup_choices: false,
             setup_auto_pre_play_done: [false; crate::player::MAX_PLAYERS],
             extra_turn_players: 0,
+            extra_turn_sources: [None; crate::player::MAX_PLAYERS],
             players_ready_to_end_turn: 0,
+            players_cannot_unend_turn: 0,
             players_ready_to_begin_enemy_turn: 0,
             player_turn_phase_one_done: false,
             auto_begin_enemy_turn: false,
             pending_live_setup: None,
             signalled_setup_choice: None,
             deferred_setup_choices: Vec::new(),
-            setup_enchant_pending: [false; crate::player::MAX_PLAYERS],
             rng: Rng::new(combat_seed),
             run,
             creatures: vec![player],
@@ -674,22 +753,25 @@ impl Combat {
             players,
             round: 1,
             side: Side::Player,
+            enemy_turn_start: None,
             turn_count: 0,
             is_over: false,
             is_ending: false,
             won: false,
             combat_started: false,
             gremlin_gold_stolen: false,
+            encounter: None,
+            procured_potions: Vec::new(),
             player_damage_dealt: [0; crate::player::MAX_PLAYERS],
             player_debuffs_applied: [0; crate::player::MAX_PLAYERS],
             escaped_enemies: Vec::new(),
             end_rewards: Vec::new(),
             in_play_phase: false,
-            end_turn_after_play: false,
             pending_play: Vec::with_capacity(4),
             monologue_plays: Vec::new(),
             autoplay_snapshots: Vec::new(),
             pending_draws: Vec::new(),
+            pending_draw_effects: Vec::new(),
             pending_drawn_hooks: Vec::new(),
             pending_exhaust_walks: Vec::new(),
             pending_damage_walks: Vec::new(),
@@ -703,9 +785,12 @@ impl Combat {
             next_enemy_combat_id: 0,
             replay_room_entry: false,
             attack_stack: Vec::with_capacity(4),
+            next_attack_id: 0,
+            completed_attack_id: 0,
             completed_attack_results: Vec::new(),
             stolen_power_amounts: Vec::new(),
-            pending_auto_attack: false,
+            attack_scope: 0,
+            next_attack_scope: 0,
             active_card: None,
             active_target: None,
             hist: History::default(),
@@ -713,6 +798,7 @@ impl Combat {
             fault: None,
             card_hook_mask: 0,
             last_damage: DamageOut::default(),
+            damage_given_fully_blocked: false,
             pending_turn_setup: None,
             setup_player: 0,
             fault_card: None,
@@ -729,6 +815,7 @@ impl Combat {
             pending_choice_orb_spans: Vec::new(),
             choice_options: Vec::with_capacity(48),
             choice_selected: Vec::with_capacity(16),
+            choice_free_slots: Vec::new(),
             power_card_amounts: Vec::new(),
             nightmare_cards: Vec::new(),
             imitation_clones: Vec::new(),
@@ -769,6 +856,28 @@ impl Combat {
         }
         self.check_combat_end();
         self.fault.map_or(Ok(()),Err)
+    }
+
+    /// CardPileCmd.AddGeneratedCardsToCombat (Commands/CardPileCmd.cs:283-315): per card,
+    /// in order, History.CardGenerated(creator), Add to the recipient's pile (per-card hand
+    /// overflow), then AfterCardGeneratedForCombat before the next card. The creator may
+    /// differ from the card's owner.
+    pub fn add_generated_card_batch_by(&mut self, cards: &[KRef], pile: PileKind, pos: PilePos,
+        creator: Option<CId>)
+    {
+        for (i, &k) in cards.iter().enumerate() {
+            if self.is_over_or_ending() {
+                return;
+            }
+            crate::fool::runtime::record_generated(self, k, creator);
+            self.add_generated_card_by(k, pile, pos, creator);
+            if (self.pending_choice.is_some() || self.signalled_setup_choice.is_some()) && i + 1 < cards.len() {
+                // The remaining cards await this card's listener choice; no listener in the
+                // 0.113.0 source opens one here, so a choice fails closed instead of running ahead.
+                self.unported("generated card batch awaiting a listener choice");
+                return;
+            }
+        }
     }
 
     /// Seat another player (C# `CombatState.Players` order): its creature takes the next
@@ -838,15 +947,29 @@ impl Combat {
 
     #[inline] pub fn player(&self) -> &Creature { &self.creatures[PLAYER as usize] }
 
-    /// C# GremlinMercNormal.CalculateGoldProportion.
+    /// CombatRoom.OnCombatEnded -> Encounter.CalculateGoldProportion (0.113.0).
     pub fn gold_proportion(&self) -> f64 {
-        if !self.escaped_enemies.iter().any(|&e| self.cr(e).monster_id == "FAT_GREMLIN") {
-            1.0
-        } else if self.gremlin_gold_stolen {
-            0.0
-        } else {
-            0.5
+        if self.encounter == Some(crate::identity::EncounterId::GremlinMercNormal) {
+            // GremlinMercNormal.CalculateGoldProportion (Models/Encounters/GremlinMercNormal.cs:58-69).
+            return if !self.escaped_enemies.iter().any(|&e| self.cr(e).monster_id == "FAT_GREMLIN") {
+                1.0
+            } else if self.gremlin_gold_stolen {
+                0.0
+            } else {
+                0.5
+            };
         }
+        // EncounterModel.CalculateGoldProportion (EncounterModel.cs:382-385):
+        // 1 - EscapedCreatures.Count / SpawnedEnemies.Count, in float. SpawnedEnemies holds
+        // each distinct canonical monster model created on the enemy side
+        // (EncounterModel.OnCreatureSpawned, CombatState.CreateCreature).
+        let mut spawned: Vec<&str> = Vec::new();
+        for cr in &self.creatures {
+            if cr.side == crate::creature::Side::Enemy && !cr.is_player && !spawned.contains(&cr.monster_id) {
+                spawned.push(cr.monster_id);
+            }
+        }
+        f64::from(1f32 - self.escaped_enemies.len() as f32 / spawned.len() as f32)
     }
 
     /// Living player creatures in `Players` order (a monster move's player `targets`).
@@ -880,8 +1003,9 @@ impl Combat {
         // C# DieForYouPower.ShouldAllowHitting is a combat-wide hook, not an
         // owner-only veto: it returns creature.IsAlive for EVERY proposed target.
         // The power intentionally survives Osty's death, so its veto does too.
+        // WuppysLoyaltyPower.ShouldAllowHitting is the same combat-wide IsAlive veto.
         if self.cr(c).is_dead() && self.all_creatures().into_iter()
-            .any(|owner| self.has_power(owner, PowerId::DieForYou))
+            .any(|owner| self.has_power(owner, PowerId::DieForYou) || self.has_power(owner, PowerId::WuppysLoyalty))
         {
             return false;
         }
@@ -908,6 +1032,40 @@ impl Combat {
 
     pub fn hittable_enemies(&self) -> ArrayVec<CId, 8> {
         self.enemies.iter().copied().filter(|&e| self.can_hit(e)).collect()
+    }
+
+    /// `owner.PlayerRng.NonCombatGeneration`: RunCtx carries seat zero's personal
+    /// streams; additional seats must have been supplied by the run layer.
+    pub(crate) fn non_combat_generation_rng(&mut self, owner: CId) -> Option<&mut Rng> {
+        if owner == PLAYER {
+            Some(&mut self.run.rngs.non_combat_generation)
+        } else {
+            self.players[owner].non_combat_generation_rng.as_mut()
+        }
+    }
+
+    pub fn card_keywords(&self, k: KRef) -> u16 {
+        let card = &self.cards[k as usize];
+        card.keywords | if card.has_tag(CardTag::Shiv)
+            && self.players[card.owner].hooks_active
+            && self.has_power(card.owner, PowerId::PhantomBlades) {
+            KW_RETAIN
+        } else { 0 }
+    }
+
+    pub fn card_should_retain_this_turn(&self, k: KRef) -> bool {
+        self.cards[k as usize].single_turn_retain || self.card_keywords(k) & KW_RETAIN != 0
+    }
+
+    /// Hook.ModifyAttackHitCount over relic listeners (Thumbscrew), card source.
+    pub fn attack_hit_count(&self, k: KRef, mut hits: i32) -> i32 {
+        for r in 0..self.run.relics.len() {
+            let relic = &self.run.relics[r];
+            if relic.enabled && self.players[relic.owner].hooks_active {
+                hits = crate::relics::event_0113::hit_count(self, r, Some(k), hits);
+            }
+        }
+        hits
     }
 
     /// `CombatManager.IsOverOrEnding`.
@@ -1041,11 +1199,17 @@ impl Combat {
             PowerId::PiercingWail | PowerId::ShacklingPotion)
     }
 
+    /// Every audited TemporaryStrengthPower subclass.
+    pub(crate) fn is_temporary_strength(id: PowerId) -> bool {
+        Self::is_temporary_strength_loss(id) || matches!(id, PowerId::ReptileTrinket
+            | PowerId::Coordinate | PowerId::SetupStrike | PowerId::FlexPotion | PowerId::FeedingFrenzy)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn apply_power_instance(&mut self, target: CId, id: PowerId, mut amount: i32, applier: Option<CId>,
                             source: Option<KRef>, ignore_next: bool, force_new: bool, instance: Option<PRef>, cloned: Option<Power>) -> Option<PRef> {
         // MagicBombPower.InstanceType is Instanced (MagicBombPower.cs:19).
-        let force_new = force_new || id == PowerId::MagicBomb && instance.is_none();
+        let force_new = force_new || matches!(id, PowerId::MagicBomb | PowerId::Nightmare) && instance.is_none();
         let stacking_doom = id == PowerId::Doom && !force_new && self.find_power(target, id).is_some();
         let original = amount;
         // PowerCmd.Apply/ModifyAmount select the actual model BEFORE the
@@ -1053,7 +1217,8 @@ impl Combat {
         // relic can retain that identity across nested applications/removal.
         let existing = instance.or_else(|| {
             if force_new { return None; }
-            if matches!(id, PowerId::Oblivion | PowerId::Strangle) {
+            // PowerInstanceType.InstancedPerApplier (ImpaledPower.cs:30 included).
+            if matches!(id, PowerId::Oblivion | PowerId::Strangle | PowerId::SicEm | PowerId::Impaled) {
                 return self.cr(target).power_list().into_iter().find(|&p|
                     self.powers[p as usize].id == id && self.powers[p as usize].applier == applier);
             }
@@ -1116,18 +1281,22 @@ impl Combat {
         }
         // C# TemporaryStrengthPower.BeforeApplied: the underlying Strength is applied
         // before a fresh power is attached; subsequent stacks use AfterPowerAmountChanged.
-        if existing.is_none() && (Self::is_temporary_strength_loss(id) || matches!(id, PowerId::ReptileTrinket | PowerId::Coordinate | PowerId::SetupStrike | PowerId::FlexPotion)) {
+        if existing.is_none() && Self::is_temporary_strength(id) {
             let sign = if Self::is_temporary_strength_loss(id) { -1 } else { 1 };
             self.creature_apply_power(target, PowerId::Strength, sign * amount, applier, source, false, false);
         }
-        // C# TemporaryDexterityPower.BeforeApplied: Anticipate/Fade/HelicalDart
+        // C# TemporaryDexterityPower.BeforeApplied: Anticipate/Fade/HelicalDart/SpeedPotion
         // apply the underlying Dexterity before the wrapper is attached.
-        if existing.is_none() && matches!(id, PowerId::Anticipate | PowerId::Fade | PowerId::HelicalDart) {
+        if existing.is_none() && matches!(id, PowerId::Anticipate | PowerId::Fade | PowerId::HelicalDart | PowerId::SpeedPotion) {
             self.creature_apply_power(target, PowerId::Dexterity, amount, applier, source, false, false);
         }
         // TemporaryFocusPower.BeforeApplied attaches Focus before its wrapper.
         if existing.is_none() && Self::is_temporary_focus(id) {
             self.creature_apply_power(target, PowerId::Focus, Self::temporary_focus_sign(id)*amount, applier, source, false, false);
+        }
+        // TemporaryThornsPower.BeforeApplied (ChoBarbs) attaches Thorns first.
+        if existing.is_none() {
+            self.fool_before_applied(id, target, amount, applier, source);
         }
         let before_amount=existing.map(|p|self.powers[p as usize].amount);
         let applied;
@@ -1201,6 +1370,10 @@ impl Combat {
                 self.powers[p as usize].vars[0] |= 1 << target;
             }
         }
+        // PowerCmd.Apply: power.AfterApplied precedes Hook.AfterPowerAmountChanged.
+        if existing.is_none() && let Some(p) = applied {
+            self.fool_after_applied(p);
+        }
         if delta != 0 {
             self.after_power_amount_changed(target, id, delta, applier, source);
         }
@@ -1226,6 +1399,11 @@ impl Combat {
         (0..self.players.len() as CId).chain(self.allies.iter().copied()).collect()
     }
 
+    /// NTargetManager's manual AnyAlly targeting is narrower than CardModel.IsValidTarget.
+    pub fn selectable_ally(&self, actor: CId, target: CId) -> bool {
+        target != actor && self.players.is_player(target) && self.cr(target).is_alive()
+    }
+
     /// `CombatState.apply_power_to`.
     pub fn apply_power_to(&mut self, target: CId, id: PowerId, amount: i32, applier: Option<CId>) -> Option<PRef> {
         self.apply_power_from(target, id, amount, applier, self.active_card)
@@ -1244,7 +1422,8 @@ impl Combat {
             .or(if self.side == Side::Player { Some(PLAYER) } else { None });
         let existing = self.find_power(target, id);
         let applied = self.creature_apply_power(target, id, amount, applier, source, false, false);
-        if self.cr(target).side == Side::Player && existing.is_none() {
+        // PowerCmd.cs:145: only applications during the enemy side skip the next tick.
+        if self.cr(target).side == Side::Player && self.side == Side::Enemy && existing.is_none() {
             let p = applied.or_else(|| self.find_power(target, id));
             if let Some(p) = p && power_meta(self.powers[p as usize].id).power_type == PowerType::Debuff {
                 self.powers[p as usize].skip_next_tick = true;

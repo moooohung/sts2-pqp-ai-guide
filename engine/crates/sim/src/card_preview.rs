@@ -3,7 +3,7 @@ use crate::{card::{enchant, KRef}, combat::{Combat, Props}, tables::*};
 
 #[derive(Clone, Copy)]
 enum Kind { Damage, Block, OstyDamage, ExtraDamage, CalculatedDamage, CalculatedOstyDamage, CalculatedBlock, Power(PowerId) }
-enum Source { Damage, Block, Var(VarKey) }
+enum Source { Damage, Block, Var(VarKey), Unavailable }
 struct Definition { name: &'static str, kind: Kind, source: Source, extra: Option<VarKey>, props: Props }
 include!(concat!(env!("OUT_DIR"), "/gen_card_preview.rs"));
 
@@ -13,6 +13,7 @@ impl Definition {
             Source::Damage => card.damage.or_else(|| card.var(VarKey::Damage)),
             Source::Block => card.block.or_else(|| card.var(VarKey::Block)),
             Source::Var(key) => card.var(key),
+            Source::Unavailable => None,
         }.ok_or("card is missing its declared display variable")
     }
 }
@@ -103,9 +104,26 @@ impl Combat {
         if let Some((name, multiplier)) = self.card_preview_effect_multiplier(k, target)? {
             let value = card.var(VarKey::CalcBase).unwrap_or(0)
                 + card.var(VarKey::CalcExtra).unwrap_or(1) * multiplier;
+            // CalculatedHitCountVar.UpdateCardPreview -> HitCountVar.GetPreviewValue:
+            // Hook.ModifyAttackHitCount on an attack from this card (Thumbscrew).
+            let value = if name == "CalculatedHits" { self.attack_hit_count(k, value) } else { value };
             result.push(CardPreviewVar { name, value, enchanted: value, damage: false, block: false });
         }
         Ok(())
+    }
+
+    /// CalculatedVar.Calculate(null): CalculationBase + extra × the null-target multiplier,
+    /// with no hooks or enchantments. None for a card without a CalculatedDamage var.
+    pub fn calculated_damage_at_null_target(&self, k: KRef) -> Option<Result<i32, &'static str>> {
+        let card = &self.cards[k as usize];
+        let def = definitions(card.id).iter().find(|d| matches!(d.kind, Kind::CalculatedDamage))?;
+        Some((|| {
+            let extra = match def.extra {
+                Some(key) => card.var(key).ok_or("card is missing its declared display multiplier")?,
+                None => 0,
+            };
+            Ok(def.base(card)? + extra * self.card_preview_multiplier(k, None)?)
+        })())
     }
 
     /// PowerVar.UpdateCardPreview calls only ModifyPowerAmountGiven, never the
@@ -166,7 +184,8 @@ impl Combat {
             CardId::Unleash => osty().map_or(0, |o| self.cr(o).hp),
             CardId::MementoMori => self.hist.discarded_by_owner_this_turn[owner as usize],
             CardId::Murder => self.hist.drawn_by_owner_combat[owner as usize],
-            _ => return Err("unported calculated card preview"),
+            _ => return crate::content::cards_fool::calculated_multiplier(self, k)
+                .ok_or("unported calculated card preview"),
         })
     }
 
@@ -187,10 +206,15 @@ impl Combat {
             CardId::LunarBlast => ("CalculatedHits", finished(CardType::Skill)),
             CardId::Flechettes => ("CalculatedHits", p.hand.iter().filter(|&&q|
                 self.cards[usize::from(q)].card_type == CardType::Skill).count() as i32),
+            // FiendFire.cs:27 (0.113.0): hand cards other than this one.
+            CardId::FiendFire => ("CalculatedHits", p.hand.iter().filter(|&&q| q != k).count() as i32),
+            CardId::MyShinies => ("CalculatedHits", card.my_shinies_hit_count(
+                if owner == crate::combat::PLAYER { self.run.gold }
+                else { p.gold.ok_or("My Shinies owner gold not supplied")? })),
             CardId::FlakCannon => ("CalculatedHits", self.pile_cards(owner).iter().filter(|&&q|
                 self.cards[usize::from(q)].card_type == CardType::Status && !p.exhaust.contains(&q)).count() as i32),
             CardId::HelixDrill => ("CalculatedHits", self.hist.energy_spent_this_turn[owner as usize]
-                - if p.play.contains(&k) { self.modified_card_cost_readonly(owner, k)? } else { 0 }),
+                - if self.pending_play.iter().any(|play| play.card == k) { card.energy_spent } else { 0 }),
             CardId::Rattle => ("CalculatedHits", 1 + self.osty(owner).map_or(0, |o|
                 self.hist.attacked_this_turn.iter().filter(|&&a| a == o).count() as i32)),
             CardId::TearAsunder => ("CalculatedHits", 1 + self.hist.unblocked_hits_received_combat(owner)),
@@ -222,5 +246,70 @@ impl Combat {
     /// or a party total; evoking/removing an orb never removes its history.
     pub fn native_lightning_channels(&self, owner: crate::card::CId) -> Option<i32> {
         self.players.is_player(owner).then(|| self.hist.public_lightning_channels[usize::from(owner)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{combat::Combat, run::{RunManager, RunOptions}, tables::*};
+
+    /// Thrash.cs grows by an exhausted Perfected Strike's CalculatedDamage.Calculate(null)
+    /// (6 + 2 per Strike-tagged card in all piles), not its 6 CalculationBase.
+    #[test]
+    fn thrash_grows_by_exhausted_perfected_strike_calculated_damage() {
+        let run = RunManager::new(7, RunOptions::default()).run_ctx().clone();
+        let mut c = Combat::new(run, 1);
+        c.run.relics.clear();
+        c.setup_encounter("TUNNELER_WEAK", &mut crate::rng::Rng::new(1));
+        c.start_combat();
+        c.players[0].hand.clear();
+        c.players[0].energy = 3;
+        let enemy = c.enemies[0];
+        c.cr_mut(enemy).max_hp = 999; c.cr_mut(enemy).hp = 999; c.cr_mut(enemy).block = 0;
+        let thrash = c.new_card(0, CardId::Thrash, false).unwrap();
+        let perfected = c.new_card(0, CardId::PerfectedStrike, false).unwrap();
+        c.players[0].hand.push(thrash);
+        c.players[0].hand.push(perfected);
+        let strikes = c.pile_cards(0).iter().filter(|&&q| c.cards[q as usize].has_tag(CardTag::Strike)).count() as i32;
+        assert!(strikes > 1, "the starter Strikes are counted");
+        let before = c.cards[thrash as usize].damage.unwrap();
+        assert!(c.play_card(0, 0, Some(enemy.into())));
+        assert!(c.fault.is_none(), "{:?}", c.fault);
+        assert!(c.players[0].exhaust.contains(&perfected));
+        assert_eq!(c.cards[thrash as usize].damage.unwrap(), before + 6 + 2 * strikes);
+    }
+
+    /// The Fool's calculated cards preview exactly what their play then deals or blocks.
+    #[test]
+    fn fool_calculated_previews_equal_the_played_amount() {
+        for id in [CardId::TheTower, CardId::Anguish, CardId::WahSymphony, CardId::HarmonicShield] {
+            let run = RunManager::new(7, RunOptions::default()).run_ctx().clone();
+            let mut c = Combat::new(run, 1);
+            c.run.relics.clear();
+            c.set_character_pool(0, crate::character::Character::Fool).unwrap();
+            c.players[0].character = Some(crate::character::Character::Fool);
+            c.setup_encounter("TUNNELER_WEAK", &mut crate::rng::Rng::new(1));
+            c.start_combat();
+            c.players[0].hand.clear();
+            c.players[0].energy = 3;
+            let enemy = c.enemies[0];
+            c.cr_mut(enemy).max_hp = 999; c.cr_mut(enemy).hp = 999; c.cr_mut(enemy).block = 0;
+            c.run.total_floor = 7;
+            c.players[0].fool.sadness_generated = 2;
+            for _ in 0..2 {
+                let wah = c.new_card(0, CardId::WahCho, false).unwrap();
+                c.players[0].draw.push(wah);
+            }
+            let k = c.new_card(0, id, false).unwrap();
+            c.players[0].hand.push(k);
+            let preview = c.card_preview(k, Some(enemy)).unwrap();
+            let shown = preview.iter().find(|v| v.name.starts_with("Calculated")).unwrap();
+            let (hp, block) = (c.cr(enemy).hp, c.cr(0).block);
+            assert!(c.play_card(0, 0, Some(enemy.into())), "{id:?}");
+            assert!(c.fault.is_none(), "{id:?} {:?}", c.fault);
+            let played = if shown.block { c.cr(0).block - block } else { hp - c.cr(enemy).hp };
+            assert_eq!(shown.value, played, "{id:?}");
+            assert!(played > 0, "{id:?} preview exercised");
+        }
     }
 }

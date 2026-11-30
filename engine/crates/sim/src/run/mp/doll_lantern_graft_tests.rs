@@ -20,7 +20,9 @@ fn pick(run: &mut MpRun, seat: usize, id: &str) {
 
 #[test]
 fn doll_room_owner_choices_damage_and_rng() {
-    for (option, damage, count, draws) in [("take_time", 5, 2, 2), ("examine", 15, 3, 2), ("random", 0, 0, 1)] {
+    // DollRoom.cs: StableShuffle -> 0.113.0 UnstableShuffle consumes exactly one
+    // parent draw (ListExtensions.cs:46), whatever the list length.
+    for (option, damage, count, draws) in [("take_time", 5, 2, 1), ("examine", 15, 3, 1), ("random", 0, 0, 1)] {
         let mut run = party(EventId::DollRoom);
         let hp = run.roster.player(1).unwrap().hp;
         let other = run.roster.player(0).unwrap().hp;

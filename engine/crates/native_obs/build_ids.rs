@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, fmt::Write, fs, path::Path};
 
 fn source(path: &str) -> syn::File {
-    println!("cargo:rerun-if-changed={path}");
+    super::rerun_if_changed(path);
     syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -129,7 +129,7 @@ pub fn generate(out: &Path) {
     code.push_str("} } }\n");
     // Resolve the existing native state-table ordinals at build time. Runtime
     // intent projection never converts state names into a second vocabulary.
-    println!("cargo:rerun-if-changed=data/monsters.json");
+    super::rerun_if_changed("data/monsters.json");
     let monsters: Value = serde_json::from_slice(&fs::read("data/monsters.json").unwrap()).unwrap();
     for (name, factory, state) in [
         ("NATIVE_FORGOTTEN_DREAD", "create_the_forgotten", "DREAD"),

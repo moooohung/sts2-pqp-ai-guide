@@ -9,6 +9,8 @@ pub(crate) fn cards(character: crate::character::Character) -> Option<Vec<Potion
         Character::Defect => &["FocusPotion", "EssenceOfDarkness", "PotionOfCapacity"],
         Character::Regent => &["StarPotion", "CosmicConcoction", "KingsCourage"],
         Character::Necrobinder => &["PotionOfDoom", "PotOfGhouls", "BoneBrew"],
+        // Timeline/Epochs/Fool4Epoch.cs Potions order.
+        Character::Fool => &["PrecisionPotion", "BottledSong", "CrystallineEuphoria"],
     };
     const SHARED: &[&str] = &[
         "AttackPotion", "BeetleJuice", "BlessingOfTheForge", "BlockPotion",

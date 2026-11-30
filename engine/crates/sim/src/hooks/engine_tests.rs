@@ -25,6 +25,116 @@ fn supermassive_counts_its_owners_creations_not_every_players_or_card_ownership(
 }
 
 #[test]
+fn outrage_clones_for_every_living_player_are_created_by_the_player_who_played_it() {
+    // Outrage.OnPlay: AddGeneratedCardToCombat(clone, Discard, base.Owner) for each living
+    // teammate (the owner included), so Supermassive's CardGeneratedEntry.Creator count
+    // credits the player of Outrage with every clone.
+    let mut c=combat();c.run.relics.clear();
+    c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
+    let target=c.enemies[0];c.cr_mut(target).hp=200;c.cr_mut(target).max_hp=200;
+    c.players[2].hand.clear();c.players[2].energy=3;
+    let k=c.new_card(2,CardId::Outrage,false).unwrap();c.players[2].hand.push(k);
+    assert!(c.play_card(2,0,Some(0)));
+    assert_eq!(c.hist.generated_by_creator[..4],[0,0,4,0]);
+    for seat in 0..4 {
+        assert_eq!(c.players[seat].discard.iter().filter(|&&q|c.cards[q as usize].id==CardId::Outrage).count(),
+            if seat==2 {2} else {1});
+    }
+    assert!(c.fault.is_none(),"{:?}",c.fault);
+}
+
+#[test]
+fn swift_draw_awaits_stratagem_choice_before_card_play_finished() {
+    // CardModel.OnPlayWrapper (CardModel.cs:1568-1586) awaits Enchantment.OnPlay
+    // before CardPlayFinished and Hook.AfterCardPlayed; Swift.cs:20 awaits Draw,
+    // whose reshuffle opens StratagemPower.AfterShuffle's draw-pile choice.
+    let mut c=combat();c.run.relics.clear();
+    c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
+    c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+    let swift=c.new_card(0,CardId::DefendSilent,false).unwrap();
+    c.cards[swift as usize].enchantments.push((crate::identity::EnchantmentId::Swift,1));
+    c.players[0].hand.push(swift);
+    for _ in 0..3 {
+        let k=c.new_card(0,CardId::StrikeSilent,false).unwrap();
+        c.players[0].discard.push(k);
+    }
+    c.apply_power_to(0,PowerId::Stratagem,1,Some(0));c.players[0].energy=3;
+    assert!(c.play_card(0,0,None));
+    assert!(c.fault.is_none(),"{:?}",c.fault);
+    assert!(c.pending_choice.is_some());
+    assert!(!c.hist.finished_plays.iter().any(|&(_,_,k)|k==swift),"CardPlayFinished awaits Swift's draw");
+    let selected=c.choice_options[0];
+    assert!(c.resolve_pending_choice(Some(0)));
+    if c.pending_choice.is_some() {assert!(c.resolve_pending_choice(None));}
+    assert!(c.fault.is_none(),"{:?}",c.fault);
+    assert!(c.players[0].hand.contains(&selected));
+    assert!(c.hist.finished_plays.iter().any(|&(_,_,k)|k==swift));
+    assert_eq!(c.players[0].hand.len(),2,"Stratagem pick + Swift draw");
+}
+
+#[test]
+fn juggling_clones_after_play_so_swift_draws_into_the_freed_hand_slot() {
+    // 0.113.0 JugglingPower.cs:37-67 remembers the third attack in BeforeCardPlayed and
+    // clones it in AfterCardPlayed. Swift.OnPlay (Swift.cs:15-21) has already drawn into
+    // the freed slot, so the clone meets a full hand. CombatState.IterateHookListeners
+    // runs powers before card enchantments, so the clone copies Swift while still Normal.
+    let mut c=combat();c.run.relics.clear();
+    c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
+    let target=c.enemies[0];c.cr_mut(target).hp=500;c.cr_mut(target).max_hp=500;
+    c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+    c.players[0].energy=10;
+    c.apply_power_to(0,PowerId::Juggling,1,Some(0));
+    for _ in 0..2 {
+        let k=c.new_card(0,CardId::StrikeSilent,false).unwrap();c.players[0].hand.push(k);
+        assert!(c.play_card(0,0,Some(0)));
+    }
+    let next=c.new_card(0,CardId::DefendSilent,false).unwrap();c.players[0].draw.push(next);
+    for _ in 1..crate::combat::MAX_HAND_SIZE {
+        let k=c.new_card(0,CardId::DefendSilent,false).unwrap();c.players[0].hand.push(k);
+    }
+    let third=c.new_card(0,CardId::StrikeSilent,false).unwrap();
+    c.cards[third as usize].enchantments.push((crate::identity::EnchantmentId::Swift,1));
+    c.players[0].hand.push(third);
+    assert!(c.play_card(0,crate::combat::MAX_HAND_SIZE-1,Some(0)));
+    assert!(c.fault.is_none(),"{:?}",c.fault);
+    let hand=&c.players[0].hand;
+    assert_eq!(hand.len(),crate::combat::MAX_HAND_SIZE);
+    assert!(hand.contains(&next),"Swift drew into the freed slot");
+    assert!(!hand.iter().any(|&q|c.cards[q as usize].cv.is_clone));
+    let clone=*c.players[0].discard.iter().find(|&&q|c.cards[q as usize].cv.is_clone).expect("clone meets a full hand");
+    assert_eq!(c.cards[clone as usize].id,CardId::StrikeSilent);
+    assert!(!c.cards[clone as usize].cv.enchant_used_swift,"cloned before Swift's AfterCardPlayed disabled it");
+    assert!(c.cards[third as usize].cv.enchant_used_swift);
+}
+
+#[test]
+fn music_box_clone_copies_swift_before_its_after_card_played_disables_it() {
+    // 0.113.0 Swift.cs:23-31 disables itself in AfterCardPlayed. Relics precede card
+    // enchantments in CombatState.IterateHookListeners, so MusicBox clones a Normal Swift.
+    let mut c=combat();c.run.relics.clear();
+    c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
+    let mut relic=crate::relic::Relic::new(RelicId::MusicBox);relic.owner=0;c.run.relics.push(relic);
+    let target=c.enemies[0];c.cr_mut(target).hp=500;c.cr_mut(target).max_hp=500;
+    c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+    c.players[0].energy=10;
+    for _ in 0..3 {
+        let k=c.new_card(0,CardId::DefendSilent,false).unwrap();c.players[0].draw.push(k);
+    }
+    let strike=c.new_card(0,CardId::StrikeSilent,false).unwrap();
+    c.cards[strike as usize].enchantments.push((crate::identity::EnchantmentId::Swift,1));
+    c.players[0].hand.push(strike);
+    assert!(c.play_card(0,0,Some(0)));
+    assert_eq!(c.players[0].draw.len(),2,"Swift draws one");
+    let clone=*c.players[0].hand.iter().find(|&&q|c.cards[q as usize].cv.is_clone).expect("MusicBox clone");
+    assert!(!c.cards[clone as usize].cv.enchant_used_swift);
+    assert!(c.cards[strike as usize].cv.enchant_used_swift);
+    let at=c.players[0].hand.iter().position(|&q|q==clone).unwrap();
+    assert!(c.play_card(0,at,Some(0)));
+    assert!(c.fault.is_none(),"{:?}",c.fault);
+    assert_eq!(c.players[0].draw.len(),1,"the clone's Swift is Normal");
+}
+
+#[test]
 fn tracking_stacks_percentage_points_against_weak_targets() {
     for stacks in [1,2] {
         let mut c=combat();c.run.relics.clear();
@@ -69,23 +179,53 @@ fn pinpoint_discount_counts_only_its_owners_skill_plays() {
 }
 
 #[test]
-fn expertise_immediate_draw_retains_results_before_hand_flush() {
+fn expertise_draws_then_applies_retain_hand_to_the_whole_hand() {
+    // Expertise.cs:23-27 (0.113.0): Draw(Cards), then RetainHandPower(1) on the owner.
     let mut c=combat();c.run.relics.clear();
     c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
     c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
     let expertise=c.new_card(0,CardId::Expertise,false).unwrap();
     let existing=c.new_card(0,CardId::DefendSilent,false).unwrap();
     let drawn=c.new_card(0,CardId::DefendSilent,false).unwrap();
-    let curse=c.new_card(0,CardId::AscendersBane,false).unwrap();
     c.players[0].hand.push(expertise);c.players[0].hand.push(existing);
-    c.players[0].draw.push(drawn);c.players[0].draw.push(curse);
+    c.players[0].draw.push(drawn);
     assert!(c.play_card(0,0,None));
-    assert!(c.cards[drawn as usize].single_turn_retain);
-    assert!(c.cards[curse as usize].single_turn_retain);
-    assert!(!c.cards[existing as usize].single_turn_retain);
+    assert_eq!(c.power_amount(0,PowerId::RetainHand),1);
+    assert!(!c.cards[drawn as usize].single_turn_retain);
     c.end_player_turn();
-    assert!(!c.players[0].discard.contains(&drawn));
-    assert!(c.players[0].exhaust.contains(&curse));
+    assert!(!c.players[0].discard.contains(&drawn) && !c.players[0].discard.contains(&existing));
+}
+
+#[test]
+fn shame_and_doubt_debuffs_survive_the_enemy_turn_end_tick_they_were_created_before() {
+    // Shame.cs/Doubt.cs OnTurnEndInHand: a newly created debuff gets SkipNextDurationTick,
+    // so the enemy-side tick right after keeps it; an existing one is not protected.
+    for (card,power) in [(CardId::Shame,PowerId::Frail),(CardId::Doubt,PowerId::Weak)] {
+        for preexisting in [0,2] {
+            let mut c=combat();c.run.relics.clear();
+            c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
+            c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+            if preexisting>0 { c.apply_power_to(0,power,preexisting,Some(0)); }
+            let k=c.new_card(0,card,false).unwrap();
+            c.players[0].hand.push(k);
+            c.end_player_turn();
+            assert_eq!(c.power_amount(0,power),if preexisting>0 {preexisting} else {1},"{card:?} pre={preexisting}");
+        }
+    }
+}
+
+#[test]
+fn enemy_turn_start_record_holds_enemy_hp_after_turn_start_effects_before_enemy_moves() {
+    let mut c=combat();c.run.relics.clear();
+    c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
+    let enemy=c.alive_enemies()[0];
+    c.apply_power_to(enemy,PowerId::Poison,3,Some(0));
+    let (floor,round,before)=(c.run.total_floor,c.round,c.cr(enemy).hp);
+    assert_eq!(c.enemy_turn_start,None);
+    c.end_player_turn();
+    // PoisonPower ticks as the enemy side's turn starts: that HP, keyed to the player turn that ended.
+    assert_eq!(c.enemy_turn_start,Some((floor,round,before-3)));
+    assert_eq!(c.round,round+1);
 }
 
 #[test]
@@ -102,7 +242,7 @@ fn hyperbeam_focus_penalty_is_temporary_and_stacks() {
 }
 
 #[test]
-fn expertise_retains_only_its_fixed_draw_results_across_stratagem() {
+fn expertise_applies_retain_hand_only_after_a_stratagem_draw_completes() {
     for (upgraded,count) in [(false,2),(true,3)] {
         let mut c=combat();
         c.run.relics.clear();
@@ -121,17 +261,15 @@ fn expertise_retains_only_its_fixed_draw_results_across_stratagem() {
         assert!(c.play_card(0,0,None));
         assert!(c.fault.is_none(),"{:?}",c.fault);
         assert!(c.pending_choice.is_some());
-        assert!(!c.cards[first as usize].single_turn_retain,"await the entire draw");
+        assert_eq!(c.power_amount(0,PowerId::RetainHand),0,"await the entire draw");
         let selected=c.choice_options[0];
         assert!(c.resolve_pending_choice(Some(0)));
         if c.pending_choice.is_some() {assert!(c.resolve_pending_choice(None));}
         assert!(c.fault.is_none(),"{:?}",c.fault);
         assert!(c.pending_choice.is_none());
         assert_eq!(c.players[0].hand.len(),count+2); // existing + Stratagem + Draw
-        assert_eq!(c.players[0].hand.iter().filter(|&&k|c.cards[k as usize].single_turn_retain).count(),count);
-        assert!(c.cards[first as usize].single_turn_retain);
-        assert!(!c.cards[existing as usize].single_turn_retain);
-        assert!(!c.cards[selected as usize].single_turn_retain,"Stratagem Add is not Draw's result");
+        assert_eq!(c.power_amount(0,PowerId::RetainHand),1);
+        assert!(c.players[0].hand.contains(&first) && c.players[0].hand.contains(&selected));
     }
 }
 
@@ -454,6 +592,42 @@ fn jackpot_uses_owner_canonical_zero_cost_pool() {
 }
 
 #[test]
+fn anger_copy_keeps_the_played_cards_dynamic_vars() {
+    // C# Anger.OnPlay: CreateClone() deep-copies DynamicVars (CardModel.DeepCloneFields).
+    let mut c=combat();c.run.relics.clear();
+    c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
+    let enemy=c.enemies[0];
+    use crate::tables::VarKey;
+    let anger=c.new_card(0,CardId::Anger,false).unwrap();
+    let factory=c.cards[anger as usize].var(VarKey::Damage).unwrap();
+    // A played card whose Damage var no longer has its factory value: the copy keeps the current value.
+    let current=factory+7;
+    c.cards[anger as usize].vars.iter_mut().find(|(k,_)|*k==VarKey::Damage).unwrap().1=current;
+    c.play_card_effect(anger,Some(enemy));
+    assert!(c.fault.is_none(),"{:?}",c.fault);
+    let copy=*c.players[0].discard.last().unwrap();
+    assert_ne!(copy,anger);
+    assert_eq!(c.cards[copy as usize].var(VarKey::Damage),Some(current));
+    assert_eq!(c.cards[copy as usize].vars,c.cards[anger as usize].vars);
+}
+
+#[test]
+fn anger_copy_of_a_deck_card_has_no_deck_version() {
+    // C# CardModel.AfterCloned sets DeckVersion = null; ThievingHopper only steals DeckVersion cards.
+    let mut c=combat();c.run.relics.clear();
+    c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
+    let enemy=c.enemies[0];
+    let anger=c.new_card(0,CardId::Anger,false).unwrap();
+    c.cards[anger as usize].deck_version=Some(0);
+    c.play_card_effect(anger,Some(enemy));
+    assert!(c.fault.is_none(),"{:?}",c.fault);
+    let copy=*c.players[0].discard.last().unwrap();
+    assert_ne!(copy,anger);
+    assert_eq!(c.cards[anger as usize].deck_version,Some(0));
+    assert_eq!(c.cards[copy as usize].deck_version,None);
+}
+
+#[test]
 fn monster_aoe_finishes_its_issued_targets_after_thorns_kills_the_attacker() {
     let mut c=combat();c.run.relics.clear();
     c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));c.start_combat();
@@ -496,10 +670,34 @@ fn manifest_authority_samples_the_audited_multiplayer_colorless_pool() {
     assert_eq!(generated.strip_suffix("_CARD").unwrap_or(generated),expected);
 }
 
+/// Quasar.cs / Toolbox.cs filter the colorless pool by `RunState.CardMultiplayerConstraint`:
+/// a multiplayer party is offered multiplayer-only colorless cards (seed 30635477350825,
+/// 2 seats, act-1 floor 13: the original DLL offered PANIC_BUTTON first, the solo pool did not).
+#[test]
+fn quasar_and_toolbox_offer_the_multiplayer_colorless_pool_in_a_party() {
+    let mp_pool = crate::cardgen::character_pool(crate::character::CardPool::Colorless, true, None, None).unwrap();
+    let mp_only = |id: CardId| crate::tables::CARD_MP[id.index()] == 1;
+    let mut c = combat();
+    c.setup_encounter("TUNNELER_WEAK", &mut Rng::new(1));
+    c.start_combat();
+    assert!(c.players.len() > 1);
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        offered.extend(c.generate_colorless(1, 3).into_iter().map(|g| c.cards[g as usize].id));
+        offered.extend(c.relic_generate_colorless_cards(1, 3).into_iter().map(|g| c.cards[g as usize].id));
+    }
+    assert!(c.fault.is_none(), "{:?}", c.fault);
+    assert!(offered.iter().all(|id| mp_pool.contains(id)), "{offered:?}");
+    assert!(offered.iter().any(|&id| mp_only(id)), "no multiplayer-only colorless card in {offered:?}");
+}
+
 #[test]
 fn splash_excludes_the_owners_pool_for_every_character() {
     for character in [crate::character::Character::Ironclad,crate::character::Character::Silent,crate::character::Character::Regent,crate::character::Character::Necrobinder,crate::character::Character::Defect] {
         let own=crate::cardgen::character_pool(character.into(),false,Some(crate::tables::CardType::Attack),None).unwrap();
+        // ModelDb.AllCharacters (0.113.0): the Fool's pool is one of the other pools.
+        let fool=crate::cardgen::character_pool(crate::character::Character::Fool.into(),false,Some(crate::tables::CardType::Attack),None).unwrap();
+        let mut fool_offered=false;
         let mut c=combat();
         c.setup_encounter("TUNNELER_WEAK",&mut Rng::new(1));
         c.start_combat();
@@ -514,9 +712,11 @@ fn splash_excludes_the_owners_pool_for_every_character() {
             assert_eq!(c.choice_options.len(),3);
             for &option in &c.choice_options {
                 assert!(!own.contains(&c.cards[option as usize].id),"{character}");
+                fool_offered|=fool.contains(&c.cards[option as usize].id);
             }
             assert!(c.resolve_pending_choice(None));
         }
+        assert!(fool_offered,"{character}: no Fool attack in 60 Splash offers");
     }
 }
 
@@ -762,8 +962,13 @@ fn first_relic_batch_targets_only_its_owner_in_four_seats() {
             match id {
                 RelicId::Lantern => c.fire_relics(Hook::AfterSideTurnStart, Ev::Side(Side::Player)),
                 RelicId::HappyFlower => {
+                    // HappyFlower.cs (0.114.0): armed before the side turn, paid at the
+                    // owner's AfterPlayerTurnStartEarly.
                     c.run.relics[0].counter = 2;
-                    c.fire_relics(Hook::AfterSideTurnStart, Ev::Side(Side::Player));
+                    c.fire_relics(Hook::BeforeSideTurnStart, Ev::Side(Side::Player));
+                    assert_eq!(c.players[owner].energy, 0);
+                    for seat in 0..4 { c.fire_relics(Hook::AfterPlayerTurnStartEarly, Ev::Creature(seat)); }
+                    for seat in 0..4 { c.fire_relics(Hook::AfterPlayerTurnStartEarly, Ev::Creature(seat)); }
                 }
                 RelicId::VenerableTeaSet | RelicId::ArtOfWar => {
                     c.run.relics[0].flag1 = id == RelicId::VenerableTeaSet;
@@ -1144,7 +1349,8 @@ fn inline_relic_interactions_and_player_predicates_do_not_leak_from_seat_zero() 
         c.run.relics.push(crate::relic::Relic::new(id));
         assert_eq!(c.max_energy(0), if id == RelicId::Sozu { 4 } else { 3 });
         assert_eq!(c.should_draw(0, false), id != RelicId::Fiddle);
-        assert_eq!(c.should_flush(0), !matches!(id, RelicId::RunicPyramid | RelicId::RingingTriangle));
+        // RingingTriangle.cs:16 (0.113.0) applies RetainHandPower instead of vetoing ShouldFlush.
+        assert_eq!(c.should_flush(0), id != RelicId::RunicPyramid);
         for seat in 1..4 {
             assert_eq!(c.max_energy(seat), 3);
             assert!(c.should_draw(seat, false));
@@ -1172,6 +1378,36 @@ fn letter_opener_preserves_first_turn_autoplay_count_and_resets_at_combat_start(
         c.fire_relics(Hook::AfterSideTurnStart, Ev::Side(Side::Player));
         assert_eq!(c.run.relics[0].counter, 0);
     }
+}
+
+#[test]
+fn letter_opener_counts_a_skill_whose_discard_choice_sly_played_the_lethal_card() {
+    // Seed 31959527681411: Prepared discards Memento Mori (Sly), which kills the last enemy.
+    // CardModel.cs:2132 runs AfterCardPlayed while IsInProgress, so Prepared still counts.
+    let mut c = combat();
+    c.run.relics.clear();
+    c.setup_encounter("TUNNELER_WEAK", &mut Rng::new(1));
+    c.start_combat();
+    let mut relic = crate::relic::Relic::new(RelicId::LetterOpener);
+    relic.owner = 0;
+    c.run.relics.push(relic);
+    c.players[0].hand.clear();
+    c.players[0].draw.clear();
+    c.players[0].discard.clear();
+    let prepared = c.new_card(0, CardId::Prepared, false).unwrap();
+    let memento = c.new_card(0, CardId::MementoMori, false).unwrap();
+    let drawn = c.new_card(0, CardId::DefendSilent, false).unwrap();
+    c.players[0].hand.extend([prepared, memento]);
+    c.players[0].draw.push(drawn);
+    for e in c.enemies.clone() {
+        c.cr_mut(e).hp = 3;
+        c.cr_mut(e).block = 0;
+    }
+    assert!(c.play_card(0, 0, None));
+    let option = c.choice_options_for_player(0).unwrap().iter().position(|&k| k == memento).unwrap();
+    assert!(c.resolve_pending_choice_for_player(0, Some(option)));
+    assert!(c.is_over && c.won);
+    assert_eq!(c.run.relics[0].counter, 1);
 }
 
 #[test]
@@ -1254,7 +1490,7 @@ pub(super) fn combat() -> Combat {
             combat_energy_costs: rng.clone(), combat_targets: rng.clone(),
             monster_ai: rng.clone(), niche: rng.clone(), combat_orbs: rng.clone(),
             treasure_room: rng.clone(), rewards: rng.clone(), shops: rng.clone(),
-            transformations: rng,
+            transformations: rng.clone(), non_combat_generation: rng,
         },
         ascension: 0, act_index: 0, total_floor: 1, coord: None,
         room_type: RoomType::Monster, gold: 0, extra_gold_reward: 0,
@@ -1400,7 +1636,7 @@ fn run_unlock_setting_survives_multiple_combat_instances() {
 }
 
 #[test]
-fn entropy_amount_two_preserves_selection_order_and_exact_shared_rng_picks() {
+fn entropy_amount_two_preserves_selection_order_and_exact_generation_rng_picks() {
     let mut c = combat();
     c.setup_encounter("TUNNELER_WEAK", &mut Rng::new(1));
     c.run.all_cards_unlocked = Some(true);
@@ -1412,7 +1648,9 @@ fn entropy_amount_two_preserves_selection_order_and_exact_shared_rng_picks() {
     }
     let (_, _, pool) = CSHARP_TRANSFORMS.iter().find(|(mp, id, _)|
         *mp && *id == card_info(CardId::StrikeIronclad, false).unwrap().entry).unwrap();
-    let mut expected_rng = c.run.rngs.combat_card_selection.clone();
+    // EntropyPower.cs:28 (0.113.0): transforms draw CombatCardGeneration.
+    let mut expected_rng = c.run.rngs.combat_card_generation.clone();
+    let selection = c.run.rngs.combat_card_selection.counter;
     let expected = [pool[expected_rng.choice_index(pool.len())],
         pool[expected_rng.choice_index(pool.len())]];
     c.apply_power_to(1, PowerId::Entropy, 2, Some(1));
@@ -1429,7 +1667,8 @@ fn entropy_amount_two_preserves_selection_order_and_exact_shared_rng_picks() {
         assert_eq!(c.cards[k as usize].owner, 1);
     }
     assert_eq!(c.players[1].hand[1], originals[1]);
-    assert_eq!(c.run.rngs.combat_card_selection.counter, expected_rng.counter);
+    assert_eq!(c.run.rngs.combat_card_generation.counter, expected_rng.counter);
+    assert_eq!(c.run.rngs.combat_card_selection.counter, selection);
     assert!(c.fault.is_none(), "{:?}", c.fault);
 }
 
@@ -1615,6 +1854,62 @@ fn live_from_hand_options_are_built_at_assignment_not_signal_time() {
 }
 
 #[test]
+fn relics_audit_imbued_autoplays_the_only_card_even_after_opening_draw() {
+    // 0.113.1 original DLL, relics-07: first playable hand, no player inputs.
+    use crate::run::{RunManager, RunOptions};
+    let seed = crate::rng::deterministic_hash64("880025");
+    let mut run = RunManager::from_numeric_seed(seed, RunOptions { ascension: 0, ..Default::default() }, Character::Ironclad).run_ctx().clone();
+    let mut defend = crate::card::Card::from_factory(CardId::DefendIronclad, false, 1).unwrap();
+    assert!(defend.apply_static_enchantment("Imbued", 1));
+    run.deck = vec![defend];
+    run.relics.clear();
+    let mut c = Combat::new(run, seed);
+    c.setup_encounter("CORPSE_SLUGS_NORMAL", &mut Rng::new(seed));
+    c.start_combat();
+
+    assert_eq!(c.fault, None);
+    let owner = &c.players[0];
+    let discard: Vec<_> = owner.discard.iter().map(|&k| c.cards[k as usize].id).collect();
+    assert_eq!((owner.turn_number, owner.energy, c.cr(0).block, owner.hand.len(), owner.draw.len(), discard),
+        (1, 3, 5, 0, 0, vec![CardId::DefendIronclad]));
+    assert!(!c.play_card(0, 0, None));
+}
+
+#[test]
+fn imbued_cards_stay_in_the_shuffled_pile_until_the_first_hand_draw() {
+    // CombatManager.cs: ShouldStartAtBottomOfDrawPile moves in the turn-1 hand draw, after
+    // AfterRoomEntered / BeforeCombatStart (DLL solo seed 20261008000069: Stone Cracker picks
+    // from the shuffled order).
+    use crate::run::{RunManager, RunOptions};
+    let run = RunManager::new(7, RunOptions::default()).run_ctx().clone();
+    let build = || {
+        let mut c = Combat::new(run.clone(), 1);
+        c.run.relics.clear();
+        let mut deck = Vec::new();
+        for i in 100..112 {
+            let mut card = crate::card::Card::from_factory(CardId::DefendIronclad, false, i).unwrap();
+            if i == 100 { card.enchantments.push((crate::identity::EnchantmentId::Imbued, 1)); }
+            deck.push(card);
+        }
+        c.add_player(80, 80, 3, 0, &deck);
+        c.setup_encounter("TUNNELER_WEAK", &mut Rng::new(1));
+        c
+    };
+    let imbued = |c: &Combat| c.players[1].draw.iter()
+        .position(|&k| !c.cards[k as usize].enchantments.is_empty());
+    let mut shuffled = build();
+    shuffled.prepare_combat_start();
+    let position = imbued(&shuffled).unwrap();
+    shuffled.fire_before_combat_start();
+    assert_eq!(imbued(&shuffled), Some(position));
+    let mut c = build();
+    c.start_combat();
+    assert!(c.fault.is_none(), "{:?}", c.fault);
+    // Moved to the bottom before the draw: never one of the five drawn cards.
+    assert!(c.players[1].hand.iter().all(|&k| c.cards[k as usize].enchantments.is_empty()));
+}
+
+#[test]
 fn automatic_foregone_conclusion_then_mittens_keeps_both_live_choosers_open() {
     use crate::run::{RunManager, RunOptions};
     let run = RunManager::new(7, RunOptions::default()).run_ctx().clone();
@@ -1639,6 +1934,29 @@ fn automatic_foregone_conclusion_then_mittens_keeps_both_live_choosers_open() {
     assert!(c.pending_choice_for_player(0).is_some());
     assert!(c.resolve_pending_choice_for_player(0, Some(0)));
     assert!(c.pending_choice.is_none());
+    assert!(c.fault.is_none(), "{:?}", c.fault);
+}
+
+#[test]
+fn foregone_conclusion_lets_its_owner_choose_in_a_party() {
+    // Gate MP seed 34376246011653: seat 2's Foregone Conclusion opened seat 0's selector.
+    use crate::run::{RunManager, RunOptions};
+    let run = RunManager::new(7, RunOptions::default()).run_ctx().clone();
+    let deck = run.deck.clone();
+    let mut c = Combat::new(run, 1);
+    c.run.relics.clear();
+    c.add_player(80, 80, 3, 0, &deck);
+    c.setup_encounter("TUNNELER_WEAK", &mut Rng::new(1));
+    c.apply_power_to(1, PowerId::ForegoneConclusion, 2, Some(1));
+    c.start_combat();
+    assert!(c.fault.is_none(), "{:?}", c.fault);
+    assert!(c.pending_choice_for_player(0).is_none());
+    assert!(matches!(c.pending_choice_for_player(1).unwrap().resolver.src,
+        crate::choice::ChoiceSrc::Card(CardId::ForegoneConclusion)));
+    // PowerCmd.Remove awaits the selection: the power stays through the open choice.
+    assert_eq!(c.power_amount(1, PowerId::ForegoneConclusion), 2);
+    for pick in [Some(0), Some(1), None] { assert!(c.resolve_pending_choice_for_player(1, pick)); }
+    assert_eq!(c.power_amount(1, PowerId::ForegoneConclusion), 0);
     assert!(c.fault.is_none(), "{:?}", c.fault);
 }
 
@@ -1729,8 +2047,10 @@ fn creative_ai_uses_owners_multiplayer_character_power_pool_and_exact_rng_draws(
 
     let p = c.apply_power_to(3, PowerId::CreativeAi, 1, Some(3)).unwrap();
     let before = c.run.rngs.combat_card_generation.counter;
-    assert!(c.defect_before_hand_draw(p, 3));
-    assert_eq!(c.run.rngs.combat_card_generation.counter - before, 19);
+    c.power_before_hand_draw(p, 3, 3);
+    assert_eq!(c.fault, None);
+    // 0.113.0 ListExtensions.UnstableShuffle: one parent draw seeds the pool shuffle.
+    assert_eq!(c.run.rngs.combat_card_generation.counter - before, 1);
     assert_eq!(c.players[3].hand.len(), 1);
     let generated = &c.cards[c.players[3].hand[0] as usize];
     assert!(power_names.contains(&card_info(generated.id, false).unwrap().entry));
@@ -2000,14 +2320,15 @@ fn player_turn_death_cleans_osty_piles_and_continues_the_living_players_turn() {
 }
 
 #[test]
-fn entropy_requires_unlock_configuration_and_uses_shared_selection_rng() {
+fn entropy_requires_unlock_configuration_and_uses_shared_generation_rng() {
     let mut c = combat();
     c.setup_encounter("TUNNELER_WEAK", &mut Rng::new(1));
     let old = c.new_card(1, CardId::StrikeIronclad, true).unwrap();
     c.players[1].hand.push(old);
     c.apply_power_to(1, PowerId::Entropy, 1, Some(1));
     c.run.all_cards_unlocked = Some(true);
-    let before = c.run.rngs.combat_card_selection.counter;
+    let before = c.run.rngs.combat_card_generation.counter;
+    let selection = c.run.rngs.combat_card_selection.counter;
     let transforms = c.run.rngs.transformations.counter;
     c.fire_after_player_turn_start(1);
     let new = c.players[1].hand[0];
@@ -2015,7 +2336,9 @@ fn entropy_requires_unlock_configuration_and_uses_shared_selection_rng() {
     assert_eq!(c.cards[new as usize].owner, 1);
     assert!(!c.cards[new as usize].upgraded);
     assert_ne!(c.cards[new as usize].id, CardId::StrikeIronclad);
-    assert_eq!(c.run.rngs.combat_card_selection.counter, before + 1);
+    // EntropyPower.cs:28 (0.113.0): CombatCardGeneration, not CombatCardSelection.
+    assert_eq!(c.run.rngs.combat_card_generation.counter, before + 1);
+    assert_eq!(c.run.rngs.combat_card_selection.counter, selection);
     assert_eq!(c.run.rngs.transformations.counter, transforms);
     use crate::piles::Lifecycle;
     assert!(c.hist.card_lifecycle.ends_with(&[
@@ -2023,7 +2346,7 @@ fn entropy_requires_unlock_configuration_and_uses_shared_selection_rng() {
         Lifecycle::ChangedLate(new, PileKind::Hand),
         Lifecycle::TransformedFrom(old),
         Lifecycle::TransformedTo(new),
-        Lifecycle::Generated(new, Some(1)),
+        Lifecycle::Generated(new, Some(1), 0, false),
     ]), "{:?}", c.hist.card_lifecycle);
     assert!(c.fault.is_none(), "{:?}", c.fault);
     let mut c = combat();
@@ -2059,6 +2382,30 @@ fn gremlin_merc_steals_per_target_and_returns_only_that_targets_reward() {
     assert_eq!(c.run.extra_gold_reward, 20);
     assert_eq!(c.players[1].extra_gold_reward, 7);
     assert_eq!(c.players[2].extra_gold_reward, 0);
+    assert!(c.fault.is_none(), "{:?}", c.fault);
+}
+
+#[test]
+fn gremlins_spawned_on_the_enemy_turn_start_their_move_machine_the_next_turn() {
+    // Creature.TakeTurn skips a SpawnedThisTurn monster without OnMovePerformed, so Fat
+    // Gremlin rolls SPAWNED_MOVE again, stuns next turn and flees the turn after (gate MP
+    // seed 37365900389128: poison killed the Gremlin Merc at the enemy turn start).
+    use crate::run::{RunManager, RunOptions};
+    let run = RunManager::new(7, RunOptions::default()).run_ctx().clone();
+    let mut c = Combat::new(run, 1);
+    c.run.relics.clear();
+    c.setup_encounter("GREMLIN_MERC_NORMAL", &mut Rng::new(1));
+    c.start_combat();
+    let merc = c.enemies[0];
+    c.cr_mut(merc).hp = 1;
+    c.apply_power_to(merc, PowerId::Poison, 1, Some(0));
+    let fat_alive = |c: &Combat| c.enemies.iter().any(|&e| c.cr(e).monster_id == "FAT_GREMLIN" && !c.cr(e).escaped);
+    c.end_player_turn();
+    assert!(c.cr(merc).is_dead() && fat_alive(&c));
+    c.end_player_turn();
+    assert!(fat_alive(&c), "the spawn turn and SPAWNED_MOVE come before FLEE_MOVE");
+    c.end_player_turn();
+    assert!(!fat_alive(&c));
     assert!(c.fault.is_none(), "{:?}", c.fault);
 }
 
@@ -2114,8 +2461,38 @@ fn the_ball_passes_to_living_teammate_and_keeps_damage_growth() {
     assert_eq!(c.cards[ball as usize].owner, 1);
     assert!(c.players[1].draw.contains(&ball));
     assert_eq!(c.cards[ball as usize].damage, Some(25));
-    c.downgrade_card_for_dampen(ball);
+    c.downgrade_card_for_dampen(ball, 0);
     assert_eq!(c.cards[ball as usize].damage, Some(25));
+    assert!(c.fault.is_none(), "{:?}", c.fault);
+}
+
+#[test]
+fn each_players_dampen_restores_only_the_cards_it_downgraded() {
+    let mut c = combat();
+    c.setup_encounter("TUNNELER_WEAK", &mut Rng::new(1));
+    let caster = c.enemies[0];
+    let strikes: Vec<KRef> = (0..2).map(|seat| {
+        let k = c.new_card(seat, CardId::StrikeIronclad, true).unwrap();
+        c.players[seat].hand.push(k);
+        k
+    }).collect();
+    // MagiKnight.DampenMove: every player gets their own Dampen with this caster.
+    for seat in 0..2 {
+        c.apply_power_to(seat, PowerId::Dampen, 1, Some(caster));
+        c.dampen_add_caster(seat, caster);
+    }
+    assert!(strikes.iter().all(|&k| c.cards[k as usize].current_upgrade_level() == 0));
+    // The teammate's downgraded card changes owner, as The Ball does; it stays theirs to restore.
+    c.players[1].hand.retain(|k| *k != strikes[1]);
+    c.cards[strikes[1] as usize].owner = 0;
+    c.players[0].hand.push(strikes[1]);
+    let first = c.find_power(0, PowerId::Dampen).unwrap();
+    c.remove_power(0, first);
+    assert_eq!(c.cards[strikes[0] as usize].current_upgrade_level(), 1);
+    assert_eq!(c.cards[strikes[1] as usize].current_upgrade_level(), 0);
+    let second = c.find_power(1, PowerId::Dampen).unwrap();
+    c.remove_power(1, second);
+    assert_eq!(c.cards[strikes[1] as usize].current_upgrade_level(), 1);
     assert!(c.fault.is_none(), "{:?}", c.fault);
 }
 

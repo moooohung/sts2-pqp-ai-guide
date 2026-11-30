@@ -18,7 +18,7 @@ public static partial class RecorderMod
 {
     static readonly AsyncLocal<Player?> aiCrystalOwner = new();
     static readonly Dictionary<Player, Task> aiCrystalRewards = new();
-    static void InstallAiCrystalSphere(Harmony harmony)
+    static void InstallAiCrystalSphere(GamePatcher harmony)
     {
         harmony.Patch(AccessTools.Method(typeof(CrystalSphereMinigame), nameof(CrystalSphereMinigame.PlayMinigame)),
             prefix: new HarmonyMethod(typeof(RecorderMod), nameof(AiCrystalPlay)));

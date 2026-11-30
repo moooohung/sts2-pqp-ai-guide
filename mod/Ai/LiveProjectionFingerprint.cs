@@ -30,7 +30,7 @@ internal sealed class LiveProjectionFingerprint : IDisposable
         Text(id.@namespace);
         Text(id.name);
     }
-    void Map<T>(SortedDictionary<string, T> values, Action<T> write)
+    void Map<T>(IReadOnlyDictionary<string, T> values, Action<T> write)
     {
         Int(values.Count);
         foreach (var (key, value) in values) { Text(key); write(value); }

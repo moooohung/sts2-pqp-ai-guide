@@ -40,13 +40,13 @@ fn lethal_later_listener_still_joins_the_earlier_stampede_and_its_shuffle_draws(
             if id == CardId::HowlFromBeyond { c.players[0].exhaust.push(k); }
             else { c.players[0].draw.push(k); }
         }
-        let mut rng = c.run.rngs.shuffle.clone();
+        let mut rng = c.run.rngs.combat_card_selection.clone();
         rng.choice_index(2);
         c.end_player_turn();
         assert_eq!(c.fault, None);
         assert!(!c.is_over);
         assert!(c.pending_choice_for_player(0).is_some());
-        assert_eq!(c.run.rngs.shuffle.counter, rng.counter);
+        assert_eq!(c.run.rngs.combat_card_selection.counter, rng.counter);
         if scheduling == ChoiceScheduling::Live {
             assert_eq!(c.cr(enemy).hp, 0);
             rng.choice_index(1); // in-flight Stampede samples even though AutoPlay refuses
@@ -59,7 +59,7 @@ fn lethal_later_listener_still_joins_the_earlier_stampede_and_its_shuffle_draws(
             // a new selection once ending, unlike the already-open first one.
         }
         assert_eq!(c.fault, None);
-        assert_eq!(c.run.rngs.shuffle.counter, rng.counter,
+        assert_eq!(c.run.rngs.combat_card_selection.counter, rng.counter,
             "{scheduling:?}: enemy hp {}, over {}, choice {:?}", c.cr(enemy).hp, c.is_over, c.pending_choice);
         assert!(c.is_over);
       }

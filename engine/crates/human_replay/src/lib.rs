@@ -107,6 +107,10 @@ pub fn check_decision<'a>(obs:&'a NativeObsV1,current:DecisionId,net_id:u64,
 pub fn load_recording(bytes:&[u8])->Result<recording::Recording,Reason>{
     recording::load(bytes)
 }
+/// `load_recording` for retained offline evidence above the upload cap (`recording::load_evidence`).
+pub fn load_evidence(bytes:&[u8])->Result<recording::Recording,Reason>{
+    recording::load_evidence(bytes)
+}
 
 /// Fully checked episodes only; both variants stream the trainer's native
 /// observation view without a converter or a dependency on trainer internals.
