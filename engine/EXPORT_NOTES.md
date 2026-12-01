@@ -1,7 +1,8 @@
 # Engine export notes
 
-Source: private workspace `sts2_native`, commit `dc2ffa268b15da517172c860d58942205a691851` (the bridge
-of the published v0.114.0 Workshop build). Earlier exports: `1ffac8bf1ce96665cf0ebce3017767b0b8049d29`.
+Source: private workspace `sts2_native`, commit `9aef229facd87b01729cb9975fe475b683582513` (the bridge
+of the published v0.114.0 Workshop build). Earlier exports: `dc2ffa268b15da517172c860d58942205a691851`,
+`1ffac8bf1ce96665cf0ebce3017767b0b8049d29`.
 Goal: build `sts2_advisor_bridge` (`cargo build --release -p sts2_advisor_bridge`) and run the tests
 that need no private data. Everything below was removed or changed for that.
 

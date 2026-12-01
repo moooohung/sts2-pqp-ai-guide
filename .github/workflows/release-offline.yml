@@ -42,14 +42,14 @@ jobs:
           path: game-refs
           persist-credentials: false
 
-      # SDK 10 builds the mod (net9.0 is the game's hard ABI pin); SDK 9 brings the .NET 9 runtime
+      # SDK 11 builds the mod (net9.0 is the game's hard ABI pin); SDK 9 brings the .NET 9 runtime
       # that runs the net9.0 PackagingCheck gate.
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: |
-            9.0.320
-            10.0.403
+            9.0.321
+            11.0.100
 
       - name: Build, gate and package
         run: >
