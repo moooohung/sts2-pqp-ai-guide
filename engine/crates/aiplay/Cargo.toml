@@ -26,7 +26,7 @@ sts2_policy = { path = "../policy", default-features = false, features = ["obs-v
 burn = { version = "=0.22.1", default-features = false, features = ["std", "flex", "safetensors"], optional = true }
 serde = { version = "=1.0.229", features = ["derive"], optional = true }
 serde_json = { version = "=1.0.154", optional = true }
-sha2 = { version = "=0.11.1", optional = true }
+sha2 = { version = "=0.11.3", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Registry latest stable checked 2026-10-30; matching CLI version required.

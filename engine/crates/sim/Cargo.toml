@@ -11,12 +11,12 @@ selector-proof = []
 
 [dependencies]
 # Latest stable release checked with cargo search on 2026-10-25.
-arrayvec = "=0.7.8"
+arrayvec = "=0.7.9"
 # Latest stable checked on crates.io 2026-11-03; inline storage spills instead of imposing a game limit.
 smallvec = { version = "=1.16.6", features = ["const_generics", "union"] }
 sts2_wire = { path = "../wire" }
 # Already in the workspace lockfile (native_obs); digests of the admitted selector shapes.
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 
 [build-dependencies]
 # Registry latest verified 2026-11-15; strict build-table deserialization.
@@ -29,4 +29,4 @@ syn = { version = "=3.0.10", features = ["full"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 # Reads tests/action_map.toml; matches the crates/stack pin.
-toml = "=1.2.1"
+toml = "=1.2.3"

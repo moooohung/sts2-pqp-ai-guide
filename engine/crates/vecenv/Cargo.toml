@@ -27,4 +27,4 @@ sts2_sim = { path = "../sim" }
 # Official registry latest stable checked for frozen-oracle fixture decoding.
 serde_json = "=1.0.154"
 # Latest stable checked with `cargo search sha2 --limit 1` on 2026-10-27.
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
