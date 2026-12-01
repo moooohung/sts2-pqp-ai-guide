@@ -18,7 +18,7 @@ These four are exactly the <Reference> items of mod/HumanPlayRecorder.csproj. Th
 files and are not redistributed: they live only in the private repository.
 
 .EXAMPLE
-pwsh oss/tools/export-game-refs.ps1 -Output D:\Download\worktrees\sts2-game-refs
+pwsh tools/export-game-refs.ps1 -Output ..\sts2-game-refs
 #>
 param(
     [string]$GameDir = 'G:\SteamLibrary\steamapps\common\Slay the Spire 2',
