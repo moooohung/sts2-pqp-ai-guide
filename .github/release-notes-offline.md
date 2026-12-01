@@ -86,7 +86,7 @@
 
 ## 라이선스 안내
 
-- **소스 코드 (`AGPL-3.0-or-later`):** 모드의 소스 코드(https://github.com/moooohung/sts2-pqp-ai-guide)는 `AGPL-3.0-or-later` 라이선스(`LICENSE` 및 `LICENSE-EXCEPTION.md`)가 적용됩니다.
+- **소스 코드 (`AGPL-3.0-or-later`):** 모드의 소스 코드(<https://github.com/moooohung/sts2-pqp-ai-guide>)는 `AGPL-3.0-or-later` 라이선스(`LICENSE` 및 `LICENSE-EXCEPTION.md`)가 적용됩니다.
 - **내장 AI 모델 가중치 (`PqpAiGuideOffline/policy/MODEL-LICENSE.md`):** 소스 코드의 AGPL-3.0 라이선스는 모델 가중치에 적용되지 않습니다. `PqpAiGuideOffline/policy/MODEL-LICENSE.md`에 따라 모델 가중치는 본 모드 내부에서만 사용할 수 있으며, 별도 추출, 수정, 재배포 및 타 모델 학습·증류에 사용하는 행위는 금지됩니다.
 
 *본 프로젝트는 Mega Crit과 제휴 관계가 아닙니다.*
