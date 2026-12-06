@@ -209,6 +209,7 @@ powers! {
     SongPath = FOOL, Stretch: stretch, Tune = FOOL, ViolentChord = FOOL, Yah = FOOL,
     Conqueror: conqueror, OneForAll: one_for_all,
     Accuracy: accuracy,
+    AeonglassDominion: dread,
     Afterimage: afterimage,
     Aggression: aggression,
     Anticipate: anticipate,
@@ -293,12 +294,14 @@ powers! {
     ImitationLearning: imitation_learning,
     Improvement: improvement,
     Inferno: inferno,
+    InsatiableDominion = dread::HOOKS,
     InfiniteBlades: infinite_blades,
     Intangible: intangible,
     Intercept: intercept,
     Juggernaut: juggernaut,
     Juggling: juggling,
     Knockdown: knockdown,
+    LagavulinMatriarchDominion = dread::HOOKS,
     Lethality: lethality,
     MagicBomb: magic_bomb,
     MasterPlanner: master_planner,
@@ -397,6 +400,8 @@ powers! {
     WellLaidPlans: well_laid_plans,
     WitheringPresence: withering_presence,
     WraithForm: wraith_form,
+    YouAreMine = dread::HOOKS,
+    Explosive = dread::HOOKS,
 }
 
 #[inline]

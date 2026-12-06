@@ -28,10 +28,10 @@ Without `sts2_advisor_bridge.dll`, the mod still loads normally and displays AI 
 
 The current Steam Workshop release (for Slay the Spire 2 v0.114.0) was built from the following source commits:
 
-- `mod`: `5a918b2e9c5985ebd59a68e19b5f39961a102c72` (`sts2_mods/HumanPlayRecorder`)
-- `engine`: `9aef229facd87b01729cb9975fe475b683582513` (`sts2_native`)
+- `mod`: `ef137f0d7ac146bf590fb0b9ea4485d2c9b7e9a4` (`sts2_mods/HumanPlayRecorder`)
+- `engine`: `ce13bef24934bf75dcf24b8171d77ffaebea70c2` (`sts2_native`)
 
-Its public source is the tag [`workshop-v0.114.0-5a918b2`](https://github.com/moooohung/sts2-pqp-ai-guide/tree/workshop-v0.114.0-5a918b2). `main` may carry newer dependency updates than the Workshop build.
+Its public source is the tag [`workshop-v0.114.0-ef137f0`](https://github.com/moooohung/sts2-pqp-ai-guide/tree/workshop-v0.114.0-ef137f0). `main` may carry newer dependency updates than the Workshop build.
 
 ### Policy Weights
 
@@ -117,10 +117,10 @@ This project is an unofficial community work and is not affiliated with, endorse
 
 현재 Steam 창작마당 배포판(Slay the Spire 2 v0.114.0용)은 아래 원본 커밋에서 빌드되었습니다.
 
-- `mod`: `5a918b2e9c5985ebd59a68e19b5f39961a102c72` (`sts2_mods/HumanPlayRecorder`)
-- `engine`: `9aef229facd87b01729cb9975fe475b683582513` (`sts2_native`)
+- `mod`: `ef137f0d7ac146bf590fb0b9ea4485d2c9b7e9a4` (`sts2_mods/HumanPlayRecorder`)
+- `engine`: `ce13bef24934bf75dcf24b8171d77ffaebea70c2` (`sts2_native`)
 
-이 배포판의 공개 소스는 태그 [`workshop-v0.114.0-5a918b2`](https://github.com/moooohung/sts2-pqp-ai-guide/tree/workshop-v0.114.0-5a918b2)입니다. `main`에는 창작마당 배포판보다 새로운 의존성 업데이트가 들어 있을 수 있습니다.
+이 배포판의 공개 소스는 태그 [`workshop-v0.114.0-ef137f0`](https://github.com/moooohung/sts2-pqp-ai-guide/tree/workshop-v0.114.0-ef137f0)입니다. `main`에는 창작마당 배포판보다 새로운 의존성 업데이트가 들어 있을 수 있습니다.
 
 ### 정책 가중치 (모델 파일)
 

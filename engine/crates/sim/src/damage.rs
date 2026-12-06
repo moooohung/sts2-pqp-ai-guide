@@ -1254,6 +1254,16 @@ impl Combat {
                     self.spawn_infested_wrigglers();
                 }
             }
+            // Models/Powers/ExplosivePower.cs:21-31.
+            PowerId::Explosive => {
+                if !prevented && dead == owner {
+                    let amount = self.powers[p as usize].amount;
+                    let targets = self.living_players().to_vec();
+                    for target in targets {
+                        self.deal_damage(None, target, amount, Props::UNPOWERED);
+                    }
+                }
+            }
             // powers/remaining_b.py PossessStrengthPower.after_death.
             PowerId::PossessStrength => {
                 if !prevented && dead == owner {

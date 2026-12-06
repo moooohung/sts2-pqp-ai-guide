@@ -5009,6 +5009,81 @@
     "before_side_turn_start"
    ],
    "extra_methods": []
+  },
+  "AEONGLASS_DOMINION": {
+   "class": "AeonglassDominionPower",
+   "module": "dread",
+   "power_type": "DEBUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "before_hand_draw"
+   ],
+   "extra_methods": []
+  },
+  "INSATIABLE_DOMINION": {
+   "class": "InsatiableDominionPower",
+   "module": "dread",
+   "power_type": "DEBUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_turn_end_late"
+   ],
+   "extra_methods": []
+  },
+  "LAGAVULIN_MATRIARCH_DOMINION": {
+   "class": "LagavulinMatriarchDominionPower",
+   "module": "dread",
+   "power_type": "DEBUFF",
+   "stack_type": "SINGLE",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_turn_end"
+   ],
+   "extra_methods": []
+  },
+  "YOU_ARE_MINE": {
+   "class": "YouAreMinePower",
+   "module": "dread",
+   "power_type": "DEBUFF",
+   "stack_type": "SINGLE",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [
+    "after_player_turn_start"
+   ],
+   "extra_methods": []
+  },
+  "EXPLOSIVE": {
+   "class": "ExplosivePower",
+   "module": "dread",
+   "power_type": "BUFF",
+   "stack_type": "COUNTER",
+   "instanced": false,
+   "allow_negative": false,
+   "is_temporary": false,
+   "is_visible": true,
+   "scale_mp": false,
+   "hooks": [],
+   "extra_methods": [
+    "after_death"
+   ]
   }
  }
 }

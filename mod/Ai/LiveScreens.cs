@@ -250,6 +250,23 @@ public static partial class LiveObservation
             return;
         }
         bool multi = player.RunState.Players.Count > 1;
+        // Hefty Tablet is a native CardReward, not a RunChoice (sim run/manager.rs and encoder/solo.rs solo_rewards).
+        if (!combat && !multi && selection.Source is RelicModel { Id.Entry: "HEFTY_TABLET" }) {
+            int reward = snapshot.Add(new Element("Reward") { owner = owner, detail = [I("RewardKind", "Card")] }
+                .N("reward_order", 0).N("remaining_rerolls", 0).N("remaining_sacrifices", 0)
+                .F("Selected", true).F("Skippable", true).F("SkipCompletes", true));
+            screen.FocusedReward = reward;
+            foreach (var option in options) {
+                if (option.Option is not CardModel card) continue;
+                handles[card] = Card(snapshot, card, owner, reward, "None", null);
+                screen.Action(card, "PickCard");
+            }
+            if (options.Any(option => ReferenceEquals(option.Option, AiAdvisor.Options.Skip))) {
+                handles[AiAdvisor.Options.Skip] = reward;
+                screen.Action(AiAdvisor.Options.Skip, "Skip");
+            }
+            return;
+        }
         // The rest site's Smith deck choice (encoder/solo.rs choice, multiplayer.rs mp_rest): its own purpose, no
         // effect, and every option's upgrade preview.
         bool smith = !combat && selection.Upgrade && player.RunState.CurrentRoom is RestSiteRoom;
@@ -267,9 +284,10 @@ public static partial class LiveObservation
         }
         else (purpose, effect) = RunChoicePurpose(player, selection, options, multi);
         var prefs = selection.Prefs;
+        bool sourcelessNeowLeadPaperweight = multi && selection.Source is RelicModel { Id.Entry: "LEAD_PAPERWEIGHT" };
         var row = new Element("Choice") {
             // Outside combat the native solo choice names no source model (encoder/solo.rs choice row).
-            owner = owner, model = (combat || player.RunState.Players.Count > 1) && selection.Source is { } sourceModel
+            owner = owner, model = (combat || multi) && !sourcelessNeowLeadPaperweight && selection.Source is { } sourceModel
                 ? Model(sourceModel) : null,
             detail = combat ? [purpose is null ? null : I("ChoicePurpose", purpose), null, I("PileKind", selection.Pile)]
                 : [purpose is null ? null : I("ChoicePurpose", purpose), effect is null || smith ? null : I("EffectId", effect)]
@@ -331,6 +349,7 @@ public static partial class LiveObservation
             case RelicModel relic when multi:
                 if (player.RunState.CurrentRoom is MerchantRoom) return ("ChoiceSrcRelic", null);
                 return relic.Id.Entry switch {
+                    "LEAD_PAPERWEIGHT" or "HEFTY_TABLET" or "MASSIVE_SCROLL" => ("NativeModalKindNeowCardReward", null),
                     "POMANDER" => ("NativeModalKindPomander", null),
                     "PRECISE_SCISSORS" => ("NativeModalKindPreciseScissors", null),
                     "NEW_LEAF" => ("NativeModalKindNewLeaf", null),
@@ -340,7 +359,7 @@ public static partial class LiveObservation
                 };
             case RelicModel relic:
                 return relic.Id.Entry switch {
-                    "LEAD_PAPERWEIGHT" => ("RunChoiceEffectAddCards", "RunChoiceEffectAddCards"),
+                    "LEAD_PAPERWEIGHT" or "SEA_GLASS" => ("RunChoiceEffectAddCards", "RunChoiceEffectAddCards"),
                     "ASTROLABE" => ("RunChoiceEffectTransformUpgrade", "RunChoiceEffectTransformUpgrade"),
                     "CLAWS" => ("RunChoiceEffectTransformMaul", "RunChoiceEffectTransformMaul"),
                     "NEW_LEAF" => ("RunChoiceEffectTransform", "RunChoiceEffectTransform"),
@@ -352,9 +371,10 @@ public static partial class LiveObservation
                     "PAELS_TOOTH" => ("RunChoiceEffectStorePaelsTooth", "RunChoiceEffectStorePaelsTooth"),
                     _ => throw new AdviceUnavailableException(AdviceReason.UnsupportedScreen, "LIVE_CHOICE_PURPOSE_UNKNOWN:" + relic.Id.Entry)
                 };
-            case CardModel or PotionModel:
-                throw new AdviceUnavailableException(AdviceReason.UnsupportedScreen,
-                    "LIVE_CHOICE_PURPOSE_UNKNOWN:" + ((AbstractModel)selection.Source).Id.Entry);
+            case CardModel:
+                return ("ChoiceSrcCard", null);
+            case PotionModel:
+                return ("ChoiceSrcPotion", null);
             default:
                 return (null, null);
         }

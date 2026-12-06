@@ -1091,7 +1091,7 @@ impl Combat {
     /// CreatureCmd.Damage with neither dealer nor cardSource still calls the
     /// damage hooks. `deal_damage(None, ...)` itself accepts precomputed loss.
     pub(crate) fn deal_sourceless_damage(&mut self, target: CId, base: i32, props: Props) {
-        let (damage, fault) = self.query_damage(base, None, Some(target), props, None, None, false);
+        let (damage, fault) = self.query_damage(base, None, Some(target), props, None, None, false, false);
         self.apply_query_fault(fault);
         self.deal_damage(None, target, damage, props);
     }
@@ -1105,7 +1105,7 @@ impl Combat {
         props: Props,
         card: Option<KRef>,
     ) -> i32 {
-        let (amount, fault) = self.query_damage(base, dealer, Some(target), props, card, self.active_card, false);
+        let (amount, fault) = self.query_damage(base, dealer, Some(target), props, card, self.active_card, false, false);
         self.apply_query_fault(fault);
         amount
     }
@@ -1113,7 +1113,7 @@ impl Combat {
     /// Hook.ModifyDamage for a CreatureCmd.Damage without a card source, such as an orb hit.
     pub(crate) fn modify_sourceless_damage(&mut self, base: i32, dealer: Option<CId>, target: CId,
         props: Props) -> i32 {
-        let (amount, fault) = self.query_damage(base, dealer, Some(target), props, None, None, false);
+        let (amount, fault) = self.query_damage(base, dealer, Some(target), props, None, None, false, false);
         self.apply_query_fault(fault);
         amount
     }
@@ -1122,7 +1122,14 @@ impl Combat {
     /// no CardPlay command, no RNG or mutation of active_card/fault.
     pub fn preview_damage(&self, base: i32, dealer: Option<CId>, target: Option<CId>,
         props: Props, card: Option<KRef>) -> Result<i32, &'static str> {
-        let (amount, fault) = self.query_damage(base, dealer, target, props, card, card, true);
+        let (amount, fault) = self.query_damage(base, dealer, target, props, card, card, true, false);
+        match fault { Some(reason) => Err(reason), None => Ok(amount) }
+    }
+
+    /// Calc's Shiv preview with the live Phantom Blades additive bonus cancelled.
+    pub fn preview_damage_without_phantom_blades(&self, base: i32, dealer: Option<CId>, target: Option<CId>,
+        props: Props, card: Option<KRef>) -> Result<i32, &'static str> {
+        let (amount, fault) = self.query_damage(base, dealer, target, props, card, card, true, true);
         match fault { Some(reason) => Err(reason), None => Ok(amount) }
     }
 
@@ -1131,7 +1138,14 @@ impl Combat {
     pub fn public_intent(&self, enemy: CId, actor: CId, index: usize) -> Result<Option<IntentDef>, &'static str> {
         let Some(ai) = self.cr(enemy).ai.as_ref() else { return Ok(None); };
         let Some(next) = ai.peek_move() else { return Ok(None); };
+        self.forecast_intent(enemy, actor, next, index)
+    }
+
+    /// `IntentColumns` for a forecast candidate, with dynamic intent values evaluated now.
+    pub fn forecast_intent(&self, enemy: CId, actor: CId, next: u8, index: usize) -> Result<Option<IntentDef>, &'static str> {
+        let Some(ai) = self.cr(enemy).ai.as_ref() else { return Ok(None); };
         let Some(mut intent) = ai.intents(next).get(index).copied() else { return Ok(None); };
+        crate::dread::adjust_intent(&mut intent, ai.kind, ai.state_id(next), self.run.game_mode == crate::dread::GameMode::Dread);
         if matches!(intent.kind, IntentType::Attack | IntentType::MultiAttack | IntentType::DeathBlow) {
             intent.damage = match ai.kind {
                 MonsterKind::TheForgotten if next == crate::identity::NATIVE_FORGOTTEN_DREAD[usize::from(ai.band)] => self.forgotten_dread_damage(enemy),
@@ -1148,7 +1162,7 @@ impl Combat {
     }
 
     fn query_damage(&self, base: i32, dealer: Option<CId>, target: Option<CId>, props: Props,
-        card: Option<KRef>, source_card: Option<KRef>, preview: bool) -> (i32, Option<&'static str>) {
+        card: Option<KRef>, source_card: Option<KRef>, preview: bool, skip_phantom_blades: bool) -> (i32, Option<&'static str>) {
         let mut fault = None;
         // CreatureCmd.Damage continues its already-issued target batch when
         // Thorns kills the attacker. AttackCommand gates NEW hits separately.
@@ -1161,6 +1175,7 @@ impl Combat {
         }
         for c in self.all_creatures() {
             for p in self.listeners_of(c, Hook::ModifyDamageAdditive) {
+                if skip_phantom_blades && self.powers[p as usize].id == PowerId::PhantomBlades { continue; }
                 damage += self.power_damage_additive(p, c, dealer, target, props, source_card, preview, &mut fault) as f64;
             }
         }

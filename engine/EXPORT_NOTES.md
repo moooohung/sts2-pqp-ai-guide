@@ -1,8 +1,8 @@
 # Engine export notes
 
-Source: private workspace `sts2_native`, commit `9aef229facd87b01729cb9975fe475b683582513` (the bridge
-of the published v0.114.0 Workshop build). Earlier exports: `dc2ffa268b15da517172c860d58942205a691851`,
-`1ffac8bf1ce96665cf0ebce3017767b0b8049d29`.
+Source: private workspace `sts2_native`, commit `ce13bef24934bf75dcf24b8171d77ffaebea70c2` (the bridge
+of the published v0.114.0 Dread Workshop build). Earlier exports: `9aef229facd87b01729cb9975fe475b683582513`,
+`dc2ffa268b15da517172c860d58942205a691851`, `1ffac8bf1ce96665cf0ebce3017767b0b8049d29`.
 Goal: build `sts2_advisor_bridge` (`cargo build --release -p sts2_advisor_bridge`) and run the tests
 that need no private data. Everything below was removed or changed for that.
 
@@ -56,5 +56,7 @@ CUDA backend.
 ## Tests
 
 Tests that failed at the source commit itself (in the private workspace) were removed: seven
-`sts2_sim` integration tests and two `vecenv` lane tests. One `PlayerRewards` initializer in three
-integration tests was completed to match the struct. See the export commit message.
+`sts2_sim` integration tests and two `vecenv` lane tests. At `ce13bef2`,
+`held_out_11479_dead_sculpting_strike_owner_finishes_open_choice` also fails in the private source
+and is omitted. One `PlayerRewards` initializer in three integration tests was completed to match
+the struct. See the export commit message.

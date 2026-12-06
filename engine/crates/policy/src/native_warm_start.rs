@@ -36,8 +36,9 @@ fn remap_relation_gates(old_gates:&[f32],old_relations:&[&str],relation_names:&[
 
 fn init_source_v7_shapes(manifest:&serde_json::Value,hidden:usize,joint:bool,device:&Device)
     ->Result<(NativePolicy,Vec<Vec<String>>,Vec<String>,Vec<String>),Box<dyn std::error::Error>> {
-    if manifest!=manifest::pre_0113_v7_manifest() && manifest!=manifest::v7_01131_manifest() {
-        return Err("source manifest is not a frozen pre-0.113 or 0.113.1 v7 vocabulary".into());
+    if manifest!=manifest::pre_0113_v7_manifest() && manifest!=manifest::v7_01131_manifest()
+        && manifest!=manifest::v7_0114_manifest() {
+        return Err("source manifest is not a frozen pre-0.113, 0.113.1 or pre-Dread 0.114 v7 vocabulary".into());
     }
     let schema=NativePolicy::authenticated_source_schema(manifest)?;
     if schema["numeric_lanes"].as_u64()!=Some(NUMERIC_LANES as u64)
@@ -237,7 +238,7 @@ impl NativePolicy {
     /// ...) use the fresh initializer; Rapid Shot keeps its own row.
     pub fn load_vocabulary_migration(path:&std::path::Path,manifest:&serde_json::Value,hidden:usize,
         joint:bool,device:&Device)->Result<Self,Box<dyn std::error::Error>> {
-        let from_01131=manifest==manifest::v7_01131_manifest();
+        let from_01131=manifest==manifest::v7_01131_manifest() || manifest==manifest::v7_0114_manifest();
         let resolve=if from_01131 {manifest::resolve_0114_vocabulary_index}else{manifest::resolve_0113_vocabulary_index};
         let dropped_flags:Vec<&str>=if from_01131 {
             manifest::vocab_migration_0114()["dropped_flags"].as_array().ok_or("missing dropped flags")?

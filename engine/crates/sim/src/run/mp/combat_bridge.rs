@@ -82,6 +82,7 @@ impl MpRoster {
             if seat > 0 { c.players[owner].potions = Some(p.potions.clone()); }
         }
         c.setup_encounter_id(encounter, &mut Rng::new(encounter_seed));
+        crate::dread::apply_dominion(&mut c, encounter, room);
         if let Some(fault) = c.fault { return Err(fault); }
         Ok(c)
     }

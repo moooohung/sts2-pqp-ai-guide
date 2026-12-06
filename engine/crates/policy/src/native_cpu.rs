@@ -575,6 +575,12 @@ mod tests {
     fn plain_forward_matches_burn_ragged_realistic_widths_and_handles() {
         compare_parity(Device::flex(),"CPU",2e-5);
     }
+    #[test]
+    #[cfg(feature = "gpu")]
+    #[ignore = "requires an explicitly authorized CUDA run"]
+    fn plain_forward_matches_cuda_realistic_widths_and_handles() {
+        compare_parity(Device::cuda(0),"CUDA",2e-4);
+    }
     fn compare_parity(device:Device,backend:&str,tolerance:f32) {
         let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
         for h in [8,128,256] {

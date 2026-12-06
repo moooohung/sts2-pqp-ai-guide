@@ -9,11 +9,11 @@ use sha2::{Digest, Sha256};
 use sts2_native_obs::*;
 use sts2_native_obs::simulated_build::SimulatedBuild;
 use sts2_policy::native::{CpuPolicy, CpuWorkspace, NativeDecision, NativePolicy, manifest_metadata,relational_manifest_metadata};
-use sts2_sim::run::{RunManager, RunOptions, mp::Character};
+use sts2_sim::run::{RunManager, RunOptions, VETERAN_NUMBER_OF_RUNS, mp::Character};
 use sts2_wire::policy_rng::Rng;
 #[path="native_driver.rs"]
 mod driver;
-use driver::PartyGame as Game;
+use driver::{PartyGame as Game, Run};
 #[path="native_mix.rs"]
 mod mix;
 pub use mix::TrainingMix;
@@ -35,6 +35,7 @@ pub const ACTION_SCHEMA: &str = "sts2-native-obs-v1";
 pub const RUN_SCHEMA: &str = "sts2-aiplay-run-v2";
 pub const EPISODE_SCHEMA: &str = "sts2-aiplay-episode-v2";
 pub const STEP_SCHEMA: &str = "sts2-aiplay-step-v3";
+pub const EPISODE_PROFILE: &str = "veteran";
 pub const JOINT_POLICY_SCHEMA: &str = "sts2-policy-web-v3";
 pub const JOINT_ACTION_SCHEMA: &str = "sts2-native-team-actions-v2";
 pub const JOINT_RUN_SCHEMA: &str = "sts2-aiplay-run-v3";
@@ -444,7 +445,7 @@ impl NativeAiPlay {
             high: 0, rows: String::new(), decisions: 0, frames: o.frames, acts: vec![], current, end: None,
             search: search.map(|config|Box::new((config,search::Workspace::new(self.relational)))), search_failed: false });
         let mut header=json!({"type":"header","v":2,"source":"aiplay","seed":seed.to_string(),"character":party.join("+"),
-            "characters":party,"party_size":characters.len(),"ascension":o.ascension,"reason":"aiplay",
+            "characters":party,"party_size":characters.len(),"ascension":o.ascension,"profile":EPISODE_PROFILE,"reason":"aiplay",
             "checkpoint_id":self.meta.checkpoint_id,"checkpoint_step":self.meta.step,"sim_commit":SOURCE_COMMIT});
         if let Some(config)=&search {header["search"]=json!(config);}
         if search_unavailable {header["search_unavailable"]=json!("weights lack the training discount (gamma)");}
@@ -481,7 +482,7 @@ impl NativeAiPlay {
                 end["type"] = json!("end"); end["floor"] = json!(e.game.floor()); end["len"] = json!(e.decisions);
                 end["end"] = json!(if won == Some(true) { "win" } else { "death" });
                 let mut result=json!({"decision":"trainable","decisions":e.decisions,"rows":e.rows,"end":end,
-                    "meta":{"schema":c.run,"seed":e.seed.to_string(),"character":e.character,"ascension":e.ascension,
+                    "meta":{"schema":c.run,"seed":e.seed.to_string(),"character":e.character,"ascension":e.ascension,"profile":EPISODE_PROFILE,
                         "party_size":e.characters.len(),"characters":e.characters,"game_version":self.meta.game_version,"game_dll_sha256":crate::GAME_DLL_SHA256,
                         "vanilla_fingerprint":crate::VANILLA_FINGERPRINT,"active_mods":[],
                         "checkpoint_id":self.meta.checkpoint_id,"checkpoint_sha256":self.meta.checkpoint_sha256,
@@ -799,6 +800,37 @@ mod tests {
         assert!(crate::native_verify::replay(&bad,&weights,&"a".repeat(40)).err().unwrap().contains("mismatch"));
     }
 
+    #[cfg(feature="native-appo")]
+    #[test]
+    fn native_bundle_intake_verifies_each_game_before_admission() {
+        use std::io::Write;
+        use flate2::{write::GzEncoder,Compression};
+        let weights=weights(8);let policy=metadata(&weights).unwrap();
+        let sim="a".repeat(40);
+        let mut ai=NativeAiPlay::new(weights.clone()).unwrap();
+        let mut games=Vec::new();let mut decisions=0;
+        for seed in [400,401] {
+            let end:Value=serde_json::from_str(&ai.play_episode(seed,
+                r#"{"character":"IRONCLAD","ascension":10,"party_size":1}"#).unwrap()).unwrap();
+            assert_eq!(end["decision"],"trainable");
+            let mut meta=end["meta"].clone();meta["sim_commit"]=json!(sim);
+            games.push(format!("{}\n{}",json!({"schema":EPISODE_SCHEMA,"meta":meta}),end["rows"].as_str().unwrap()));
+            decisions+=end["decisions"].as_u64().unwrap() as usize;
+        }
+        let mut receipt=crate::native_ingest::Receipt{schema:"sts2-aiplay-bundle-v1".into(),action_schema:ACTION_SCHEMA.into(),
+            catbox_url:"https://files.catbox.moe/test.gz".into(),sha256:String::new(),bytes:0,episodes:2,decisions,
+            game_version:policy.game_version,game_dll_sha256:crate::GAME_DLL_SHA256.into(),active_mods:vec![],
+            vanilla_fingerprint:crate::VANILLA_FINGERPRINT.into(),checkpoint_id:policy.checkpoint_id,
+            checkpoint_sha256:policy.checkpoint_sha256,policy_schema:POLICY_SCHEMA.into(),sim_commit:sim.clone(),decision:"trainable".into()};
+        for bad in [false,true] {
+            let second=if bad {games[1].replacen("\"candidate_slot\":","\"extra\":true,\"candidate_slot\":",1)}else{games[1].clone()};
+            let mut gz=GzEncoder::new(Vec::new(),Compression::fast());
+            gz.write_all(format!("{}{}",games[0],second).as_bytes()).unwrap();let bytes=gz.finish().unwrap();
+            receipt.bytes=bytes.len() as u64;receipt.sha256=sha256(&bytes);
+            let result=crate::native_ingest::decode(&receipt,&bytes,&weights,&sim);
+            if bad {assert!(result.is_err());}else{assert_eq!(result.unwrap().len(),2);}
+        }
+    }
 
     #[test]
     fn c1_v2_roundtrip_and_rejects_other_schemas_or_lineage_ids() {
@@ -832,6 +864,13 @@ mod tests {
         eprintln!("complete={complete}/40 decisions={decisions} faults={faults:#?}");
     }
 
+    #[test]
+    fn browser_driver_uses_the_veteran_profile() {
+        let mut ai=NativeAiPlay::new(weights(8)).unwrap();
+        ai.start(4966,r#"{"character":"IRONCLAD","ascension":10,"party_size":1}"#).unwrap();
+        let Run::Solo(run)=&ai.episode.as_ref().unwrap().game.run else {panic!("solo game")};
+        assert_eq!(run.native_unknown_room_odds(false,false).probabilities,[1000,0,200,300,8500]);
+    }
     #[test]
     fn search_is_off_by_default_and_searched_games_are_watch_only() {
         let mut ai = NativeAiPlay::new(weights(8)).unwrap();
@@ -869,6 +908,7 @@ mod tests {
         let options = r#"{"character":"IRONCLAD","ascension":10,"party_size":1,"frames":true}"#;
         let header: Value = serde_json::from_str(&ai.start(400, options).unwrap()).unwrap();
         assert_eq!(header["v"], 2);
+        assert_eq!(header["profile"], EPISODE_PROFILE);
         let step: Value = serde_json::from_str(&ai.advance(5).unwrap()).unwrap();
         assert_eq!(step["frames"].as_array().unwrap().len(), 5);
         assert!(step["maps"].as_object().unwrap().values().next().is_some_and(|m| m.as_array().is_some_and(|m| !m.is_empty())),
@@ -876,6 +916,7 @@ mod tests {
         ai.advance(u32::MAX).unwrap();
         let end: Value = serde_json::from_str(&ai.finish().unwrap()).unwrap();
         if end["decision"] == "fault" { assert!(end["fault"].as_str().is_some_and(|f| !f.is_empty())); return; }
+        assert_eq!(end["meta"]["profile"], EPISODE_PROFILE);
         let rows: Vec<Value> = end["rows"].as_str().unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(rows.len() as u64, end["decisions"].as_u64().unwrap());
         for (t, row) in rows.iter().enumerate() {

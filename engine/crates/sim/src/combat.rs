@@ -94,6 +94,8 @@ pub struct RunCtx {
     pub all_cards_unlocked: Option<bool>,
     pub rngs: RunRngs,
     pub ascension: i32,
+    pub game_mode: crate::dread::GameMode,
+    pub dominion: Option<crate::dread::Dominion>,
     pub act_index: i32,
     pub total_floor: i32,
     pub coord: Option<(i32, i32)>,
@@ -313,6 +315,8 @@ pub struct History {
     pub(crate) public_lightning_channels: [i32; crate::player::MAX_PLAYERS],
     /// Iteration counts this turn's Status CardDrawnEntry records by Actor.
     pub status_drawn_this_turn: [i32; crate::player::MAX_PLAYERS],
+    /// CardDrawnEntry count for the current side turn, including ordinary draws.
+    pub drawn_this_turn: [i32; crate::player::MAX_PLAYERS],
     /// DeathMarch reads CardDrawnEntry.Actor and excludes FromHandDraw entries.
     pub extra_draws_this_turn: [i32; crate::player::MAX_PLAYERS],
     /// C# CardPlay.Player is immutable even when The Ball later changes Card.Owner.
@@ -320,6 +324,8 @@ pub struct History {
     pub played_combat: Vec<(CId, KRef)>,
     /// C# CardPlayFinishedEntry: actor, that actor's turn number, and mutable card identity.
     pub finished_plays: Vec<(CId, i32, KRef)>,
+    /// CardPlayFinishedEntry snapshots for first-in-series plays only.
+    pub first_series_finished: Vec<(CId, i32, crate::tables::CardType)>,
     /// C# CreatureAttackedEntry actors for this side turn (including fully blocked attacks).
     pub attacked_this_turn: Vec<CId>,
     /// CardPlayFinishedEntry.WasEthereal, snapshotted at finish rather than read from mutable cards.
@@ -384,7 +390,9 @@ impl History {
         self.play_starts_this_turn = 0;
         self.play_start_cards.clear();
         self.first_series_actors.clear();
+        self.first_series_finished.clear();
         self.status_drawn_this_turn.fill(0);
+        self.drawn_this_turn.fill(0);
         self.extra_draws_this_turn.fill(0);
         self.discarded_this_turn = 0;
         self.discarded_by_owner_this_turn.fill(0);
@@ -557,6 +565,7 @@ pub struct Combat {
     /// CombatRoom.Encounter (set by `setup_encounter_id`); selects the
     /// CalculateGoldProportion override.
     pub encounter: Option<crate::identity::EncounterId>,
+    pub(crate) dominion_explosive: i32,
     /// Successful in-combat PotionCmd.TryToProcure results (owner, potion) in order; the
     /// run layer drains them for SaveManager.MarkPotionAsSeen.
     pub procured_potions: Vec<(CId, PotionId)>,
@@ -761,6 +770,7 @@ impl Combat {
             combat_started: false,
             gremlin_gold_stolen: false,
             encounter: None,
+            dominion_explosive: 0,
             procured_potions: Vec::new(),
             player_damage_dealt: [0; crate::player::MAX_PLAYERS],
             player_debuffs_applied: [0; crate::player::MAX_PLAYERS],

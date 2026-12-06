@@ -99,6 +99,8 @@ mod solo_progression_tests;
 
 const PLAYER_ID: i32 = 1;
 const MAX_ACT_VISITS: usize = 32;
+// SpireHost's VeteranProfile records one win and one loss for each of the six characters.
+pub const VETERAN_NUMBER_OF_RUNS: i32 = 12;
 #[cfg(test)]
 mod template_cache_tests {
     use super::*;
@@ -138,6 +140,8 @@ mod budget_selector_tests;
 pub(in crate::run) mod reflections;
 #[path = "events/battleworn_dummy.rs"]
 pub(in crate::run) mod battleworn_dummy;
+#[path = "replay_actions.rs"]
+mod replay_actions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunPhase {
@@ -335,6 +339,7 @@ pub struct RunOptions {
     /// profile (0); explicitly supplying None still represents unknown progress.
     pub saved_wongo_points: Option<i32>,
     pub ascension: i32,
+    pub dread: bool,
     pub hp_cheat: Option<i32>,
     pub discovered_underdocks: bool,
     /// Frozen r7 defaults missing unlock state to the first-run count (0).
@@ -368,6 +373,7 @@ impl Default for RunOptions {
             all_cards_unlocked: true,
             saved_wongo_points: Some(0),
             ascension: 10,
+            dread: false,
             hp_cheat: None,
             discovered_underdocks: true,
             number_of_runs: 0,
@@ -379,8 +385,10 @@ impl Default for RunOptions {
 
 #[derive(Clone, Copy, Debug)]
 struct MapHistoryEntry {
+    act_index: usize,
     map_point_type: MapPointType,
     room_type: RoomType,
+    encounter_id: Option<EncounterId>,
 }
 
 #[derive(Clone, Debug)]
@@ -577,6 +585,7 @@ pub struct RunManager {
     act_floor: i32,
     visited_points: ArrayVec<u8, MAX_ACT_VISITS>,
     map_history: ArrayVec<MapHistoryEntry, MAX_MAP_HISTORY>,
+    win_history: observation_history::ObservationWinHistory,
     unknown_odds: [f32; 4],
     relic_bags: RelicBags,
     card_rarity_offset: f32,
@@ -609,6 +618,10 @@ pub struct RunManager {
 
 #[path = "native_view.rs"]
 pub mod native_view;
+#[path = "observation_history.rs"]
+pub(crate) mod observation_history;
+#[path = "observation_map.rs"]
+pub mod observation_map;
 #[path = "determinize_run.rs"]
 mod determinize_run;
 #[path = "merchant_fixture.rs"]
@@ -619,6 +632,8 @@ pub mod screen_fixture;
 pub mod choice_fixtures;
 #[path = "replay_view_solo.rs"]
 mod replay_view;
+#[path = "native_public_v2.rs"]
+pub mod native_public_v2;
 
 fn relic_ids(names: &[&str]) -> Vec<RelicId> {
     names
@@ -759,7 +774,9 @@ impl RunManager {
         Self::initialize(seed, seed, make_run_rngs_from_numeric_seed(seed), options, character)
     }
 
-    fn initialize(seed:u64,master_seed:u64,rngs:RunRngs,options:RunOptions,character:super::mp::Character)->Self {
+    fn initialize(seed:u64,master_seed:u64,rngs:RunRngs,mut options:RunOptions,character:super::mp::Character)->Self {
+        // NDreadScreen.cs:444 and NCustomRunScreen.cs:483,505 start Dread at ascension 10.
+        if options.dread { options.ascension = 10; }
         let run_seed = rngs.seed;
 
         let mut deck = Vec::with_capacity(24);
@@ -791,6 +808,8 @@ impl RunManager {
             all_cards_unlocked: Some(options.all_cards_unlocked),
             rngs,
             ascension: options.ascension,
+            game_mode: if options.dread { crate::dread::GameMode::Dread } else { crate::dread::GameMode::Standard },
+            dominion: None,
             act_index: 0,
             total_floor: 0,
             coord: None,
@@ -905,6 +924,11 @@ impl RunManager {
                 event_cursor: 0,
             });
         }
+        if options.dread {
+            // DreadRunModel.ApplyCurrentDominion selects SecondBossEncounter first.
+            let boss = acts[0].rooms.second_boss.unwrap_or(acts[0].rooms.boss);
+            run.dominion = crate::dread::Dominion::for_encounter(boss);
+        }
 
         let mut map_rngs = (0..3)
             .map(|i| Rng::named(run_seed, &format!("act_{}_map", i + 1)))
@@ -942,8 +966,10 @@ impl RunManager {
         let mut map_history = ArrayVec::new();
         // run: run/run_state.py:1905
         map_history.push(MapHistoryEntry {
+            act_index: 0,
             map_point_type: start_point_type,
             room_type: RoomType::Event,
+            encounter_id: None,
         });
         Self {
             fixture_seed: seed,
@@ -970,6 +996,7 @@ impl RunManager {
             act_floor: 1,
             visited_points,
             map_history,
+            win_history: observation_history::ObservationWinHistory::default(),
             unknown_odds: UNKNOWN_BASE,
             relic_bags: RelicBags { shared, player: vec![player] },
             card_rarity_offset: -0.05,
@@ -1353,6 +1380,23 @@ impl RunManager {
             }
         }).collect()
     }
+    /// Stocked shop cards with their inventory positions.
+    pub fn observation_shop_card_offers(&self) -> Vec<(usize, Card)> {
+        if self.phase != RunPhase::Shop { return Vec::new(); }
+        self.shop.cards.iter().chain(self.shop.colorless_cards.iter()).enumerate()
+            .filter_map(|(index, entry)| entry.card.as_ref().map(|card| (index, card.clone())))
+            .collect()
+    }
+
+    /// Cards of the active ordinary reward, in the game's displayed order.
+    pub fn observation_active_card_reward_cards(&self) -> &[Card] {
+        let Some(active) = self.reward.active else { return &[] };
+        match &self.reward.items[active].kind {
+            RewardItemKind::Card { cards, .. } => cards.as_slice(),
+            _ => &[],
+        }
+    }
+
     /// Ordered selector inputs for connected replay, including generated cards.
     pub fn observation_selector_cards(&self) -> Option<(Vec<Card>, usize, usize)> {
         let choice = self.observation_run_choice()?;
@@ -1400,8 +1444,23 @@ impl RunManager {
         self.current_event.as_ref().map(|event| event.options.page)
     }
 
+    pub fn native_crystal_view(&self) -> Option<super::NativeCrystalView> {
+        let event = self.current_event.as_ref()?;
+        let mut view = event.crystal.as_ref()?.public_view();
+        if let Some(option) = event.options.items.first() {
+            if let super::EventParameter::Sphere { big, .. } = option.option_id.parameter {
+                view.big_tool = big;
+            }
+        }
+        Some(view)
+    }
+
     pub fn native_event_options(&self) -> Option<&[super::NativeEventOption]> {
         self.current_event.as_ref().map(|event| &*event.options)
+    }
+
+    pub fn native_event_cards(&self) -> &[crate::tables::CardId] {
+        self.current_event.as_ref().map_or(&[], |event| event.cards.as_slice())
     }
 
     /// Compatibility boundary for existing replay/observation consumers.
@@ -1605,7 +1664,6 @@ impl RunManager {
         // sim_r1_events: run-level card choices pre-empt every non-combat phase.
         if self.phase != RunPhase::Combat && self.pending_run_choice.is_some() {
             self.pending_run_choice_actions(&mut out);
-            self.out_of_combat_potion_actions(&mut out);
             return out;
         }
         match self.phase {
@@ -1648,7 +1706,9 @@ impl RunManager {
             RunPhase::Combat => self.combat_actions(&mut out),
             RunPhase::CardReward => {
                 self.reward_actions(&mut out);
-                self.out_of_combat_potion_actions(&mut out);
+                if !self.replay_reward_is_nested() {
+                    self.out_of_combat_potion_actions(&mut out);
+                }
             }
             RunPhase::Treasure if !self.options.legacy_reward_modals && !self.treasure_opened => {
                 // NTreasureRoom: the chest is the room's only button until OpenChest; the
@@ -1735,7 +1795,7 @@ impl RunManager {
     }
 
     fn out_of_combat_potion_actions(&self, out: &mut Vec<RunAction>) {
-        if self.out_of_combat_potions_locked() { return; }
+        if self.pending_run_choice.is_some() || self.run_choice.is_some() || self.out_of_combat_potions_locked() { return; }
         for (slot, p) in self.run_ctx().potions.iter().copied().enumerate() {
             let Some(id) = p else { continue };
             let info = &POTION_INFO[id.index()];
@@ -1797,6 +1857,13 @@ impl RunManager {
         out.push(RunAction::new(RunActionKind::EndTurn));
         for (slot, p) in c.run.potions.iter().copied().enumerate() {
             let Some(id) = p else { continue };
+            if c.can_discard_potion_for_player(0, slot) {
+                let mut a = RunAction::new(RunActionKind::DiscardPotion);
+                a.player_id = Some(PLAYER_ID);
+                a.slot_index = Some(slot);
+                a.potion_id = Some(id);
+                out.push(a);
+            }
             let info = &POTION_INFO[id.index()];
             if info.target == PotionTargetType::AnyEnemy {
                 for (i, &enemy) in c.enemies.iter().enumerate() {
@@ -2202,6 +2269,11 @@ impl RunManager {
         // RunManager.cs (0.113.0) ends a run at most once; the ended run accepts
         // no further decisions, including inventory-only potion actions.
         if self.phase == RunPhase::RunOver { return Err("run is over"); }
+        if self.replay_reward_is_nested()
+            && matches!(action.kind, RunActionKind::UsePotion | RunActionKind::DiscardPotion)
+        {
+            return Err("nested reward choice must be resolved first");
+        }
         self.native_decision_started = true;
         if matches!(self.native_event_id(), Some(EventId::StoneOfAllTime | EventId::RanwidTheElder))
             && matches!(action.kind, RunActionKind::UsePotion | RunActionKind::DiscardPotion)
@@ -2230,16 +2302,6 @@ impl RunManager {
                 RunActionKind::PickCard if self.pending_run_choice.as_ref()
                     .is_some_and(|c| c.single_select && !c.reward_cards.is_empty()) =>
                     self.resolve_run_choice(action.index.ok_or("missing card index")?),
-                RunActionKind::UsePotion => self.use_potion_out_of_combat(action),
-                RunActionKind::DiscardPotion => {
-                    let slot = action.slot_index.ok_or("missing potion slot")?;
-                    let run = self.run_ctx_mut();
-                    if slot >= run.potions.len() || run.potions[slot].is_none() {
-                        return Err("invalid potion slot");
-                    }
-                    run.potions[slot] = None;
-                    Ok(())
-                }
                 _ => Err("pending run choice must be resolved first"),
             };
         }

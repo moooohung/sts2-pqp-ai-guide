@@ -27,7 +27,7 @@ fn special_card_is_not_production_admitted_and_proof_retains_owner_identity() {
     run.phase=MpPhase::Rewards;
     let card=run.roster.player(1).unwrap().deck[0].clone();
     run.rewards=Some((0..2).map(|seat|PlayerRewards{
-        gold:vec![12],potion:None,cards:Vec::new(),extra_cards:Vec::new(),card_removals:Vec::new(),extra_relics:Vec::new(),
+        gold:vec![12],potion:None,cards:Vec::new(),extra_relics:Vec::new(),
         extra_potions:Vec::new(),special_cards:if seat==1 {vec![Some(card.clone())]}else{Vec::new()},
         gold_taken: 0,potion_taken:false,card_taken:false,completed:false,
         ..PlayerRewards::default()
@@ -142,7 +142,6 @@ fn every_seat_has_owned_neow_and_retained_card_reward_bindings() {
             let mut card = Card::from_factory(CardId::StrikeIronclad, false, 900 + actor as u32).unwrap();
             card.owner = actor as u8;
             PlayerRewards { gold: vec![12], potion: None, cards: vec![card],
-                extra_cards: Vec::new(), card_removals: Vec::new(),
                 extra_relics: Vec::new(), extra_potions: Vec::new(), special_cards: Vec::new(),
                 gold_taken: 0, potion_taken: false, card_taken: false, completed: false,
                 ..PlayerRewards::default() }

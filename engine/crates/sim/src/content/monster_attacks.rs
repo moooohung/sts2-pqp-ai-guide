@@ -25,7 +25,10 @@ pub(super) fn stats(kind: MonsterKind, state: &str, asc: i32) -> Option<(i32, i3
 }
 
 pub(super) fn attack(c: &mut Combat, enemy: CId, kind: MonsterKind, state: &str) {
-    let (damage, hits) = stats(kind, state, c.run.ascension)
+    let (mut damage, hits) = stats(kind, state, c.run.ascension)
         .expect("ported monster attack must have an attack intent");
+    if c.run.game_mode == crate::dread::GameMode::Dread {
+        damage += crate::dread::attack_damage_bonus(kind, state);
+    }
     c.monster_attack_players(enemy, damage, hits);
 }

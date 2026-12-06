@@ -76,6 +76,30 @@ pub fn v7_01131_checkpoint_manifest(joint:bool)->serde_json::Value {
         "observation":observation_identity(v7_01131_manifest(),joint)})
 }
 
+/// Frozen 0.114.0 manifest before the Dread power rows were appended.
+pub fn v7_0114_manifest()->&'static serde_json::Value {
+    static MANIFEST:OnceLock<serde_json::Value>=OnceLock::new();
+    MANIFEST.get_or_init(|| {
+        let manifest:serde_json::Value=serde_json::from_str(include_str!("native_v7_0114_manifest.json")).unwrap();
+        assert_eq!(manifest["schema_version"].as_u64(),Some(2));
+        assert_eq!(manifest["schema_hash"].as_str(),
+            Some("560a199786a63ab5a23806e305fe209518774577b5c650d66249ac70d8a2bacb"));
+        let content=sts2_native_obs::content_hash::content_hash(&manifest);
+        let hex=content.iter().map(|n|format!("{n:02x}")).collect::<String>();
+        assert_eq!(hex,"a2aecadbca397a91b47f005d83964a772bf7a5a3983f0181e7b864596fffd5a5",
+            "frozen 0.114.0 v7 vocabulary content hash mismatch");
+        assert_eq!(manifest["content_hash"].as_str(),Some(hex.as_str()));
+        manifest
+    })
+}
+
+pub fn v7_0114_checkpoint_manifest(joint:bool)->serde_json::Value {
+    serde_json::json!({"policy_version":3,
+        "architecture":"typed_sparse_residual_direct_seat_global_three_pools_nonlinear_value_descriptor_bag_gated_links_two_rounds_fanout_aux_v7",
+        "action_support":"monotone_multiselect_original_faults_v2",
+        "observation":observation_identity(v7_0114_manifest(),joint)})
+}
+
 /// 0.113.1 -> 0.114.0 vocabulary table (docs/sim_0114_port.md §D): no renames; dropped
 /// entries and flags lose their rows; `added` names start from fresh embeddings.
 pub fn vocab_migration_0114()->&'static serde_json::Value {
@@ -344,6 +368,9 @@ pub fn authenticate_checkpoint(state:&serde_json::Value)
     if relational && state["manifest"]==v7_01131_checkpoint_manifest(joint) {
         return Err(Incompatible{reason:"native checkpoint requires 0.114 vocabulary migration".into()});
     }
+    if relational && state["manifest"]==v7_0114_checkpoint_manifest(joint) {
+        return Err(Incompatible{reason:"native checkpoint requires Dread vocabulary migration".into()});
+    }
     Err(InvalidMetadata("unrecognized native checkpoint manifest".into()))
 }
 
@@ -429,6 +456,14 @@ mod tests {
         assert_eq!(resolve_0113_vocabulary_index("Command","CardCmd.Downgrade",&["CardCmd.Upgrade"]).unwrap(),None);
     }
 
+    #[test]
+    fn frozen_0114_manifest_requires_the_dread_vocabulary_migration() {
+        let _=v7_0114_manifest();
+        let state=serde_json::json!({"schema":"sts2-native-policy-v7","observation_mode":"v2",
+            "manifest":v7_0114_checkpoint_manifest(false)});
+        assert!(matches!(authenticate_checkpoint(&state),
+            Err(CheckpointAuthenticationError::Incompatible{reason}) if reason.contains("Dread vocabulary migration")));
+    }
     #[test]
     fn frozen_01131_manifest_authenticates_and_0114_vocabulary_contract_holds() {
         validate_0114_vocabulary_contract().unwrap();

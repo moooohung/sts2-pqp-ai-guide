@@ -93,11 +93,19 @@ fn source_key(choice: &PendingChoice) -> String {
         ChoiceSrc::Card(id) => format!("card:{}", id.name()),
         ChoiceSrc::Potion(id) => format!("potion:{}", id.name()),
         ChoiceSrc::Relic(id) => format!("relic:{}", id.name()),
+        ChoiceSrc::Monster(id) if id == sts2_sim::tables::MonsterKind::KnowledgeDemon && choice.resolver.arg == 1
+            => "monster:KNOWLEDGE_DEMON:dominion".into(),
         ChoiceSrc::Monster(id) => format!("monster:{}", id.name()),
     }
 }
 
 fn runtime_prompt(choice: &PendingChoice) -> Result<&'static str, &'static str> {
+    // KnowledgeDemonDominion.BeforeHandDraw uses the default choose-a-card screen.
+    if choice.resolver.src == ChoiceSrc::Monster(sts2_sim::tables::MonsterKind::KnowledgeDemon)
+        && choice.resolver.arg == 1
+    {
+        return Ok("");
+    }
     // No legacy screen: Dredge is mandatory, Fury permits zero selections.
     // Keep the prompt unavailable until original-DLL v2 evidence qualifies.
     if choice.resolver.src == ChoiceSrc::Card(sts2_sim::tables::CardId::NeowsFury) {

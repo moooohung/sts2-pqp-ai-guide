@@ -516,24 +516,24 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
         }
         (MonsterKind::WaterfallGiant, "RAM_MOVE") => {
             c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 11, 10), 1);
-            c.apply_power_to(e, PowerId::SteamEruption, 3, Some(e));
+            c.apply_power_to(e, PowerId::SteamEruption, 3 + if c.run.game_mode == crate::dread::GameMode::Dread { crate::dread::DREAD_STEAM_BOOST_BONUS } else { 0 }, Some(e));
         }
         (MonsterKind::WaterfallGiant, "SIPHON_MOVE") => {
             // WaterfallGiant.SiphonMove: SiphonHeal x CombatState.Players.Count.
             let players = c.players.len() as i32;
             c.heal(e, asc_value(asc, TOUGH_ASC, 15, 10) * players);
-            c.apply_power_to(e, PowerId::SteamEruption, 3, Some(e));
+            c.apply_power_to(e, PowerId::SteamEruption, 3 + if c.run.game_mode == crate::dread::GameMode::Dread { crate::dread::DREAD_STEAM_BOOST_BONUS } else { 0 }, Some(e));
         }
         (MonsterKind::WaterfallGiant, "PRESSURE_GUN_MOVE") => {
             let flags = c.cr(e).ai.as_ref().unwrap().flags;
             let damage = c.waterfall_pressure_gun_damage(e);
             c.monster_attack_players(e, damage, 1);
             c.cr_mut(e).ai.as_mut().unwrap().flags = water_set_gun(flags, damage + 5);
-            c.apply_power_to(e, PowerId::SteamEruption, 3, Some(e));
+            c.apply_power_to(e, PowerId::SteamEruption, 3 + if c.run.game_mode == crate::dread::GameMode::Dread { crate::dread::DREAD_STEAM_BOOST_BONUS } else { 0 }, Some(e));
         }
         (MonsterKind::WaterfallGiant, "PRESSURE_UP_MOVE") => {
             c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 14, 13), 1);
-            c.apply_power_to(e, PowerId::SteamEruption, 3, Some(e));
+            c.apply_power_to(e, PowerId::SteamEruption, 3 + if c.run.game_mode == crate::dread::GameMode::Dread { crate::dread::DREAD_STEAM_BOOST_BONUS } else { 0 }, Some(e));
         }
         (MonsterKind::WaterfallGiant, "ABOUT_TO_BLOW_MOVE") => {
             let amount = c.power_amount(e, PowerId::SteamEruption);
@@ -552,10 +552,14 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
             c.kill_creature(e);
         }
 
+        // SoulFysh.cs:140-169 adds the Dread Beckon to hand.
         (MonsterKind::SoulFysh, "BECKON_MOVE") => {
             // r7 act4.py:2190-2194. Random draw-pile insertion fail-closes in the current engine.
             for p in c.living_players() {
                 c.create_card_in_pile(p, CardId::Beckon, false, PileKind::Draw, PilePos::Random);
+                if c.run.game_mode == crate::dread::GameMode::Dread {
+                    c.create_card_in_pile(p, CardId::Beckon, false, PileKind::Hand, PilePos::Bottom);
+                }
                 c.create_card_in_pile(p, CardId::Beckon, false, PileKind::Discard, PilePos::Bottom);
             }
         }
@@ -583,13 +587,16 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
         (MonsterKind::LagavulinMatriarch, "DISEMBOWEL_MOVE") => {
             c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 10, 9), 2)
         }
+        // LagavulinMatriarch.cs:57-69 Dread Slash2 damage/block and Soul Siphon.
         (MonsterKind::LagavulinMatriarch, "SLASH2_MOVE") => {
-            c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 14, 12), 1);
-            c.gain_move_block(e, asc_value(asc, TOUGH_ASC, 14, 12));
+            let bonus = if c.run.game_mode == crate::dread::GameMode::Dread { 2 } else { 0 };
+            c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 14, 12) + bonus, 1);
+            c.gain_move_block(e, asc_value(asc, TOUGH_ASC, 14, 12) + bonus);
         }
         (MonsterKind::LagavulinMatriarch, "SOUL_SIPHON_MOVE") => {
-            c.monster_power_to_players(e, PowerId::Strength, -2);
-            c.monster_power_to_players(e, PowerId::Dexterity, -2);
+            let amount = if c.run.game_mode == crate::dread::GameMode::Dread { -3 } else { -2 };
+            c.monster_power_to_players(e, PowerId::Strength, amount);
+            c.monster_power_to_players(e, PowerId::Dexterity, amount);
             c.apply_power_to(e, PowerId::Strength, 2, Some(e));
         }
         _ => return false,

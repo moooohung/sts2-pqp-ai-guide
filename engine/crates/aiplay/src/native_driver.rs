@@ -12,7 +12,7 @@ impl PartyGame {
  pub fn start_mode(seed:u64,characters:&[Character],ascension:u8,joint:bool,relational:bool)->Result<Self,String>{
   if !(1..=MAX_SEATS).contains(&characters.len()){return Err("party requires 1-4 seats".into())}
   let mut run=if characters.len()==1{Run::Solo(RunManager::new_for_character(seed,RunOptions{
-   ascension:ascension as i32,saved_wongo_points:Some(0),..RunOptions::default()},characters[0]))}
+   ascension:ascension as i32,number_of_runs:VETERAN_NUMBER_OF_RUNS,saved_wongo_points:Some(0),..RunOptions::default()},characters[0]))}
   else{Run::Party(MpRun::new(&seed.to_string(),&characters.iter().enumerate().map(|(i,&character)|PlayerSpec{
    net_id:100+i as u64,character}).collect::<Vec<_>>(),ascension as i32)?)};
   if !joint {if let Run::Party(g)=&mut run {g.enable_legacy_replay_adapter();}}

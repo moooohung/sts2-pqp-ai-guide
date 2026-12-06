@@ -23,6 +23,22 @@ fn trajectory_observation_matches_the_capture() {
 pub mod native;
 #[cfg(feature = "native")]
 pub mod native_verify;
+#[cfg(all(feature="native-appo",not(target_arch="wasm32")))]
+pub mod native_ingest;
+#[cfg(all(feature="native-appo",not(target_arch="wasm32")))]
+pub mod native_appo;
+#[cfg(feature = "policy")]
+pub mod policy;
+#[cfg(feature = "policy")]
+pub mod contract;
+#[cfg(all(feature="publish",not(target_arch="wasm32")))]
+pub mod publish;
+#[cfg(feature="shadow")]
+pub mod shadow;
+#[cfg(all(feature="shadow",not(target_arch="wasm32")))]
+pub mod ingest;
+#[cfg(all(feature="appo",not(target_arch="wasm32")))]
+pub mod appo;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;

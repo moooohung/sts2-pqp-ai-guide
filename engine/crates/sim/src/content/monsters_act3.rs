@@ -27,6 +27,7 @@ const FROG_BEETLE_CHARGED: u32 = 1;
 const TEST_RESPAWNS_MASK: u32 = 0x3;
 const TEST_CLAW_SHIFT: u32 = 2;
 const TEST_CLAW_MASK: u32 = 0xff << TEST_CLAW_SHIFT;
+const DREAD_QUEEN_INITIAL: u32 = 1;
 
 
 /// `CardPileCmd.AddToCombatAndPreview<id>(targets, pile, count)` for every living player.
@@ -144,8 +145,9 @@ impl Combat {
 
     /// C# TestSubject.MultiClawTotalCount; increases after each MultiClawMove.
     pub(crate) fn test_subject_claw_hits(&self, enemy: CId) -> i32 {
+        // TestSubject.cs:85-96 adds one Dread claw.
         let (_, base) = stats(MonsterKind::TestSubject, "MULTI_CLAW_MOVE", self.run.ascension).unwrap();
-        base + test_claw_extra(ai_flags(self, enemy))
+        base + test_claw_extra(ai_flags(self, enemy)) + if self.run.game_mode == crate::dread::GameMode::Dread { 1 } else { 0 }
     }
 }
 
@@ -177,9 +179,11 @@ fn upgrade_all_wither(c: &mut Combat) {
 /// another (CardPileCmd.AddToCombatAndPreview<Wither>(targets, ...), 0.114.0); Aeonglass's
 /// generation hook gives each the current WitherUpgradeCount fake upgrades.
 fn create_withers(c: &mut Combat, count: i32) {
+    // Aeonglass.cs:58,162 WitherAmount and generated pile.
+    let pile = if c.run.game_mode == crate::dread::GameMode::Dread { PileKind::Draw } else { PileKind::Discard };
     for p in c.living_players() {
         for _ in 0..count {
-            c.create_card_in_pile(p, CardId::Wither, false, PileKind::Discard, PilePos::Random);
+            let _ = c.create_card_in_pile(p, CardId::Wither, false, pile, PilePos::Random);
         }
     }
 }
@@ -370,6 +374,7 @@ pub(crate) fn initial_state(kind: MonsterKind, flags: u32, def: &MonsterDef) -> 
             },
         )),
         MonsterKind::MysteriousKnight => Some(state_index(def, "RAM_MOVE")),
+        MonsterKind::Queen if flags & DREAD_QUEEN_INITIAL != 0 => Some(state_index(def, "DREAD_INITIAL_MOVE")),
         _ => None,
     }
 }
@@ -446,7 +451,7 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
             let wither_upgrades = aeon_wither(flags) + 1;
             let extra_strength = aeon_strength(flags);
             set_ai_flags(c, e, aeon_set(flags, wither_upgrades, extra_strength));
-            create_withers(c, asc_value(asc, DEADLY_ASC, 2, 1));
+            create_withers(c, asc_value(asc, DEADLY_ASC, 2, 1) + if c.run.game_mode == crate::dread::GameMode::Dread { 1 } else { 0 });
             c.apply_power_to(
                 e,
                 PowerId::Strength,
@@ -661,6 +666,13 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
         (MonsterKind::Queen, "PUPPET_STRINGS_MOVE") => {
             c.monster_power_to_players(e, PowerId::ChainsOfBinding, 3)
         }
+        // Queen.cs:119-137,174-184 Dread initial move.
+        (MonsterKind::Queen, "DREAD_INITIAL_MOVE") => {
+            c.monster_power_to_players(e, PowerId::ChainsOfBinding, 3);
+            c.monster_power_to_players(e, PowerId::Frail, 99);
+            c.monster_power_to_players(e, PowerId::Weak, 99);
+            c.monster_power_to_players(e, PowerId::Vulnerable, 99);
+        }
         (MonsterKind::Queen, "YOU_ARE_MINE_MOVE") => {
             c.monster_power_to_players(e, PowerId::Frail, 99);
             c.monster_power_to_players(e, PowerId::Weak, 99);
@@ -673,8 +685,10 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
                 .into_iter()
                 .filter(|&x| x != e && c.cr(x).side == side)
                 .collect();
+            // Queen.cs:201-207 Dread ally Strength.
+            let amount = if c.run.game_mode == crate::dread::GameMode::Dread { 2 } else { 1 };
             for ally in allies {
-                c.apply_power_to(ally, PowerId::Strength, 1, Some(e));
+                c.apply_power_to(ally, PowerId::Strength, amount, Some(e));
             }
             c.gain_move_block(e, 20);
         }
@@ -728,6 +742,7 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
         (MonsterKind::TestSubject, "PHASE3_LACERATE_MOVE" | "BIG_POUNCE") => {
             attack(c, e, kind, state)
         }
+        // TestSubject.cs:113 BurningGrowlStrengthGain.
         (MonsterKind::TestSubject, "BURNING_GROWL_MOVE") => {
             add_status(
                 c,
@@ -739,7 +754,7 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
             c.apply_power_to(
                 e,
                 PowerId::Strength,
-                asc_value(asc, DEADLY_ASC, 3, 2),
+                asc_value(asc, DEADLY_ASC, 3, 2) + if c.run.game_mode == crate::dread::GameMode::Dread { 3 } else { 0 },
                 Some(e),
             );
         }
@@ -848,7 +863,8 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
         }
         E::QueenBoss => {
             add(c, MonsterKind::TorchHeadAmalgam, 0);
-            add(c, MonsterKind::Queen, 0);
+            let flags = if c.run.game_mode == crate::dread::GameMode::Dread { DREAD_QUEEN_INITIAL } else { 0 };
+            add(c, MonsterKind::Queen, flags);
         }
         E::TestSubjectBoss => {
             add(c, MonsterKind::TestSubject, 0);

@@ -992,10 +992,13 @@ fn selector_screen_identity_covers_candidates_selection_purpose_phase_and_routes
 }
 
 #[test]
-fn selector_inventory_key_includes_exact_actions_and_cannot_borrow_bare_proof() {
+fn selector_inventory_key_excludes_potions_during_a_run_choice() {
     let mut mgr=manager();
-    mgr.begin_run_card_choice("test.remove_two", "Choose 2 cards to remove",&[0,1],2,2,false,
-        RunChoiceEffect::Remove {damage_after:0},ChoiceResume::MapChoice);
+    mgr.run_choice=Some(RunDeckChoice {
+        kind:RunDeckChoiceKind::Smith {rest_option:0},
+        candidates:vec![0,1], selected:Vec::new(),
+    });
+    mgr.phase=RunPhase::MapChoice;
     let c=mgr.observation_run_choice().unwrap();
     mgr.run_ctx_mut().potions.clear();
     let bare=mgr.selector_shape_key(&c);
@@ -1003,14 +1006,11 @@ fn selector_inventory_key_includes_exact_actions_and_cannot_borrow_bare_proof() 
     mgr.run_ctx_mut().potions.push(Some(PotionId::Speedpotion));
     let augmented=mgr.selector_shape_key(&c);
     let actions=mgr.available_actions();
-    assert!(augmented.ends_with(&format!(";inventory-candidates-v1={actions:?}")));
-    assert!(actions.iter().any(|a|a.kind==RunActionKind::DiscardPotion && a.slot_index==Some(0)));
-    assert_ne!(bare,augmented);
+    assert!(!augmented.contains(";inventory-candidates-v1="),"nested run choices do not expose room inventory actions");
+    assert!(actions.iter().all(|a| !matches!(a.kind,RunActionKind::UsePotion|RunActionKind::DiscardPotion)));
     mgr.run_ctx_mut().potions.insert(0,None);
     let shifted=mgr.selector_shape_key(&c);
-    assert_ne!(shifted,augmented,"same potion must not borrow another slot route");
-    assert!(mgr.available_actions().iter().any(|a|
-        a.kind==RunActionKind::DiscardPotion && a.slot_index==Some(1)));
+    assert!(!shifted.contains(";inventory-candidates-v1="),"inventory cannot borrow a route while the selector owns the frame");
     assert!(!mgr.observation_verified_selector(),"no inventory-complete witness yet");
 }
 
@@ -3363,6 +3363,118 @@ fn ranwid_manager() -> RunManager {
     enter_event(&mut mgr, EventId::RanwidTheElder);
     mgr.initialize_ranwid().unwrap();
     mgr
+}
+
+#[test]
+fn finished_treasure_page_keeps_the_relic_subkind() {
+    let mut mgr = manager();
+    mgr.phase = RunPhase::Treasure;
+    mgr.treasure_opened = true;
+    mgr.treasure_relic = None;
+    assert_eq!(mgr.replay_treasure_phase(), 2);
+}
+
+#[test]
+fn modern_reward_screens_use_proceed_instead_of_per_reward_skips() {
+    for legacy in [false, true] {
+        let mut mgr = manager();
+        mgr.options.legacy_reward_modals = legacy;
+        mgr.phase = RunPhase::CardReward;
+        mgr.reward.active = Some(0);
+        mgr.reward.items = vec![RewardItem {
+            kind: RewardItemKind::Relic(RelicId::Anchor),
+            consumed: false,
+            skippable: true,
+            skip_completes: true,
+            add_injury_after: false,
+            neows_bones_final: false,
+        }];
+        let actions = mgr.available_actions();
+        assert!(actions.iter().any(|a| a.kind == RunActionKind::PickRelicReward));
+        assert!(actions.iter().any(|a| a.kind == RunActionKind::SkipRewards));
+        assert_eq!(
+            actions.iter().any(|a| a.kind == RunActionKind::SkipRelic),
+            legacy
+        );
+    }
+}
+
+#[test]
+fn nested_card_reward_decisions_do_not_offer_room_level_potion_actions() {
+    let mut mgr = manager();
+    mgr.run_ctx_mut().potions = vec![Some(PotionId::Fairyinabottle)];
+    mgr.phase = RunPhase::CardReward;
+    mgr.reward.active = Some(0);
+    mgr.reward.items = vec![RewardItem {
+        kind: RewardItemKind::Card {
+            cards: ArrayVec::new(),
+            closed: false,
+            reroll: None,
+            progress: CardRewardProgress::default(),
+        },
+        consumed: false,
+        skippable: true,
+        skip_completes: true,
+        add_injury_after: false,
+        neows_bones_final: false,
+    }];
+    assert!(!mgr.available_actions().iter().any(|a| {
+        matches!(a.kind, RunActionKind::UsePotion | RunActionKind::DiscardPotion)
+    }));
+    let mut discard = RunAction::new(RunActionKind::DiscardPotion);
+    discard.slot_index = Some(0);
+    assert_eq!(
+        mgr.take_action(discard),
+        Err("nested reward choice must be resolved first")
+    );
+    assert_eq!(mgr.run_ctx().potions, vec![Some(PotionId::Fairyinabottle)]);
+}
+
+#[test]
+fn nested_card_choices_do_not_offer_room_level_potion_actions() {
+    let mut mgr = manager();
+    mgr.run_ctx_mut().potions = vec![Some(PotionId::Fairyinabottle)];
+    mgr.phase = RunPhase::CardReward;
+    assert!(mgr.available_actions().iter().any(|a| a.kind == RunActionKind::DiscardPotion));
+
+    mgr.begin_run_card_choice(
+        "test:nested_potion_legality",
+        "Choose a card",
+        &[0, 1],
+        1,
+        1,
+        false,
+        RunChoiceEffect::Upgrade,
+        ChoiceResume::MapChoice,
+    );
+    assert!(!mgr.available_actions().iter().any(|a| {
+        matches!(a.kind, RunActionKind::UsePotion | RunActionKind::DiscardPotion)
+    }));
+    let mut discard = RunAction::new(RunActionKind::DiscardPotion);
+    discard.slot_index = Some(0);
+    assert_eq!(
+        mgr.take_action(discard),
+        Err("pending run choice must be resolved first")
+    );
+    assert_eq!(mgr.run_ctx().potions, vec![Some(PotionId::Fairyinabottle)]);
+
+    mgr.pending_run_choice = None;
+    mgr.phase = RunPhase::Event;
+    mgr.current_event = Some(EventState::new(EventId::Bugslayer, Rng::new(1)));
+    mgr.current_event.as_mut().unwrap().options.push(EventOption::new("squash", "Squash", "Gain Squash card"));
+    mgr.begin_run_card_choice(
+        "test:event_nested_potion_legality",
+        "Choose a card",
+        &[0, 1],
+        1,
+        1,
+        false,
+        RunChoiceEffect::Upgrade,
+        ChoiceResume::MapChoice,
+    );
+    assert!(!mgr.available_actions().iter().any(|a| {
+        matches!(a.kind, RunActionKind::UsePotion | RunActionKind::DiscardPotion)
+    }));
 }
 
 #[test]

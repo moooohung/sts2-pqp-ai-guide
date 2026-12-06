@@ -98,6 +98,11 @@ pub(super) fn descriptor_bag()->&'static (Vec<i32>,Vec<i32>,Vec<f32>) {
 /// E + M·E: the sparse bag kernel on CubeCL devices, the dense reference elsewhere.
 pub(super) fn descriptor_table(table:Tensor<2>)->Tensor<2> {
     let device=table.device();
+    #[cfg(feature="gpu")]
+    if relations::cube(&device) {
+        let (indices,values,bag)=descriptor_csr(&device);
+        return relations::bag_sum(table,indices,values,bag);
+    }
     let (atoms,matrix)=descriptor_matrix(&device);
     table.clone()+matrix.matmul(table.select(0,atoms))
 }
@@ -126,6 +131,33 @@ fn descriptor_matrix(device:&Device)->(Tensor<1,Int>,Tensor<2>) {
 /// M in both CSR orientations, resident per device, for the CubeCL bag kernel: the forward
 /// walks each model row's atoms, the backward each atom row's models (no atomics, and no
 /// dense [rows, atoms] matmul over a matrix that is almost all zeros).
+#[cfg(feature="gpu")]
+fn descriptor_csr(device:&Device)->(Tensor<1,Int>,Tensor<1>,relations::Bag) {
+    static CACHE:std::sync::Mutex<Vec<(Device,Tensor<1,Int>,Tensor<1>)>>=std::sync::Mutex::new(Vec::new());
+    let (models,atoms,weights)=descriptor_bag();
+    let (rows,nnz)=(crate::native_batch::table_rows(),models.len());
+    let bag=relations::Bag{pointer:[0,rows+1+nnz],column:[rows+1,2*(rows+1)+nnz],value:[0,nnz]};
+    let mut cache=CACHE.lock().unwrap();
+    if let Some((_,indices,values))=cache.iter().find(|(d,_,_)|d==device) {return (indices.clone(),values.clone(),bag);}
+    let (mut indices,mut values)=(Vec::with_capacity(2*(rows+1+nnz)),Vec::with_capacity(2*nnz));
+    for (keys,others) in [(models,atoms),(atoms,models)] {
+        // Stable counting sort by key: entries keep the bag's order within a row.
+        let mut pointer=vec![0i32;rows+1];
+        for &key in keys {pointer[key as usize+1]+=1;}
+        for row in 0..rows {pointer[row+1]+=pointer[row];}
+        let mut next=pointer.clone();
+        let (mut column,mut value)=(vec![0i32;nnz],vec![0f32;nnz]);
+        for ((&key,&other),&weight) in keys.iter().zip(others).zip(weights) {
+            let at=&mut next[key as usize];
+            column[*at as usize]=other;value[*at as usize]=weight;*at+=1;
+        }
+        indices.extend(pointer);indices.extend(column);values.extend(value);
+    }
+    let entry=(Tensor::<1,Int>::from_data(TensorData::new(indices.clone(),[indices.len()]),device),
+        Tensor::<1>::from_data(TensorData::new(values.clone(),[values.len()]),device));
+    cache.push((device.clone(),entry.0.clone(),entry.1.clone()));
+    (entry.0,entry.1,bag)
+}
 
 pub(super) fn cpu_descriptor_table(base:&[f32],rows:usize,width:usize,models:&[i32],atoms:&[i32],weights:&[f32])->Vec<f32> {
     let mut entries=vec![std::collections::BTreeMap::<usize,f32>::new();rows];
@@ -186,3 +218,57 @@ mod cpu_tests {
     }
 }
 
+#[cfg(all(test,feature="gpu"))]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore="requires an explicitly authorized CUDA run"]
+    fn sparse_bag_kernel_matches_the_dense_reference_and_its_gradient() {
+        let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
+        let (rows,width)=(crate::native_batch::table_rows(),crate::native_batch::embedding_width());
+        let values=(0..rows*width).map(|i|((i%97) as f32-48.)/31.).collect::<Vec<_>>();
+        let upstream=(0..rows*width).map(|i|((i%13) as f32-6.)/7.).collect::<Vec<_>>();
+        let run=|device:Device| {
+            let table=Tensor::<2>::from_data(TensorData::new(values.clone(),[rows,width]),&device).require_grad();
+            let out=descriptor_table(table.clone());
+            let grads=(out.clone()*Tensor::<2>::from_data(TensorData::new(upstream.clone(),[rows,width]),&device)).sum().backward();
+            (out.into_data().try_to_vec::<f32>().unwrap(),table.grad(&grads).unwrap().into_data().try_to_vec::<f32>().unwrap())
+        };
+        let (cube,flex)=(run(Device::cuda(0).autodiff()),run(Device::flex().autodiff()));
+        eprintln!("descriptor bag rows={rows} width={width} entries={}",descriptor_bag().0.len());
+        for (name,a,b) in [("values",&cube.0,&flex.0),("grad",&cube.1,&flex.1)] {
+            let error=a.iter().zip(b).map(|(a,b)|(a-b).abs()).fold(0.,f32::max);
+            eprintln!("descriptor bag {name} max_abs={error:e}");
+            assert!(error<1e-4,"{name}: {error}");
+        }
+    }
+    #[test]
+    #[ignore="requires an explicitly authorized CUDA run"]
+    fn slot_sum_kernel_matches_gathered_rows_and_their_gradient() {
+        let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
+        let (table_rows,width,slots,lanes,rows)=(97,64,crate::native_batch::SLOTS,crate::native_batch::SLOTS-1,301);
+        let values=(0..table_rows*width).map(|i|((i%89) as f32-44.)/23.).collect::<Vec<_>>();
+        // Absent ids (0), repeated ids within a row, and ids shared across rows.
+        let ids=(0..rows*slots).map(|i|if i%3==0 {0} else {((i*7)%table_rows) as i64}).collect::<Vec<_>>();
+        let upstream=(0..rows*width).map(|i|((i%13) as f32-6.)/7.).collect::<Vec<_>>();
+        let device=Device::cuda(0).autodiff();
+        let run=|kernel:bool| {
+            let table=Tensor::<2>::from_data(TensorData::new(values.clone(),[table_rows,width]),&device).require_grad();
+            let ids=Tensor::<2,Int>::from_data(TensorData::new(ids.clone(),[rows,slots]),&device);
+            let out=if kernel {relations::slot_sum(table.clone(),ids,lanes)} else {
+                let flat=ids.reshape([rows*slots,1]);
+                let lane=Tensor::<1,Int>::arange(0..slots as i64,&device).repeat_dim(0,rows).reshape([rows*slots,1]);
+                let present=flat.clone().not_equal_elem(0).float()*lane.lower_elem(lanes as i64).float();
+                (table.clone().gather(0,flat.repeat_dim(1,width))*present).reshape([rows,slots,width]).sum_dim(1).squeeze_dim::<2>(1)
+            };
+            let grads=(out.clone()*Tensor::<2>::from_data(TensorData::new(upstream.clone(),[rows,width]),&device)).sum().backward();
+            (out.into_data().try_to_vec::<f32>().unwrap(),table.grad(&grads).unwrap().into_data().try_to_vec::<f32>().unwrap())
+        };
+        let (kernel,gathered)=(run(true),run(false));
+        for (name,a,b) in [("values",&kernel.0,&gathered.0),("grad",&kernel.1,&gathered.1)] {
+            let error=a.iter().zip(b).map(|(a,b)|(a-b).abs()).fold(0.,f32::max);
+            eprintln!("slot sum {name} max_abs={error:e}");
+            assert!(error<1e-4,"{name}: {error}");
+        }
+    }
+}

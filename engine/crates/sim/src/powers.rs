@@ -282,6 +282,11 @@ pub const PORTED_POWERS: &[PowerId] = &[
     PowerId::Synchronize,
     PowerId::Thunder,
     PowerId::TrashToTreasure,
+    PowerId::AeonglassDominion,
+    PowerId::InsatiableDominion,
+    PowerId::LagavulinMatriarchDominion,
+    PowerId::YouAreMine,
+    PowerId::Explosive,
 ];
 
 #[inline]

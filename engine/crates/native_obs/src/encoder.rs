@@ -545,7 +545,43 @@ fn power_counter(c: &Combat, reference: sts2_sim::creature::PRef) -> i32 {
         _ => p.amount,
     }
 }
-pub(crate) fn relic_counter(relic: &Relic, combat: Option<&Combat>) -> Option<i32> {
+/// `RelicModel.Status` of the relic bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelicStatus { Normal, Active, Disabled }
+impl RelicStatus {
+    pub const fn name(self) -> &'static str {
+        match self { Self::Normal => "Normal", Self::Active => "Active", Self::Disabled => "Disabled" }
+    }
+}
+/// What the relic bar shows of a relic: its counter, the status of the relics whose status follows their state
+/// (`None`: always Normal) and the tooltip variables whose value follows that state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelicPublic {
+    pub counter: Option<i32>,
+    pub status: Option<RelicStatus>,
+    pub vars: Vec<(&'static str, i32)>,
+}
+pub fn relic_public(relic: &Relic, combat: Option<&Combat>) -> RelicPublic {
+    let mut out = RelicPublic { counter: relic_counter(relic, combat), status: None, vars: Vec::new() };
+    // OrnamentalFan.UpdateDisplay. Animation-only IsActivating is settled at
+    // decision boundaries; its retained attack count is hidden outside combat.
+    if relic.id == RelicId::OrnamentalFan {
+        out.status = Some(if combat.is_some() && !relic.flag1 && relic.counter % 3 == 2 { RelicStatus::Active } else { RelicStatus::Normal });
+    }
+    if matches!(relic.id, RelicId::BoneTea | RelicId::EmberTea | RelicId::TeaOfDiscourtesy) {
+        let remaining = (if relic.id == RelicId::EmberTea { 5 } else { 1 } - relic.counter).max(0);
+        out.vars.push(("Combats", remaining));
+        out.status = Some(if remaining == 0 { RelicStatus::Disabled } else { RelicStatus::Normal });
+    }
+    // Wuppy.cs:59-96: the tooltip's CurrentHp/MaxHp vars are the saved pet HP
+    // (relic counter / counter2); CurrentHp 0 disables the relic.
+    if relic.id == RelicId::Wuppy {
+        out.vars.extend([("CurrentHp", relic.counter), ("MaxHp", relic.counter2)]);
+        out.status = Some(if relic.counter == 0 { RelicStatus::Disabled } else { RelicStatus::Normal });
+    }
+    out
+}
+pub fn relic_counter(relic: &Relic, combat: Option<&Combat>) -> Option<i32> {
     // Original Models/Relics/* ShowCounter/DisplayAmount, decision boundaries
     // only (the C# animation-only IsActivating value is not a policy decision).
     let n = relic.counter.max(0);

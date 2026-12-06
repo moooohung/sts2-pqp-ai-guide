@@ -89,7 +89,8 @@ fn original_fury_preserves_returned_selection_order_for_each_owner() {
         assert!(c.play_card(owner, 0, Some(0)));
         assert!(c.resolve_pending_choice_for_player(owner, Some(2)));
         assert!(c.resolve_pending_choice_for_player(owner, Some(0)));
-        assert!(c.resolve_pending_choice_for_player(owner, None));
+        if upgraded { assert!(c.resolve_pending_choice_for_player(owner, None)); }
+        assert!(c.pending_choice_for_player(owner).is_none());
         assert_eq!(c.players[owner].hand.as_slice(), &[discarded[2], discarded[0]]);
         assert_eq!(c.players[owner].discard.as_slice(), &[discarded[1]]);
         assert!(c.players[owner].exhaust.contains(&fury));

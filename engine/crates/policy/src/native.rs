@@ -39,7 +39,8 @@ mod transfer;
 mod manifest;
 pub use manifest::{v1_content_manifest,pre_0113_v7_manifest,pre_0113_v7_checkpoint_manifest,
     vocab_migration_0113,resolve_0113_vocabulary_index,validate_0113_vocabulary_contract,
-    v7_01131_manifest,v7_01131_checkpoint_manifest,vocab_migration_0114,resolve_0114_vocabulary_index,
+    v7_01131_manifest,v7_01131_checkpoint_manifest,v7_0114_manifest,v7_0114_checkpoint_manifest,
+    vocab_migration_0114,resolve_0114_vocabulary_index,
     validate_0114_vocabulary_contract,observation_manifest_metadata,manifest_metadata,joint_manifest_metadata,
     relational_manifest_metadata,relational_schema,pre_descriptor_manifest,pre_descriptor_checkpoint_manifest,
     legacy_observation_mode,authenticate_observation_mode,checkpoint_heads,authenticate_checkpoint,
@@ -369,6 +370,17 @@ impl NativePolicy {
         let width = crate::native_batch::embedding_width();
         let table = p.source_layout.as_ref().map_or_else(||self.table(),|source|source.table.clone());
         let count = p.b*n*SLOTS;
+        #[cfg(feature="gpu")]
+        let embedded = relations::cube(&ids.device()).then(|| {
+            // The slot-sum kernel adds present ids only; the gated last detail lane, when a
+            // descriptor policy has one, is one more [b·n, width] gather beside it.
+            let ids = ids.clone().reshape([p.b*n, SLOTS]);
+            let Some(descriptors) = &self.descriptors else {return relations::slot_sum(table.clone(), ids, SLOTS);};
+            let last = ids.clone().slice([0..p.b*n, SLOTS-1..SLOTS]);
+            let gate = last.clone().not_equal_elem(0).float() * descriptors.slot_gate.val().reshape([1, 1]);
+            relations::slot_sum(table.clone(), ids, SLOTS-1) + table.clone().gather(0, last.repeat_dim(1, width)) * gate
+        });
+        #[cfg(not(feature="gpu"))]
         let embedded = None;
         let embedded = embedded.unwrap_or_else(|| self.embed_gathered(p, table, ids, width, count));
         let raw = p.floats.clone().slice([0..p.b, 0..n*NUMERIC_LANES]).reshape([p.b*n, NUMERIC_LANES]);
@@ -786,6 +798,12 @@ mod tests {
     #[test]
     fn masked_entropy_bonus_matches_analytic_gradient_through_multi_select_support() {
         check_masked_entropy_bonus(Device::flex().autodiff());
+    }
+    #[test]
+    #[cfg(feature = "gpu")]
+    #[ignore = "requires an explicitly authorized CUDA run"]
+    fn cuda_masked_entropy_bonus_matches_analytic_gradient_through_multi_select_support() {
+        check_masked_entropy_bonus(Device::cuda(0).autodiff());
     }
     fn check_masked_entropy_bonus(device:Device) {
         let values=vec![2f32,-1.,0.5,30.];

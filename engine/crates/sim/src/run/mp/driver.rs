@@ -124,14 +124,23 @@ impl MpRun {
     }
 
     pub fn new(seed: &str, specs: &[PlayerSpec], ascension: i32) -> Result<Self, &'static str> {
-        Self::new_with_roster(seed, specs, MpRoster::new(seed, specs)?, ascension)
+        Self::new_with_mode(seed, specs, ascension, false)
+    }
+
+    pub fn new_with_mode(seed: &str, specs: &[PlayerSpec], ascension: i32, dread: bool) -> Result<Self, &'static str> {
+        Self::new_with_roster_mode(seed, specs, MpRoster::new(seed, specs)?, ascension, dread)
     }
 
     /// RunState.CreateForNewRun over players already created by Player.CreateForNewRun
     /// (`MpRoster::new`), for callers that adjust those players first.
     pub fn new_with_roster(seed: &str, specs: &[PlayerSpec], mut roster: MpRoster, ascension: i32)
         -> Result<Self, &'static str> {
-        let world = MpWorld::new(seed, &mut roster, ascension)?;
+        Self::new_with_roster_mode(seed, specs, roster, ascension, false)
+    }
+
+    fn new_with_roster_mode(seed: &str, specs: &[PlayerSpec], mut roster: MpRoster, ascension: i32, dread: bool)
+        -> Result<Self, &'static str> {
+        let world = MpWorld::new_with_mode(seed, &mut roster, ascension, dread)?;
         let (neow, neow_rngs) = roster.neow_events(seed).into_iter().unzip();
         let (col, row) = world.run.coord.unwrap();
         let voting = MapVoting::new(seed, specs.len(), 0, Coord::new(col, row))?;
@@ -143,8 +152,12 @@ impl MpRun {
     /// to that hash. All named streams and derived offers/maps must be built
     /// from this value before any RNG is consumed, never restored afterward.
     pub fn from_numeric_seed(seed: u64, specs: &[PlayerSpec], ascension: i32) -> Result<Self, &'static str> {
+        Self::from_numeric_seed_with_mode(seed, specs, ascension, false)
+    }
+
+    pub fn from_numeric_seed_with_mode(seed: u64, specs: &[PlayerSpec], ascension: i32, dread: bool) -> Result<Self, &'static str> {
         let mut roster = MpRoster::from_numeric_seed(seed, specs)?;
-        let world = MpWorld::from_numeric_seed(seed, &mut roster, ascension)?;
+        let world = MpWorld::from_numeric_seed_with_mode(seed, &mut roster, ascension, dread)?;
         let (neow, neow_rngs) = roster.neow_events_from_numeric_seed(seed).into_iter().unzip();
         let (col, row) = world.run.coord.unwrap();
         let voting = MapVoting::from_numeric_seed(seed, specs.len(), 0, Coord::new(col, row))?;
@@ -420,6 +433,7 @@ impl MpRun {
             self.world.encounters.boss
         };
         self.boss_cursor += 1;
+        self.world.run.dominion = None;
         self.apply_room_entry_hooks(RoomType::Boss)?;
         self.combat = Some(self.roster.enter_combat_id(self.world.run.clone(), 0, encounter, RoomType::Boss)?);
         self.world.current_room = Some(encounter.name());
@@ -999,6 +1013,22 @@ impl MpRun {
         self.world.encounters = self.world.encounters_by_act[next].clone();
         let start = self.world.map.points[self.world.map.start as usize].coord;
         self.world.run.act_index = next as i32;
+        if self.world.run.game_mode == crate::dread::GameMode::Dread {
+            let boss = self.world.encounters.second_boss.unwrap_or(self.world.encounters.boss);
+            self.world.run.dominion = crate::dread::Dominion::for_encounter(boss);
+            if next > 0 {
+                let floor = self.world.run.total_floor;
+                for seat in 0..self.roster.players().len() {
+                    self.roster.next_card_id += 1;
+                    let mut bane = Card::from_factory(CardId::AscendersBane, false, self.roster.next_card_id)
+                        .ok_or("ascenders bane factory")?;
+                    bane.owner = seat as u8;
+                    bane.floor_added_to_deck = Some(floor);
+                    self.roster.player_mut(seat).unwrap().deck.push(bane);
+                }
+                self.world.run.next_card_id = self.roster.next_card_id;
+            }
+        }
         // SetActInternal -> ClearVisitedMapCoordsDebug: the start is visited only once entered.
         self.world.run.coord = Some((start.col, start.row));
         self.world.run.room_type = RoomType::Event;

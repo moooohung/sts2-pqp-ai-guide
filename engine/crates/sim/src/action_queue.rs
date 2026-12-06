@@ -154,7 +154,7 @@ impl Combat {
             index.is_some_and(|i| i < options.len()) || index.is_none() && choice.allow_skip
         } else {
             index.is_none() && (selected.len() >= choice.min as usize || choice.allow_skip && selected.is_empty())
-                || matches!(choice.resolver.src, crate::choice::ChoiceSrc::Card(CardId::Dredge))
+                || choice.auto_completes_at_max()
                     && index.is_some_and(|i| i < options.len() && !selected.contains(&(i as u16)))
                     && selected.len() + 1 == choice.max as usize
         };
@@ -388,6 +388,22 @@ mod tests {
         let resumes: Vec<_> = c.action_queue.events.iter().filter(|e| e.event == "resume").collect();
         assert_eq!(resumes.len(), 1);
         assert!(resumes[0].id > resumes[0].original_id);
+        assert_eq!(c.fault, None);
+    }
+    #[test]
+    fn optional_max_selection_resumes_the_paused_card_action() {
+        let mut c = combat();
+        for id in [CardId::DefendIronclad, CardId::StrikeIronclad] {
+            let card = c.new_card(0, id, false).unwrap();
+            c.players[0].discard.push(card);
+        }
+        play(&mut c, 0, CardId::NeowsFury);
+        assert!(c.pending_choice_for_player(0).is_some());
+        c.resume_queued_choice(0, Some(0)).unwrap();
+        assert!(c.pending_choice_for_player(0).is_some());
+        c.resume_queued_choice(0, Some(1)).unwrap();
+        assert!(c.pending_choice_for_player(0).is_none());
+        assert!(!c.action_queue.entries.iter().any(|entry| entry.state == State::Choice));
         assert_eq!(c.fault, None);
     }
     #[test]

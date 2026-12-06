@@ -15081,6 +15081,26 @@
     ],
     "initial": "PUPPET_STRINGS_MOVE",
     "states": {
+     "DREAD_INITIAL_MOVE": {
+      "kind": "move",
+      "follow_up": "YOURE_MINE_NOW_BRANCH",
+      "must_perform_once": false,
+      "intents": [
+       [
+        "CARD_DEBUFF",
+        0,
+        1,
+        0
+       ],
+       [
+        "DEBUFF",
+        0,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     },
      "PUPPET_STRINGS_MOVE": {
       "kind": "move",
       "follow_up": "YOU_ARE_MINE_MOVE",
@@ -15196,6 +15216,26 @@
     ],
     "initial": "PUPPET_STRINGS_MOVE",
     "states": {
+     "DREAD_INITIAL_MOVE": {
+      "kind": "move",
+      "follow_up": "YOURE_MINE_NOW_BRANCH",
+      "must_perform_once": false,
+      "intents": [
+       [
+        "CARD_DEBUFF",
+        0,
+        1,
+        0
+       ],
+       [
+        "DEBUFF",
+        0,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     },
      "PUPPET_STRINGS_MOVE": {
       "kind": "move",
       "follow_up": "YOU_ARE_MINE_MOVE",
@@ -15311,6 +15351,26 @@
     ],
     "initial": "PUPPET_STRINGS_MOVE",
     "states": {
+     "DREAD_INITIAL_MOVE": {
+      "kind": "move",
+      "follow_up": "YOURE_MINE_NOW_BRANCH",
+      "must_perform_once": false,
+      "intents": [
+       [
+        "CARD_DEBUFF",
+        0,
+        1,
+        0
+       ],
+       [
+        "DEBUFF",
+        0,
+        1,
+        0
+       ]
+      ],
+      "in_logs": true
+     },
      "PUPPET_STRINGS_MOVE": {
       "kind": "move",
       "follow_up": "YOU_ARE_MINE_MOVE",

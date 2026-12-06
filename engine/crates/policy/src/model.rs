@@ -1,6 +1,8 @@
 use burn::module::{Module, Param};
 use burn::nn::{Embedding, EmbeddingConfig, Linear, LinearConfig};
 use burn::prelude::*;
+#[cfg(feature = "pytorch")]
+use burn::store::{ModuleSnapshot, PytorchStore};
 use burn::tensor::activation::{gelu, tanh};
 
 use crate::{BOSSES, CANDIDATES, MASKED_LOGIT, NUMERIC_DIM, TOKEN_SLOTS};
@@ -123,6 +125,27 @@ impl R7Policy {
         }
     }
 
+    /// Load the SB3 `policy.pth` state_dict extracted from the r7 model.zip.
+    #[cfg(feature = "pytorch")]
+    pub fn load_r7(path: &std::path::Path, device: &Device) -> Result<Self, String> {
+        let mut model = Self::init(PolicyDims::R7, device);
+        let mut store = PytorchStore::from_file(path)
+            .map_indices_contiguous(false)
+            .with_key_remapping(r"^structured_actor\.numeric_projection\.0\.", "numeric_projection.")
+            .with_key_remapping(r"^structured_actor\.shared_encoder\.0\.", "shared_encoder_0.")
+            .with_key_remapping(r"^structured_actor\.shared_encoder\.2\.", "shared_encoder_1.")
+            .with_key_remapping(r"^structured_actor\.relation_projection\.0\.", "relation_projection.")
+            .with_key_remapping(r"^structured_actor\.candidate_head\.0\.", "candidate_head_0.")
+            .with_key_remapping(r"^structured_actor\.candidate_head\.2\.", "candidate_head_1.")
+            .with_key_remapping(r"^value_head\.0\.", "value_0.")
+            .with_key_remapping(r"^value_head\.2\.", "value_1.")
+            .with_key_remapping(r"^structured_actor\.", "");
+        let result = model.load_from(&mut store).map_err(|e| format!("r7 checkpoint load failed: {e:?}"))?;
+        if !result.missing.is_empty() || !result.unused.is_empty() || !result.errors.is_empty() {
+            return Err(format!("r7 checkpoint mismatch: {result:?}"));
+        }
+        Ok(model)
+    }
 
     fn encode_rows(&self, kind: Tensor<2, Int>, tokens: Tensor<3, Int>, numeric: Tensor<3>) -> Tensor<3> {
         let [b, n, _] = tokens.dims();

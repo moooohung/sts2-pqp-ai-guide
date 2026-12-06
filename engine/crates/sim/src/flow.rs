@@ -518,6 +518,7 @@ impl Combat {
             stage = TurnStage::BeforeHandDraw;
         }
         if stage == TurnStage::BeforeHandDraw {
+            crate::dread::before_hand_draw(self, owner);
             if self.run.choice_scheduling.is_live() {
                 self.fire_setup_hooks(owner, &[Hook::BeforeHandDraw], TurnStage::CardBeforeHandDraw);
             } else {
@@ -837,6 +838,7 @@ impl Combat {
             self.fire_after_card_changed_piles(k, PileKind::Draw, None);
             self.hist.cards_drawn_combat += 1;
             self.hist.drawn_by_owner_combat[owner as usize] += 1;
+            self.hist.drawn_this_turn[owner as usize] += 1;
             // CardPileCmd.Draw records CardDrawn before AfterCardDrawn callbacks.
             if !from_hand_draw {
                 self.hist.extra_draws_this_turn[owner as usize] += 1;
@@ -1561,7 +1563,11 @@ impl Combat {
 
     fn finish_card_play(&mut self, k: KRef) {
         let owner = self.cards[k as usize].owner;
-        self.hist.finished_plays.push((owner, self.players[owner].turn_number, k));
+        let turn = self.players[owner].turn_number;
+        let card_type = self.cards[k as usize].card_type;
+        let first = self.pending_play.last().is_some_and(|p| p.card == k && p.remaining == p.play_count - 1);
+        self.hist.finished_plays.push((owner, turn, k));
+        if first { self.hist.first_series_finished.push((owner, turn, card_type)); }
         if self.cards[k as usize].is_ethereal() {
             self.hist.ethereal_plays_finished[self.cards[k as usize].owner as usize] += 1;
         }
@@ -2203,6 +2209,21 @@ mod ball_transfer_tests {
         assert!(c.players[0].play.contains(&another));
         assert!(!c.players[0].draw.contains(&another));
         assert_eq!(c.run.rngs.shuffle.counter, shuffle);
+    }
+
+    #[test]
+    fn replayed_skill_records_one_first_series_finish() {
+        let mut c = combat();
+        c.start_combat();
+        c.players[0].hand.clear();
+        let skill = c.new_card(0, CardId::DefendSilent, false).unwrap();
+        c.players[0].hand.push(skill);
+        c.players[0].energy = 3;
+        c.apply_power_to(0, PowerId::Burst, 1, Some(0));
+        assert!(c.play_card(0, 0, None));
+        assert!(c.fault.is_none(), "{:?}", c.fault);
+        assert_eq!(c.hist.finished_plays.len(), 2);
+        assert_eq!(c.hist.first_series_finished, vec![(0, 1, CardType::Skill)]);
     }
 
     #[test]

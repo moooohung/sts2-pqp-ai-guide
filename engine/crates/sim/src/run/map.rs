@@ -44,6 +44,8 @@ pub struct MapPoint {
 impl MapPoint {
     pub fn is_removed(&self) -> bool { self.removed }
 
+    pub fn has_quests(&self) -> bool { !self.spoils_quests.is_empty() }
+
     fn new(coord: Coord) -> Self {
         Self {
             coord,

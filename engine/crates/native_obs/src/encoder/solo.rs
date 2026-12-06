@@ -1,6 +1,6 @@
 use super::*;
 use sts2_sim::run::{EventDescription, EventOptionIdentity, EventPageIdentity, EventParameter,
-    NativeRewardContent, NativeShopKind, RestOptionKind, RunPhase};
+    NativeRewardContent, NativeShopKind, RestOptionKind, RunActionKind, RunPhase};
 
 impl NativeEncoder {
     /// Read-only solo decision. The solo driver's authenticated network identity is 1.
@@ -141,16 +141,18 @@ impl NativeEncoder {
     }
 
     fn solo_inventory_actions(&self, run: &RunManager, obs: &mut NativeObsV1) -> Result<()> {
-        if run.native_potions_locked() { return Ok(()); }
-        for (slot, potion) in run.run_ctx().potions.iter().copied().enumerate() {
-            let Some(potion) = potion else { continue; }; let info = &POTION_INFO[potion.index()];
-            let candidate = Candidate { model: id(Namespace::PotionId, potion.index()), source: self.seat_rows[0], legal: true, ..Candidate::default() };
-            self.action(obs, candidate, Command::Solo(SoloCommand::DiscardPotion { slot: slot as u32 }), None, None, Some(slot as u64))?;
-            let foul_available = run.phase() == RunPhase::Shop || run.native_event_id() == Some(EventId::FakeMerchant);
-            if info.usage == PotionUsageType::AnyTime && (potion != PotionId::Foulpotion || foul_available) {
-                let target = if info.target == PotionTargetType::AnyPlayer { PotionRecipient::Player(0) } else { PotionRecipient::None };
-                self.action(obs, candidate, Command::Solo(SoloCommand::UsePotion { slot: slot as u32, target }), None, None, Some(slot as u64))?;
-            }
+        if run.native_choice().is_some() || run.native_reward_is_nested() { return Ok(()); }
+        for action in run.native_out_of_combat_potion_actions() {
+            let slot = action.slot_index.ok_or(EncodeError::InvalidState("potion slot missing"))?;
+            let potion = action.potion_id.ok_or(EncodeError::InvalidState("potion identity missing"))?;
+            let candidate = Candidate { model: id(Namespace::PotionId, potion.index()), source: self.seat_rows[0], legal: action.enabled, ..Candidate::default() };
+            let command = match action.kind {
+                RunActionKind::DiscardPotion => SoloCommand::DiscardPotion { slot: slot as u32 },
+                RunActionKind::UsePotion => SoloCommand::UsePotion { slot: slot as u32,
+                    target: if action.target_player_id.is_some() { PotionRecipient::Player(0) } else { PotionRecipient::None } },
+                _ => unreachable!(),
+            };
+            self.action(obs, candidate, Command::Solo(command), None, None, Some(slot as u64))?;
         }
         Ok(())
     }
@@ -368,14 +370,14 @@ impl NativeEncoder {
                     self.potion(obs, Some(potion), self.seat_rows[0], parent, 0, run.run_ctx().max_potion_slots.max(0) as usize)?;
                     if focused || container_active { self.reward_action(obs, SoloCommand::PickPotion { reward_index: index_arg }, parent,
                         id(Namespace::PotionId, potion.index()), None, index, run.native_can_procure_potion())?; }
-                    if focused { self.simple(obs, Command::Solo(SoloCommand::SkipPotion), parent, true)?; }
+                    if focused && run.native_reward_item_skips_enabled() { self.simple(obs, Command::Solo(SoloCommand::SkipPotion), parent, true)?; }
                 }
                 NativeRewardContent::Relic(relic) => {
                     self.modifier(obs, self.seat_rows[0], parent, id(Namespace::RelicId, relic.index()), ContentId::ABSENT, 1)?;
                     self.offered_relic(obs, relic, parent, self.seat_rows[0])?;
                     if focused || container_active { self.reward_action(obs, SoloCommand::PickRelicReward { reward_index: index_arg }, parent,
                         id(Namespace::RelicId, relic.index()), None, index, true)?; }
-                    if focused && reward.skippable { self.simple(obs, Command::Solo(SoloCommand::SkipRelic), parent, true)?; }
+                    if focused && reward.skippable && run.native_reward_item_skips_enabled() { self.simple(obs, Command::Solo(SoloCommand::SkipRelic), parent, true)?; }
                 }
                 NativeRewardContent::Bundles(bundles) => {
                     if reward.active { for (index, bundle) in bundles.iter().enumerate() {

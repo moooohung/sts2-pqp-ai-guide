@@ -308,7 +308,7 @@ impl EventOptionIdentity {
         Self { id, parameter }
     }
     /// Boundary for existing RunAction and original replay adapters.
-    pub(crate) fn legacy_id(self) -> &'static str {
+    pub fn legacy_id(self) -> &'static str {
         use EventOptionId as O;
         use EventParameter as P;
         if let P::AbandonRunConfirmation(confirm)=self.parameter {
@@ -418,7 +418,7 @@ impl NativeEventOption {
 pub(crate) struct EventOptions {
     event: EventId,
     pub page: EventPageIdentity,
-    items: Vec<NativeEventOption>,
+    pub(crate) items: Vec<NativeEventOption>,
 }
 impl EventOptions {
     pub(crate) fn new(event: EventId) -> Self {

@@ -14697,6 +14697,17 @@
       "links": [],
       "turn_end_in_hand": false
     },
+    "PowerId.AeonglassDominion": {
+      "atoms": [
+        "Command::Call<PowerModel>",
+        "Command::CardPileCmd.AddGeneratedCardToCombat",
+        "Hook::BeforeHandDraw",
+        "Read::PileType.Draw",
+        "Read::PowerType.Debuff"
+      ],
+      "links": [],
+      "turn_end_in_hand": false
+    },
     "PowerId.Afterimage": {
       "atoms": [
         "Command::Call<PowerModel>",
@@ -15953,6 +15964,17 @@
       "links": [],
       "turn_end_in_hand": false
     },
+    "PowerId.Explosive": {
+      "atoms": [
+        "Command::CreatureCmd.Damage",
+        "Hook::AfterDeath",
+        "Read::Creature.IsAlive",
+        "Read::PowerModel.Amount",
+        "Read::PowerType.Buff"
+      ],
+      "links": [],
+      "turn_end_in_hand": false
+    },
     "PowerId.ExplosiveArrows": {
       "atoms": [
         "Command::Call<PowerModel>",
@@ -16750,6 +16772,20 @@
       "links": [],
       "turn_end_in_hand": false
     },
+    "PowerId.InsatiableDominion": {
+      "atoms": [
+        "Command::Call<PowerModel>",
+        "Command::CreatureCmd.Damage",
+        "Hook::AfterApplied",
+        "Hook::AfterSideTurnEndLate",
+        "Hook::AfterSideTurnStart",
+        "Read::CombatSide.Player",
+        "Read::PlayerCombatState.TurnNumber",
+        "Read::PowerType.Debuff"
+      ],
+      "links": [],
+      "turn_end_in_hand": false
+    },
     "PowerId.Intangible": {
       "atoms": [
         "Command::Call<PowerModel>",
@@ -16870,6 +16906,24 @@
         "Scope::OwnerOnly"
       ],
       "links": [],
+      "turn_end_in_hand": false
+    },
+    "PowerId.LagavulinMatriarchDominion": {
+      "atoms": [
+        "Command::Call<PowerModel>",
+        "Command::PowerCmd.Apply",
+        "Command::PowerCmd.Apply<DexterityPower>",
+        "Command::PowerCmd.Apply<StrengthPower>",
+        "Command::PowerCmd.Remove",
+        "Hook::AfterSideTurnEnd",
+        "Read::CombatSide.Player",
+        "Read::PowerModel.Amount",
+        "Read::PowerType.Debuff"
+      ],
+      "links": [
+        "Applies Power:20",
+        "Applies Power:27"
+      ],
       "turn_end_in_hand": false
     },
     "PowerId.Leadership": {
@@ -19296,6 +19350,25 @@
         "Read::PowerType.Buff"
       ],
       "links": [],
+      "turn_end_in_hand": false
+    },
+    "PowerId.YouAreMine": {
+      "atoms": [
+        "Command::PowerCmd.Apply",
+        "Command::PowerCmd.Apply<FrailPower>",
+        "Command::PowerCmd.Apply<VulnerablePower>",
+        "Command::PowerCmd.Apply<WeakPower>",
+        "Command::PowerCmd.Remove",
+        "Hook::AfterPlayerTurnStart",
+        "Read::PlayerCombatState.TurnNumber",
+        "Read::PowerModel.Amount",
+        "Read::PowerType.Debuff"
+      ],
+      "links": [
+        "Applies Power:25",
+        "Applies Power:26",
+        "Applies Power:29"
+      ],
       "turn_end_in_hand": false
     },
     "RelicId.Akabeko": {

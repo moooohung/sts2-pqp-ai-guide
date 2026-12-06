@@ -129,7 +129,8 @@ fn emit_powers(code: &mut String, enums: &Value) {
                 let extra = p["extra_methods"].as_array().map(|v| v.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>()).unwrap_or_default();
                 let death = ["before_death", "after_death", "on_ally_death"].iter().enumerate()
                     .fold(0u8, |m, (i, n)| if extra.contains(n) { m | (1 << i) } else { m });
-                writeln!(code, "    PowerMeta {{ exists: true, power_type: PowerType::{}, stack_type: PowerStackType::{}, instanced: {}, allow_negative: {}, temporary: {}, visible: {}, hooks: {bits:#x}, death: {death} }},",
+                writeln!(code, "    PowerMeta {{ exists: true, model_class: {:?}, power_type: PowerType::{}, stack_type: PowerStackType::{}, instanced: {}, allow_negative: {}, temporary: {}, visible: {}, hooks: {bits:#x}, death: {death} }},",
+                    p["class"].as_str().unwrap(),
                     ident(p["power_type"].as_str().unwrap()), ident(p["stack_type"].as_str().unwrap()),
                     p["instanced"], p["allow_negative"], p["is_temporary"], p["is_visible"]).unwrap();
             }
@@ -142,7 +143,9 @@ fn emit_powers(code: &mut String, enums: &Value) {
 /// ToughEnemies from DeadlyEnemies; A0/A10 retain their existing band indices.
 fn emit_monsters(code: &mut String) {
     rerun_if_changed("data/monsters.json");
+    rerun_if_changed("data/monster_state_order.json");
     let data: Value = serde_json::from_str(&std::fs::read_to_string("data/monsters.json").unwrap()).unwrap();
+    let state_order: Value = serde_json::from_str(&std::fs::read_to_string("data/monster_state_order.json").unwrap()).unwrap();
     let mut factories: Vec<(&String, &Value)> = data["monsters"].as_object().unwrap().iter()
         .filter(|(_, v)| v.get("a0").is_some()).collect();
     factories.sort_by(|a, b| a.0.cmp(b.0));
@@ -150,7 +153,8 @@ fn emit_monsters(code: &mut String) {
         .map(|(i, (f, _))| (f.trim_start_matches("create_").to_uppercase(), i as i64)).collect();
     emit_enum(code, "MonsterKind", &kinds);
     writeln!(code, "pub static MONSTER_DEFS: [[MonsterDef; 3]; {}] = [", factories.len()).unwrap();
-    for (_, entry) in &factories {
+    for (factory, entry) in &factories {
+        let host_order = state_order[factory.trim_start_matches("create_").to_uppercase()].as_array();
         let mut sides = Vec::new();
         for asc in ["a0", "a10", "a8"] {
             let a = &entry[asc];
@@ -181,7 +185,9 @@ fn emit_monsters(code: &mut String) {
                     }
                     other => panic!("state kind {other}"),
                 };
-                defs.push(format!("StateDef {{ id: {sid:?}, kind: {kind} }}"));
+                let host_ord = host_order.and_then(|order| order.iter().position(|id| id.as_str() == Some(sid.as_str())))
+                    .unwrap_or_else(|| names.iter().position(|n| n.as_str() == sid.as_str()).unwrap());
+                defs.push(format!("StateDef {{ id: {sid:?}, host_ord: {host_ord}, kind: {kind} }}"));
             }
             let powers: Vec<String> = a["powers"].as_array().unwrap().iter()
                 .map(|p| format!("(PowerId::{}, {})", ident(p[0].as_str().unwrap()), p[1])).collect();

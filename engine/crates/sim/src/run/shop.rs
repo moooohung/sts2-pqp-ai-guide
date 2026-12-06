@@ -79,7 +79,11 @@ fn ranged(rng: &mut Rng, lo: f64, hi: f64) -> f64 {
     lo + (hi - lo) * rng.next_float(1.0)
 }
 
-fn merchant_price_modifiers(run: &RunCtx, price: i32) -> i32 {
+pub(crate) fn card_removal_base_price(ascension: i32, removals_used: u32) -> i32 {
+    if ascension >= 6 { 100 + 50 * removals_used as i32 } else { 75 + 25 * removals_used as i32 }
+}
+
+pub(crate) fn merchant_price_modifiers(run: &RunCtx, price: i32) -> i32 {
     let mut price = f64::from(price);
     for relic in run.owned_relics(crate::combat::PLAYER).filter(|r| r.enabled) {
         price = match relic.id {
@@ -490,12 +494,7 @@ pub(super) fn generate(
     entry.price = card_price(run, entry.card.as_ref().unwrap().rarity, &mut rng, false, true);
     run.rngs.shops = rng;
 
-    let removal = if run.ascension >= 6 {
-        100 + 50 * removals_used as i32
-    } else {
-        75 + 25 * removals_used as i32
-    };
-    state.removal_cost = merchant_price_modifiers(run, removal);
+    state.removal_cost = merchant_price_modifiers(run, card_removal_base_price(run.ascension, removals_used));
     Ok(())
 }
 

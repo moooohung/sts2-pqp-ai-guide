@@ -13,6 +13,26 @@ mod tests {
     use crate::{rng::Rng, run::{RunManager, RunOptions}};
 
     #[test]
+    fn neows_fury_clamps_optional_discard_to_available_cards_and_finishes_on_pick() {
+        let mut run=RunManager::new(1,RunOptions::default()).run_ctx().clone();
+        run.relics.clear();
+        let mut c=Combat::new(run,1);
+        c.setup_encounter("SLUDGE_SPINNER_WEAK",&mut Rng::new(1));
+        c.start_combat();
+        c.players[0].hand.clear();c.players[0].draw.clear();c.players[0].discard.clear();
+        let discard=c.new_card(0,CardId::DefendIronclad,false).unwrap();
+        c.players[0].discard.push(discard);
+        let fury=c.new_card(0,CardId::NeowsFury,false).unwrap();c.players[0].hand.push(fury);
+        c.players[0].energy=3;
+        assert!(c.play_card(0,0,Some(0)));
+        let choice=c.pending_choice.as_ref().unwrap();
+        assert_eq!((choice.min,choice.max),(0,1));
+        assert!(c.resolve_pending_choice(Some(0)));
+        assert!(c.pending_choice.is_none());
+        assert!(c.players[0].hand.contains(&discard));
+    }
+
+    #[test]
     fn maul_buffs_every_owned_copy_across_piles_beyond_thirty_two() {
         for seats in 1..=4 {for owner in 0..seats {for upgraded in [false,true] {
             let mut run=RunManager::new(1,RunOptions::default()).run_ctx().clone();

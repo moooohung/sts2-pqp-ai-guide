@@ -2,8 +2,15 @@ use super::*;
 use crate::native_batch::NativeBatch;
 use burn::{module::Param,tensor::IndexingUpdateOp};
 
+#[cfg(feature="gpu")]
+#[path="native_relation_kernel.rs"]
+mod kernel;
+#[cfg(feature="gpu")]
+pub(super) use kernel::{Bag,bag_sum,slot_sum};
 /// Whether `device` runs the CubeCL kernels of this module.
 pub(super) fn cube(device:&Device)->bool {
+    #[cfg(feature="gpu")]
+    if matches!(device.clone().inner().as_dispatch(),burn::backend::DispatchDevice::Cube(_)) {return true;}
     let _=device;
     false
 }
@@ -27,6 +34,8 @@ impl Edges {
 /// by `gates[relation]` (list 1 reads type and gate rows offset by `RELATION_TYPES`);
 /// `residual` adds `state`. `state` includes a zero absent-handle row at index zero.
 pub(super) fn aggregate(p:&NativeBatch,state:Tensor<3>,types:Tensor<2>,gates:Tensor<1>,lists:&[Edges],residual:bool)->Tensor<3> {
+    #[cfg(feature="gpu")]
+    if cube(&state.device()) {return kernel::aggregate(p,state,types,gates,lists,residual);}
     aggregate_reference(p,state,types,gates,lists,residual)
 }
 fn aggregate_reference(p:&NativeBatch,state:Tensor<3>,types:Tensor<2>,gates:Tensor<1>,lists:&[Edges],residual:bool)->Tensor<3> {
@@ -65,6 +74,10 @@ impl ChildAggregation {
     /// `state` includes a zero absent-handle row at index zero.
     pub(super) fn forward(&self,p:&NativeBatch,state:Tensor<3>)->Tensor<3> {
         aggregate(p,state,self.types.weight.val(),self.ones(),&[Edges::main(p)],false)
+    }
+    #[cfg(all(test,feature="gpu"))]
+    fn forward_reference(&self,p:&NativeBatch,state:Tensor<3>)->Tensor<3> {
+        aggregate_reference(p,state,self.types.weight.val(),self.ones(),&[Edges::main(p)],false)
     }
 }
 
@@ -271,6 +284,97 @@ mod tests {
     fn typed_messages_aggregate_into_their_owner_and_preserve_reverse_direction() {
         let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
         analytic_messages(Device::flex().autodiff());
+    }
+    #[cfg(feature="gpu")]
+    #[test]
+    #[ignore="requires an explicitly authorized CUDA run"]
+    fn fused_relations_match_analytic_gradients_and_ragged_reference() {
+        let _guard=crate::RNG_TEST_LOCK.lock().unwrap();
+        analytic_messages(Device::cuda(0).autodiff());
+        for h in [8,128,256] {
+            let device=Device::cuda(0).autodiff();
+            let mut a=super::super::tests::public_observation(0.);
+            a.rows.extend([a.rows[1].clone(),a.rows[1].clone(),a.rows[1].clone()]);
+            a.relations=vec![[2,1,1],[3,1,2],[4,1,3],[5,2,4],[2,3,5],[4,5,6],[5,3,7]];
+            a.links=vec![[2,4,1],[5,1,3],[3,5,4],[4,4,2]];
+            let mut b=a.clone();b.relations=vec![[3,2,3]];b.links=vec![[2,3,4]];
+            let mut c=a.clone();c.relations.clear();c.links.clear();
+            let host=crate::native_batch::NativeHostBatch::pack(&[&a,&b,&c]);
+            let batch=host.upload(&device);
+            let order=Tensor::<1,Int>::from_data(TensorData::new(vec![2,0,1],[3]),&device);
+            let batch=batch.select(order);
+            for p in [batch.clone(),batch.slice(1,3)] {
+                let block=ChildAggregation::init(h,&device);
+                let count=p.b*(p.r+1)*h;
+                let values=(0..count).map(|i|if i/ h%(p.r+1)==0 {0.}else{((i%113) as f32-56.)/19.}).collect::<Vec<_>>();
+                let input=Tensor::from_data(TensorData::new(values,[p.b,p.r+1,h]),&device).require_grad();
+                let upstream=Tensor::from_data(TensorData::new((0..count).map(|i|((i%17) as f32-8.)/9.).collect::<Vec<_>>(),
+                    [p.b,p.r+1,h]),&device);
+                let fused=block.forward(&p,input.clone());
+                // Cube's generic GELU backward uses a tanh approximation despite
+                // its erf forward. Flex is the analytic-erf derivative oracle.
+                let cpu=Device::flex().autodiff();
+                let mut reference_block=ChildAggregation::init(h,&cpu);
+                reference_block.types.weight=reference_block.types.weight.map(|_|Tensor::from_data(
+                    block.types.weight.val().into_data(),&cpu).require_grad());
+                let mut cpu_batch=p.clone();
+                cpu_batch.ints=cpu_batch.ints.to_device(&cpu);
+                cpu_batch.floats=cpu_batch.floats.to_device(&cpu);
+                cpu_batch.bits=cpu_batch.bits.to_device(&cpu);
+                let cpu_input=Tensor::from_data(input.clone().into_data(),&cpu).require_grad();
+                let reference=reference_block.forward_reference(&cpu_batch,cpu_input.clone());
+                let compare=|name:&str,a:Vec<f32>,b:Vec<f32>| {
+                    let error=a.iter().zip(&b).map(|(a,b)|(a-b).abs()).fold(0.,f32::max);
+                    eprintln!("fused_relation {name} hidden={h} batch={} max_abs={error:e}",p.b);
+                    assert!(error<2e-4,"{name}: {error}");
+                };
+                compare("values",fused.clone().into_data().try_to_vec().unwrap(),reference.clone().into_data().try_to_vec().unwrap());
+                let actual=(fused*upstream.clone()).sum().backward();
+                let expected=(reference*upstream.clone().to_device(&cpu)).sum().backward();
+                compare("state_grad",input.grad(&actual).unwrap().into_data().try_to_vec().unwrap(),
+                    cpu_input.grad(&expected).unwrap().into_data().try_to_vec().unwrap());
+                compare("type_grad",block.types.weight.grad(&actual).unwrap().into_data().try_to_vec().unwrap(),
+                    reference_block.types.weight.grad(&expected).unwrap().into_data().try_to_vec().unwrap());
+                // Fused v7 round: main + gated link messages + residual in one kernel; the
+                // second round's γ multiplies every gate. Gates and γ get their gradients from
+                // the same parameter pass as the types.
+                let gates=(0..2*Relation::COUNT+1).map(|i|(i%5) as f32/4.-0.3).collect::<Vec<_>>();
+                let gated=|block:LinkAggregation,device:&Device| {
+                    let mut block=block;
+                    block.gates=block.gates.map(|_|Tensor::from_data(TensorData::new(gates.clone(),[gates.len()]),device).require_grad());
+                    block
+                };
+                let links=gated(LinkAggregation::init(h,1.,&device),&device);
+                let mut reference_links=gated(LinkAggregation::init(h,1.,&cpu),&cpu);
+                reference_links.types.weight=reference_links.types.weight.map(|_|Tensor::from_data(
+                    links.types.weight.val().into_data(),&cpu).require_grad());
+                for scale in [None,Some(0.37f32)] {
+                    let tensor=|s:f32,device:&Device|Tensor::<1>::from_data(TensorData::new(vec![s],[1]),device).require_grad();
+                    let (gpu_scale,cpu_scale)=(scale.map(|s|tensor(s,&device)),scale.map(|s|tensor(s,&cpu)));
+                    let input=Tensor::from_data(input.clone().into_data(),&device).require_grad();
+                    let cpu_input=Tensor::from_data(input.clone().into_data(),&cpu).require_grad();
+                    let fused=round(&p,input.clone(),&block,&links,gpu_scale.clone());
+                    let reference=round(&cpu_batch,cpu_input.clone(),&reference_block,&reference_links,cpu_scale.clone());
+                    compare("round_values",fused.clone().into_data().try_to_vec().unwrap(),reference.clone().into_data().try_to_vec().unwrap());
+                    let actual=(fused*upstream.clone()).sum().backward();
+                    let expected=(reference*upstream.clone().to_device(&cpu)).sum().backward();
+                    compare("round_state_grad",input.grad(&actual).unwrap().into_data().try_to_vec().unwrap(),
+                        cpu_input.grad(&expected).unwrap().into_data().try_to_vec().unwrap());
+                    compare("round_type_grad",block.types.weight.grad(&actual).unwrap().into_data().try_to_vec().unwrap(),
+                        reference_block.types.weight.grad(&expected).unwrap().into_data().try_to_vec().unwrap());
+                    compare("round_link_type_grad",links.types.weight.grad(&actual).unwrap().into_data().try_to_vec().unwrap(),
+                        reference_links.types.weight.grad(&expected).unwrap().into_data().try_to_vec().unwrap());
+                    compare("round_gate_grad",links.gates.grad(&actual).unwrap().into_data().try_to_vec().unwrap(),
+                        reference_links.gates.grad(&expected).unwrap().into_data().try_to_vec().unwrap());
+                    if let (Some(gpu_scale),Some(cpu_scale))=(gpu_scale,cpu_scale) {
+                        let actual=f64::from(gpu_scale.grad(&actual).unwrap().into_data().try_to_vec::<f32>().unwrap()[0]);
+                        let expected=f64::from(cpu_scale.grad(&expected).unwrap().into_data().try_to_vec::<f32>().unwrap()[0]);
+                        eprintln!("fused_relation scale_grad hidden={h} batch={} actual={actual} expected={expected}",p.b);
+                        assert!((actual-expected).abs()<=1e-4*expected.abs().max(1.),"scale_grad {actual} vs {expected}");
+                    }
+                }
+            }
+        }
     }
     fn analytic_messages(device:Device) {
         let mut d=super::super::tests::public_observation(0.);

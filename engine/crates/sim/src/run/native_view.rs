@@ -115,6 +115,14 @@ pub struct NativeRestOffer {
     pub kind: super::super::rest::RestOptionKind,
     pub enabled: bool,
 }
+/// The current act as the map screen shows it: its model, boss encounters and the Ancient of its first node.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeAct {
+    pub name: &'static str,
+    pub boss: crate::identity::EncounterId,
+    pub second_boss: Option<crate::identity::EncounterId>,
+    pub ancient: Option<crate::identity::EventId>,
+}
 #[derive(Clone, Copy, Debug)]
 pub struct NativeBoss {
     pub id: crate::identity::PublicBossId,
@@ -169,6 +177,15 @@ impl RunManager {
             active: self.reward.active == Some(backing_index), consumed: item.consumed,
             skippable: item.skippable, skip_completes: item.skip_completes })
     }
+    /// The host's `CardReward.CanReroll`, including preset-card rewards that cannot execute a reroll.
+    pub fn native_card_reward_rerollable_pool(&self, backing_index: usize) -> bool {
+        self.reward.items.get(backing_index).is_some_and(|item| match &item.kind {
+            RewardItemKind::Card { reroll, .. } => {
+                !matches!(reroll, Some(CardRewardRerollOptions::EmptyPool))
+            }
+            _ => false,
+        })
+    }
     /// RewardsSet display order; stable among equal kinds. No temporary sorted vector.
     pub fn native_reward_indices(&self) -> impl Iterator<Item = usize> + '_ {
         [1, 2, 3, 4, 5, 7].into_iter().flat_map(move |rank| self.reward.items.iter().enumerate()
@@ -186,11 +203,24 @@ impl RunManager {
     }
     pub fn native_awaiting_next_act(&self) -> bool { self.awaiting_next_act }
     pub fn native_can_procure_potion(&self) -> bool { self.can_procure_potion() }
+    pub fn native_can_use_or_remove_potions(&self) -> bool {
+        self.run_ctx().hp > 0 && !self.out_of_combat_potions_locked()
+    }
     pub fn native_potions_locked(&self) -> bool {
         matches!(self.native_event_id(), Some(crate::identity::EventId::TheFutureOfPotions
             | crate::identity::EventId::PunchOff | crate::identity::EventId::StoneOfAllTime
             | crate::identity::EventId::RanwidTheElder))
     }
+    pub fn native_out_of_combat_potion_actions(&self) -> Vec<RunAction> {
+        let mut actions = Vec::new();
+        self.out_of_combat_potion_actions(&mut actions);
+        actions
+    }
+    pub fn native_event_selection_debug(&self) -> (usize, Vec<crate::identity::EventId>, Vec<crate::identity::EventId>, bool) {
+        (self.acts[self.current_act].event_cursor, self.visited_event_ids.iter().copied().collect(), self.acts[self.current_act].rooms.events.clone(), self.has_event_pet())
+    }
+    pub fn native_reward_is_nested(&self) -> bool { self.replay_reward_is_nested() }
+    pub fn native_reward_item_skips_enabled(&self) -> bool { self.options.legacy_reward_modals }
     pub fn native_treasure_relic(&self) -> Option<RelicId> {
         (self.phase == RunPhase::Treasure).then_some(self.treasure_relic).flatten()
     }
@@ -202,6 +232,10 @@ impl RunManager {
     pub fn native_treasure_picking_finished(&self) -> bool {
         self.phase == RunPhase::Treasure && !self.options.legacy_reward_modals && self.treasure_opened
             && self.treasure_relic.is_none()
+    }
+    pub fn native_act(&self) -> NativeAct {
+        let act = &self.acts[self.current_act];
+        NativeAct { name: act.def.name, boss: act.rooms.boss, second_boss: act.rooms.second_boss, ancient: act.rooms.ancient }
     }
     pub fn native_public_boss(&self) -> Option<crate::identity::PublicBossId> {
         self.visible_map().map(|_| self.acts[self.current_act].rooms.public_boss)
@@ -294,6 +328,7 @@ impl RunManager {
     pub fn native_wongo_featured(&self) -> Option<RelicId> {
         self.current_event.as_ref()?.public_wongo_featured()
     }
+    pub fn native_shop_character_card_count(&self) -> usize { self.shop.cards.len() }
     pub fn native_shop_offers(&self) -> impl Iterator<Item = NativeShopOffer<'_>> {
         let gold = self.run_ctx().gold;
         let can_buy_potion=self.can_buy_shop_potion();
