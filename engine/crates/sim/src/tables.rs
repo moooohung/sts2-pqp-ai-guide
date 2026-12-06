@@ -72,6 +72,8 @@ pub struct RelicInfo {
 #[derive(Clone, Copy, Debug)]
 pub struct PowerMeta {
     pub exists: bool,
+    /// Host power model class, whose `ModelId.Entry` is the canonical vocabulary name.
+    pub model_class: &'static str,
     pub power_type: PowerType,
     pub stack_type: PowerStackType,
     pub instanced: bool,
@@ -85,7 +87,7 @@ pub struct PowerMeta {
 
 impl PowerMeta {
     pub const MISSING: PowerMeta = PowerMeta {
-        exists: false, power_type: PowerType::Buff, stack_type: PowerStackType::Counter, instanced: false,
+        exists: false, model_class: "", power_type: PowerType::Buff, stack_type: PowerStackType::Counter, instanced: false,
         allow_negative: false, temporary: false, visible: true, hooks: 0, death: 0,
     };
     #[inline]
@@ -122,6 +124,8 @@ pub enum StateKind {
 #[derive(Clone, Copy, Debug)]
 pub struct StateDef {
     pub id: &'static str,
+    /// Zero-based position in the host machine's `States` dictionary.
+    pub host_ord: i32,
     pub kind: StateKind,
 }
 

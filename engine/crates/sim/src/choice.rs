@@ -88,6 +88,10 @@ impl PendingChoice {
     pub fn is_multi(&self) -> bool {
         !self.single && (self.max != 1 || self.min != 1)
     }
+
+    pub(crate) fn auto_completes_at_max(&self) -> bool {
+        self.allow_skip || matches!(self.resolver.src, ChoiceSrc::Card(crate::tables::CardId::Dredge))
+    }
 }
 
 #[cfg(test)]
@@ -644,7 +648,8 @@ impl Combat {
             self.resolve_choice_effect(resolver, &[]);
             return;
         }
-        let max = max.unwrap_or(min);
+        let max = max.unwrap_or(min).min(cards.len() as u16);
+        let min = min.min(max);
         let choice = PendingChoice { player, resolver, source, allow_skip, min, max, single: false };
         if self.defer_setup_choice(cards, choice.clone()) { return; }
         if !allow_skip && min == max && cards.len() <= min as usize {
@@ -709,7 +714,7 @@ impl Combat {
         if choice.single {
             self.request_card_choice_for_player(choice.player, &cards, choice.source, choice.resolver, choice.allow_skip);
         } else {
-            let max = if choice.allow_skip { choice.max.max(cards.len() as u16) } else { choice.max };
+            let max = choice.max;
             self.request_multi_card_choice_for_player(choice.player, &cards, choice.source,
                 choice.resolver, choice.min, Some(max), choice.allow_skip);
         }
@@ -788,9 +793,9 @@ impl Combat {
                     } else {
                         self.choice_selected.push(i as u16);
                     }
-                    // Dredge uses fixed-count CardSelectorPrefs, so the combat
-                    // pile screen completes at MaxSelect without confirmation.
-                    if matches!(choice.resolver.src, ChoiceSrc::Card(crate::tables::CardId::Dredge))
+                    // Optional combat-pile prompts use the default non-manual
+                    // selector and finish at their effective maximum.
+                    if choice.auto_completes_at_max()
                         && self.choice_selected.len() as u16 == choice.max
                     {
                         selected = self.selected_cards();

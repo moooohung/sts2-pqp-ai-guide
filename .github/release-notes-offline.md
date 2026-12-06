@@ -4,15 +4,10 @@
 
 ## What's New in This Release (*Slay the Spire 2* v0.114.0)
 
-- ***Slay the Spire 2* v0.114.0 support & AI features re-enabled:** In-game AI recommendations and multiplayer AI teammates are back on for v0.114.0, powered by an AI model trained on v0.114.0 bundled inside `PqpAiGuideOffline/policy/` and verified by SHA-256.
-- **Runs on any game build:** Unlike v0.2.0 (which only ran on the v0.113.0 `public-beta` build), this release runs on any game build. A startup self-check automatically disables only the features whose underlying game functions are unavailable on the current build while keeping supported features active.
-- **Improved AI teammate stability (per source commit history):**
-  - Every AI decision includes a final default and a last-resort fallback so an AI seat cannot stall a multiplayer run.
-  - When forced to act, the AI selects the least harmful legal option.
-  - The AI does not escalate actions while a human player still owes input to the game.
-  - The Add AI tooltip explains why an AI seat cannot be added (16 languages), and new status messages were added for stuck AI teammates (16 languages).
-  - Saved runs containing AI teammates are prevented from loading while AI teammates are disabled.
-- **Settings behavior update (per source commit history):** **Play by Original Rules** now follows its toggle in Settings, and localized notices for unverified game builds were added in 16 languages in the shared source.
+- Added support for Dread mode in game version 0.114.0: both AI recommendation percentages and multiplayer AI teammates (pqp AI) now work in Dread runs.
+- The bundled AI model (checkpoint 42100) has not yet been trained on Dread runs, so recommendations in Dread may be weaker than in Standard mode; a Dread-trained model will be distributed separately later.
+- Dread runs are neither recorded nor uploaded (regardless of Save Replays settings), are not saved as replays, and are not used for AI training. Standard mode behavior, recording, and replays remain unchanged.
+- The mod now loads on any game build (verified build: 0.114.0). On unverified builds, it checks features at startup, disables only unsupported parts, shows a once-per-build "Build not yet verified" notice on the main menu, still computes screen-based AI recommendations, and marks recordings as "Unverified" (excluded from AI training until verified).
 
 ## What It Does
 
@@ -56,15 +51,10 @@
 
 ## 이번 릴리스 변경사항 (*Slay the Spire 2* v0.114.0)
 
-- ***Slay the Spire 2* v0.114.0 지원 및 AI 기능 재개:** v0.114.0 버전에 맞춰 인게임 AI 추천과 멀티플레이 AI 동료 기능이 다시 활성화되었습니다. `PqpAiGuideOffline/policy/` 경로에 v0.114.0으로 학습된 AI 모델이 내장되어 있으며 SHA-256 해시로 검증됩니다.
-- **모든 게임 빌드에서 실행:** v0.113.0 공개 베타(`public-beta`) 빌드에서만 작동하던 v0.2.0과 달리, 이제 모든 게임 빌드에서 실행됩니다. 시작 시 자체 점검을 거쳐 현재 빌드에서 지원하지 않는 기능만 자동으로 비활성화하고, 나머지 기능은 정상적으로 유지합니다.
-- **AI 동료 안정성 개선 (소스 커밋 기록 기준):**
-  - 모든 AI 의사결정에 최종 기본값과 최후 수단 처리가 적용되어 AI 자리가 멀티플레이 진행을 멈추게 하지 않도록 개선되었습니다.
-  - 선택이 강제되는 상황에서는 허용된 선택지 중 가장 피해가 적은 행동을 고릅니다.
-  - 사람 플레이어의 입력이 남아 있는 동안에는 AI가 먼저 행동을 넘기지 않습니다.
-  - AI 자리를 추가할 수 없는 이유를 알려주는 'AI 추가' 툴팁과 응답이 멈춘 AI 동료 안내 문구가 16개 언어로 추가되었습니다.
-  - AI 동료 기능이 꺼진 상태에서는 AI 동료가 포함된 저장된 런을 불러올 수 없도록 제한됩니다.
-- **설정 동작 개선 (소스 커밋 기록 기준):** **‘원본 규칙으로 플레이’** 기능이 이제 설정 토글 상태를 따르며, 공용 소스 기준 미검증 빌드 안내 문구가 16개 언어로 추가되었습니다.
+- 게임 0.114.0의 Dread(드레드) 모드를 지원합니다. Dread 런에서도 AI 추천 확률 표시와 멀티플레이 AI 동료(pqp AI)가 작동합니다.
+- 동봉된 AI 모델(체크포인트 42100)은 아직 Dread 런으로 학습하지 않아 Dread에서는 일반 모드보다 추천이 약할 수 있으며, Dread 학습 모델은 추후 별도 배포합니다.
+- Dread 런은 기록·업로드하지 않으며(리플레이 저장 설정 무관), 리플레이로 남거나 AI 학습에 쓰이지 않습니다. 일반 모드의 동작·기록·리플레이는 기존과 동일합니다.
+- 모드는 모든 게임 빌드에서 켜집니다(확인된 빌드: 0.114.0). 미확인 빌드에서는 시작 시 점검해 필요한 기능이 없는 부분만 끄고 메인 메뉴에 '아직 확인되지 않은 빌드' 안내를 빌드당 1회 표시하며, 화면 기반 AI 추천은 정상 작동하되 기록은 '미검증'으로 표시되어 확인 전까지 AI 학습에서 제외됩니다.
 
 ## 주요 기능
 

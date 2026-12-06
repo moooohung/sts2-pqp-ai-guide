@@ -149,7 +149,6 @@ fn option_table_key(id:&str, actions:&[RunAction]) -> String {
     format!("event:{id};options={table:?}")
 }
 
-#[cfg(test)]
 fn table_admitted(key:&str, index:&str) -> bool {
     index.lines().filter_map(|l|l.split_once('\t')).any(|(k,_)|k==key)
 }

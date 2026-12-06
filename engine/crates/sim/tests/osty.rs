@@ -18,6 +18,7 @@ fn combat() -> Combat {
             treasure_room: rng.clone(), rewards: rng.clone(), shops: rng.clone(),
             transformations: rng.clone(), non_combat_generation: rng,
         },
+        game_mode: sts2_sim::dread::GameMode::Standard, dominion: None,
         ascension: 0, act_index: 0, total_floor: 1, coord: None,
         room_type: RoomType::Monster, gold: 0, extra_gold_reward: 0,
         max_hp: 50, hp: 50, max_energy: 3,

@@ -166,7 +166,52 @@ pub(crate) struct SphereState {
     revealed: Vec<usize>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct NativeCrystalCell {
+    pub x: i32,
+    pub y: i32,
+    pub hidden: bool,
+    pub item_type: Option<&'static str>,
+    pub item_good: Option<bool>,
+    pub item_index: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NativeCrystalView {
+    pub divinations: i32,
+    pub big_tool: bool,
+    pub cells: Vec<NativeCrystalCell>,
+}
+
 impl SphereState {
+    pub fn public_view(&self) -> NativeCrystalView {
+        let mut exposed = Vec::new();
+        let mut cells = Vec::with_capacity(121);
+        for x in 0..11 {
+            for y in 0..11 {
+                let raw = self.cells[Self::cell(x, y)];
+                let hidden = self.hidden[Self::cell(x, y)];
+                let mut view = NativeCrystalCell { x: x as i32, y: y as i32, hidden, item_type: None, item_good: None, item_index: None };
+                if !hidden && raw >= 0 {
+                    let index = raw as usize;
+                    if !exposed.contains(&index) { exposed.push(index); }
+                    view.item_index = exposed.iter().position(|&i| i == index);
+                    let item = &self.items[index];
+                    view.item_type = Some(match item.kind {
+                        SphereItemKind::Relic => "Relic",
+                        SphereItemKind::Potion(_) => "Potion",
+                        SphereItemKind::Card(_) => "CardReward",
+                        SphereItemKind::Curse => "Curse",
+                        SphereItemKind::Gold(_) => "Gold",
+                    });
+                    view.item_good = Some(!matches!(item.kind, SphereItemKind::Curse));
+                }
+                cells.push(view);
+            }
+        }
+        NativeCrystalView { divinations: self.picks_remaining, big_tool: true, cells }
+    }
+
     #[inline]
     fn cell(x: usize, y: usize) -> usize {
         x * 11 + y

@@ -274,8 +274,10 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
                 discard_status(c, CardId::Wound, 3);
             }
         }
+        // Vantom.cs:67-77 PrepareStrength.
         (MonsterKind::Vantom, "PREPARE_MOVE") => {
-            c.apply_power_to(e, PowerId::Strength, 2, Some(e));
+            let amount = 2 + if c.run.game_mode == crate::dread::GameMode::Dread { 1 } else { 0 };
+            c.apply_power_to(e, PowerId::Strength, amount, Some(e));
         }
 
         (MonsterKind::CeremonialBeast, "STAMP_MOVE") => {
@@ -290,10 +292,16 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
             c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 20, 18), 1);
             // CeremonialBeast.cs:224: Strength only while it still has Plow.
             if !c.is_over && c.has_power(e, PowerId::Plow) {
-                c.apply_power_to(e, PowerId::Strength, 2, Some(e));
+                let amount = 2 + if c.run.game_mode == crate::dread::GameMode::Dread { 1 } else { 0 };
+                c.apply_power_to(e, PowerId::Strength, amount, Some(e));
             }
         }
-        (MonsterKind::CeremonialBeast, "STUN_MOVE") => {}
+        // CeremonialBeast.cs:224-245 Stamp strength / Stun ritual.
+        (MonsterKind::CeremonialBeast, "STUN_MOVE") => {
+            if c.run.game_mode == crate::dread::GameMode::Dread {
+                c.apply_power_to(e, PowerId::Ritual, crate::dread::DREAD_CEREMONIAL_RITUAL, Some(e));
+            }
+        }
         (MonsterKind::CeremonialBeast, "BEAST_CRY_MOVE") => c.monster_power_to_players(e, PowerId::Ringing, 1),
         (MonsterKind::CeremonialBeast, "STOMP_MOVE") => {
             c.monster_attack_players(e, asc_value(asc, DEADLY_ASC, 17, 15), 1)
@@ -473,10 +481,18 @@ pub(crate) fn setup_encounter(c: &mut Combat, encounter_id: crate::identity::Enc
         E::CeremonialBeastBoss => {
             add(c, MonsterKind::CeremonialBeast, 0);
         }
+        // TheKinBoss.cs:65-119 adds a third follower and slot in Dread.
         E::TheKinBoss => {
-            c.configure_encounter_slots(&["slot1", "slot2", "leaderSlot"]);
-            add(c, MonsterKind::KinFollower, KIN_FOLLOWER_DANCE);
-            add(c, MonsterKind::KinFollower, 0);
+            if c.run.game_mode == crate::dread::GameMode::Dread {
+                c.configure_encounter_slots(&["slot1", "slot2", "slot3", "leaderSlot"]);
+                add(c, MonsterKind::KinFollower, KIN_FOLLOWER_DANCE);
+                add(c, MonsterKind::KinFollower, 0);
+                add(c, MonsterKind::KinFollower, 0);
+            } else {
+                c.configure_encounter_slots(&["slot1", "slot2", "leaderSlot"]);
+                add(c, MonsterKind::KinFollower, KIN_FOLLOWER_DANCE);
+                add(c, MonsterKind::KinFollower, 0);
+            }
             add(c, MonsterKind::KinPriest, 0);
         }
         _ => return false,

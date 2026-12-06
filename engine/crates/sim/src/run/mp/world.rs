@@ -60,14 +60,24 @@ impl MpWorld {
     }
     /// Original seed string, not the Gym reset-seed adapter.
     pub fn new(seed: &str, roster: &mut MpRoster, ascension: i32) -> Result<Self, &'static str> {
-        Self::initialize(seed, super::rng::decoded_run_seed(seed), roster, ascension)
+        Self::new_with_mode(seed, roster, ascension, false)
+    }
+
+    pub fn new_with_mode(seed: &str, roster: &mut MpRoster, ascension: i32, dread: bool) -> Result<Self, &'static str> {
+        Self::initialize(seed, super::rng::decoded_run_seed(seed), roster, ascension, dread)
     }
 
     pub fn from_numeric_seed(seed: u64, roster: &mut MpRoster, ascension: i32) -> Result<Self, &'static str> {
-        Self::initialize(&seed.to_string(), seed, roster, ascension)
+        Self::from_numeric_seed_with_mode(seed, roster, ascension, false)
     }
 
-    fn initialize(seed: &str, hash: u64, roster: &mut MpRoster, ascension: i32) -> Result<Self, &'static str> {
+    pub fn from_numeric_seed_with_mode(seed: u64, roster: &mut MpRoster, ascension: i32, dread: bool) -> Result<Self, &'static str> {
+        Self::initialize(&seed.to_string(), seed, roster, ascension, dread)
+    }
+
+    fn initialize(seed: &str, hash: u64, roster: &mut MpRoster, ascension: i32, dread: bool) -> Result<Self, &'static str> {
+        // NCustomRunScreen.cs:483,505 starts Dread at ascension 10.
+        let ascension = if dread { 10 } else { ascension };
         let personal = &roster.players()[0].rngs;
         let rngs = RunRngs {
             seed: hash, up_front: Rng::named(hash, "up_front"), shuffle: Rng::named(hash, "shuffle"),
@@ -85,7 +95,10 @@ impl MpWorld {
         let p = &roster.players()[0];
         let mut run = RunCtx {
             choice_scheduling: ChoiceScheduling::Live, all_cards_unlocked: Some(true), rngs,
-            ascension, act_index: 0, total_floor: 1, coord: None, room_type: RoomType::Event,
+            ascension,
+            game_mode: if dread { crate::dread::GameMode::Dread } else { crate::dread::GameMode::Standard },
+            dominion: None,
+            act_index: 0, total_floor: 1, coord: None, room_type: RoomType::Event,
             gold: p.gold, extra_gold_reward: 0,
             max_hp: p.max_hp, hp: p.hp, max_energy: p.max_energy,
             max_potion_slots: p.max_potion_slots as i32, base_orb_slots: p.base_orb_slots as i32,
@@ -141,6 +154,10 @@ impl MpWorld {
         for i in 0..roster.players().len() {
             let p = roster.player_mut(i).unwrap();
             p.hp = if ascension >= 2 { (p.max_hp as f64 * 0.8) as i32 } else { p.max_hp };
+        }
+        if dread {
+            let boss = generated[0].second_boss.unwrap_or(generated[0].boss);
+            run.dominion = crate::dread::Dominion::for_encounter(boss);
         }
         let encounters = generated[0].clone();
         Ok(Self { run, initial_run, string_seed: seed.to_owned(), act_floor: start.row + 1,

@@ -467,9 +467,6 @@ public static partial class LiveObservation
     static Snapshot Project(RunState run, int seat, IReadOnlyList<AiAdvisor.LiveOption> options, bool fingerprintOnly)
     {
         FrameCaptureBudget.Check();
-        // The simulator has no Dread mode (no dominions or their powers), so the policy never saw a Dread run.
-        if (run.GameMode == GameMode.Dread)
-            throw new AdviceUnavailableException(AdviceReason.UnsupportedScreen, "LIVE_DREAD_RUN_UNSUPPORTED");
         poolColors.Clear();
         relicPools = null;
         var snapshot = new Snapshot(seat) { FingerprintOnly = fingerprintOnly };

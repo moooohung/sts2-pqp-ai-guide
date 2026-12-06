@@ -1483,6 +1483,8 @@ pub(super) fn combat() -> Combat {
     let run = RunCtx {
         choice_scheduling: crate::combat::ChoiceScheduling::Sequential,
         all_cards_unlocked: None,
+        game_mode: crate::dread::GameMode::Standard,
+        dominion: None,
         rngs: RunRngs {
             seed: 1, up_front: rng.clone(), shuffle: rng.clone(),
             unknown_map_point: rng.clone(), combat_card_generation: rng.clone(),

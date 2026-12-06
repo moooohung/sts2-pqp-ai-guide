@@ -14,6 +14,7 @@ pub mod content;
 pub mod creature;
 pub mod damage;
 pub mod determinize;
+pub mod dread;
 pub mod digest;
 // relic fire: core/hooks.py:781
 pub mod extra_turn;
@@ -26,6 +27,7 @@ pub mod game_builds;
 pub mod monster;
 pub mod multiplayer;
 pub mod obs;
+pub mod observation;
 pub mod orbs;
 // relic fire: relics/shop_event.py:2683
 pub mod paels_tooth;

@@ -18,6 +18,11 @@
     {"registry": "CardId", "name": "TwinShot"},
     {"registry": "Command", "name": "CardCmd.RemoveAllUpgrades"},
     {"registry": "Hook", "name": "AfterPlayerTurnStartEarly"},
-    {"registry": "Hook", "name": "BeforeAnimPlayedInCompendium"}
+    {"registry": "Hook", "name": "BeforeAnimPlayedInCompendium"},
+    {"registry": "PowerId", "name": "AeonglassDominion"},
+    {"registry": "PowerId", "name": "InsatiableDominion"},
+    {"registry": "PowerId", "name": "LagavulinMatriarchDominion"},
+    {"registry": "PowerId", "name": "YouAreMine"},
+    {"registry": "PowerId", "name": "Explosive"}
   ]
 }

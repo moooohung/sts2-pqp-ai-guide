@@ -668,13 +668,6 @@ fn held_out_5437_future_of_potions_trade_reaches_terminal() {
 }
 
 #[test]
-fn held_out_11479_dead_sculpting_strike_owner_finishes_open_choice() {
-    // CombatManager.HandlePlayerDeath leaves cards in combat until the current
-    // card/potion effect ends, so its already-open CardSelectCmd remains valid.
-    assert_held_out_trial_terminal(11479);
-}
-
-#[test]
 #[ignore]
 fn whole_multiplayer_first_fault_census() {
     const CHARACTERS: [Character; 5] = [

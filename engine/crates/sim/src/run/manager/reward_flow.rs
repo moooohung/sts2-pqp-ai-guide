@@ -11,14 +11,7 @@ impl RunManager {
             return;
         }
 
-        let active_card = self.reward.active.is_some_and(|index| {
-            matches!(
-                self.reward.items.get(index).map(|item| &item.kind),
-                Some(RewardItemKind::Card { closed: false, .. })
-                    | Some(RewardItemKind::CardBundles { .. })
-            )
-        });
-        if !active_card {
+        if !self.replay_reward_is_nested() {
             self.reward_container_actions(out);
         }
 
@@ -63,9 +56,11 @@ impl RunManager {
                 }
             }
             RewardItemKind::Potion(id) => {
-                let mut skip = RunAction::new(RunActionKind::SkipPotion);
-                skip.potion_id = Some(*id);
-                out.push(skip);
+                if self.options.legacy_reward_modals {
+                    let mut skip = RunAction::new(RunActionKind::SkipPotion);
+                    skip.potion_id = Some(*id);
+                    out.push(skip);
+                }
                 if self.can_procure_potion() {
                     let mut pick = RunAction::new(RunActionKind::PickPotion);
                     pick.potion_id = Some(*id);
@@ -73,7 +68,7 @@ impl RunManager {
                 }
             }
             RewardItemKind::Relic(id) => {
-                if item.skippable {
+                if self.options.legacy_reward_modals && item.skippable {
                     let mut skip = RunAction::new(RunActionKind::SkipRelic);
                     skip.relic_id = Some(*id);
                     out.push(skip);

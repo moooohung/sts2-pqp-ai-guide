@@ -21,6 +21,8 @@ impl Definition {
 #[derive(Debug)]
 pub struct CardPreviewVar {
     pub name: &'static str,
+    /// DynamicVar.BaseValue.
+    pub base: i32,
     pub value: i32,
     pub enchanted: i32,
     pub damage: bool,
@@ -28,6 +30,20 @@ pub struct CardPreviewVar {
 }
 
 impl crate::card::Card {
+    /// Numeric variables printed by an attached enchantment's own description.
+    pub fn native_enchantment_preview(&self) -> Vec<CardPreviewVar> {
+        self.enchantments.iter().filter_map(|&(id, amount)| {
+            let (name, value) = match id {
+                EnchantmentId::Adroit => ("Block", amount),
+                EnchantmentId::Inky => ("WeakPower", 1),
+                EnchantmentId::TezcatarasEmber => ("Damage", 3),
+                _ => return None,
+            };
+            Some(CardPreviewVar { name, base: value, value, enchanted: value,
+                damage: name == "Damage", block: name == "Block" })
+        }).collect()
+    }
+
     /// DamageVar/BlockVar preview with runGlobalHooks=false, as on the deck,
     /// merchant and upgrade screens. Enchantments still modify displayed values.
     pub fn native_card_preview(&self) -> Result<Vec<CardPreviewVar>, &'static str> {
@@ -43,7 +59,7 @@ impl crate::card::Card {
                     * enchant::damage_multiplicative(self, def.props)
             };
             let value = value.min(999_999_999.0) as i32;
-            Ok(CardPreviewVar { name: def.name, value, enchanted: value, damage: !block && !extra && !power, block })
+            Ok(CardPreviewVar { name: def.name, base, value, enchanted: value, damage: !block && !extra && !power, block })
         }).collect()
     }
 }
@@ -64,13 +80,26 @@ impl Combat {
     /// Reuse display scratch without changing combat or the preview calculation.
     pub fn card_preview_into(&self, k: KRef, target: Option<crate::card::CId>,
         result: &mut Vec<CardPreviewVar>) -> Result<(), &'static str> {
+        self.card_preview_into_with_hooks(k, target, true, result)
+    }
+
+    pub fn card_preview_with_hooks(&self, k: KRef, target: Option<crate::card::CId>, global_hooks: bool)
+        -> Result<Vec<CardPreviewVar>, &'static str> {
+        let mut result = Vec::new();
+        self.card_preview_into_with_hooks(k, target, global_hooks, &mut result)?;
+        Ok(result)
+    }
+
+    /// `CardModel.UpdateDynamicVarPreview`: only Hand, Play and combat upgrade previews run global hooks.
+    pub fn card_preview_into_with_hooks(&self, k: KRef, target: Option<crate::card::CId>, global_hooks: bool,
+        result: &mut Vec<CardPreviewVar>) -> Result<(), &'static str> {
         let card = &self.cards[k as usize];
         result.clear();
         for def in definitions(card.id) {
             if let Kind::Power(power) = def.kind {
                 let base = def.base(card)?;
-                let value = self.preview_power_amount_given(k, power, base)?;
-                result.push(CardPreviewVar { name: def.name, value, enchanted: base, damage: false, block: false });
+                let value = if global_hooks { self.preview_power_amount_given(k, power, base)? } else { base };
+                result.push(CardPreviewVar { name: def.name, base, value, enchanted: base, damage: false, block: false });
                 continue;
             }
             let calculated = matches!(def.kind, Kind::CalculatedDamage | Kind::CalculatedOstyDamage | Kind::CalculatedBlock);
@@ -89,7 +118,12 @@ impl Combat {
                     };
                     base + extra * self.card_preview_multiplier(k, target)?
                 } else { base };
-                if block { self.preview_block(amount, card.owner, def.props, Some(k))? }
+                if !global_hooks {
+                    if calculated {
+                        if block { self.enchanted_block(amount, def.props, k) as i32 }
+                        else { self.enchanted_damage(amount, def.props, k) as i32 }
+                    } else { enchanted as i32 }
+                } else if block { self.preview_block(amount, card.owner, def.props, Some(k))? }
                 else {
                     let dealer = if matches!(def.kind, Kind::OstyDamage | Kind::CalculatedOstyDamage) {
                         self.osty(card.owner)
@@ -97,17 +131,15 @@ impl Combat {
                     self.preview_damage(amount, dealer, target, def.props, Some(k))?
                 }
             };
-            result.push(CardPreviewVar { name:def.name, value:value.min(999_999_999),
+            result.push(CardPreviewVar { name:def.name, base, value:value.min(999_999_999),
                 enchanted:enchanted.min(999_999_999.0) as i32,
                 damage: !block && !extra_damage, block });
         }
         if let Some((name, multiplier)) = self.card_preview_effect_multiplier(k, target)? {
             let value = card.var(VarKey::CalcBase).unwrap_or(0)
                 + card.var(VarKey::CalcExtra).unwrap_or(1) * multiplier;
-            // CalculatedHitCountVar.UpdateCardPreview -> HitCountVar.GetPreviewValue:
-            // Hook.ModifyAttackHitCount on an attack from this card (Thumbscrew).
-            let value = if name == "CalculatedHits" { self.attack_hit_count(k, value) } else { value };
-            result.push(CardPreviewVar { name, value, enchanted: value, damage: false, block: false });
+            let value = if global_hooks && name == "CalculatedHits" { self.attack_hit_count(k, value) } else { value };
+            result.push(CardPreviewVar { name, base: value, value, enchanted: value, damage: false, block: false });
         }
         Ok(())
     }

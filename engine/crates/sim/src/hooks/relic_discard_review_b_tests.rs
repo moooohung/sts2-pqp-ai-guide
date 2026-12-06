@@ -28,7 +28,7 @@ fn gambling_chip_normal_choice_fires_discard_history_and_relics_on_every_seat() 
         assert!(c.pending_choice.is_some());
         assert!(c.resolve_pending_choice(Some(0)));
         assert!(c.resolve_pending_choice(Some(1)));
-        assert!(c.resolve_pending_choice(None));
+        assert!(c.pending_choice.is_none(), "optional discard completes at its effective maximum");
         assert_eq!(c.hist.discarded_this_turn, 2);
         assert_eq!(c.cr(owner).block, 6);
         assert_eq!(c.enemies.iter().map(|&e| c.cr(e).hp).sum::<i32>(), c.enemies.len() as i32 * 200 - 6);

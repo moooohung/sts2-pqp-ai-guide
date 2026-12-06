@@ -9,8 +9,9 @@ impl NativePolicy {
         let v1:serde_json::Value=serde_json::from_str(include_str!("native_v1_schema.json"))?;
         let v7_0111=manifest::pre_0113_v7_manifest();
         let v7_01131=manifest::v7_01131_manifest();
+        let v7_0114=manifest::v7_0114_manifest();
         let hash=manifest["schema_hash"].as_str().ok_or("missing source schema hash")?;
-        for compiled in [&current,v7_0111,v7_01131,&v1] {
+        for compiled in [&current,v7_0111,v7_01131,v7_0114,&v1] {
             if manifest["schema_version"].as_u64()==compiled["schema_version"].as_u64()
                 && compiled["schema_hash"].as_str().is_some_and(|known|known.eq_ignore_ascii_case(hash)) {
                 if manifest["schema"]!=compiled["schema"] {

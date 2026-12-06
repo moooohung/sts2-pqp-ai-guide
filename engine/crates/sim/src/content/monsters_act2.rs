@@ -71,7 +71,14 @@ fn status(c: &mut Combat, id: CardId, count: i32, pile: PileKind, pos: PilePos) 
 #[inline]
 fn add(c: &mut Combat, kind: MonsterKind, flags: u32) -> CId {
     let (cr, ai) = c.create_monster(kind, flags);
-    c.add_enemy(cr, ai)
+    let e = c.add_enemy(cr, ai);
+    // Crusher.cs:92-101 and Rocket.cs:67-76 starting Plating.
+    if c.run.game_mode == crate::dread::GameMode::Dread
+        && matches!(kind, MonsterKind::Crusher | MonsterKind::Rocket)
+    {
+        c.apply_power_to(e, PowerId::Plating, crate::dread::DREAD_PLATING, Some(e));
+    }
+    e
 }
 
 fn add_in_slot(c: &mut Combat, kind: MonsterKind, flags: u32, slot: &'static str) -> CId {
@@ -190,7 +197,11 @@ fn raw_remove_primary_power(c: &mut Combat, e: CId, id: PowerId) {
 /// in `Players` order) and its OnChosen applies the curse power to that player; then
 /// CurseOfKnowledgeCounter advances while the combat is live.
 fn knowledge_curse_next(c: &mut Combat, demon: CId, from: usize) {
-    const DISINTEGRATION_DAMAGE: [i32; 3] = [6, 7, 8];
+    let disintegration_damage = if c.run.game_mode == crate::dread::GameMode::Dread {
+        crate::dread::DREAD_DISINTEGRATION_DAMAGE
+    } else {
+        [6, 7, 8]
+    };
     const SECOND: [CardId; 3] = [CardId::MindRot, CardId::SlothStatus, CardId::WasteAway];
     let flags = c.cr(demon).ai.as_ref().expect("monster without AI").flags;
     let counter = (flags & KNOWLEDGE_CURSE_COUNTER_MASK) as usize;
@@ -211,7 +222,7 @@ fn knowledge_curse_next(c: &mut Combat, demon: CId, from: usize) {
         if id == CardId::Disintegration
             && let Some(v) = c.cards[k as usize].vars.iter_mut().find(|(key, _)| *key == VarKey::DisintegrationPower)
         {
-            v.1 = DISINTEGRATION_DAMAGE[counter];
+            v.1 = disintegration_damage[counter];
         }
         options.push(k);
     }
@@ -230,6 +241,7 @@ pub(crate) fn resolve(c: &mut Combat, r: crate::choice::Resolver, selected: &[KR
     let crate::choice::ChoiceSrc::Monster(MonsterKind::KnowledgeDemon) = r.src else {
         return false;
     };
+    if r.arg != 0 { return false; }
     if let Some(&k) = selected.first() {
         super::cards_ironclad_skills::on_chosen(c, k);
     }
@@ -563,7 +575,9 @@ pub(crate) fn move_effect(c: &mut Combat, e: CId, kind: MonsterKind, state: &'st
             // then create that player's three draw-pile and three discard-pile Frantic Escapes.
             let targets = c.living_players();
             for &target in &targets {
-                c.apply_targeted_power(e, PowerId::Sandpit, 4, Some(e), target);
+                // TheInsatiable.cs:69-77 SandpitAmount.
+                let amount = if c.run.game_mode == crate::dread::GameMode::Dread { 3 } else { 4 };
+                c.apply_targeted_power(e, PowerId::Sandpit, amount, Some(e), target);
             }
             for target in targets {
                 for _ in 0..3 {

@@ -202,8 +202,10 @@ impl RunManager {
         self.run_ctx_mut().room_type = room;
         // run: run/run_state.py:1905
         self.map_history.push(MapHistoryEntry {
+            act_index: self.current_act,
             map_point_type: point_type,
             room_type: room,
+            encounter_id: None,
         });
         if point_type == MapPointType::Unknown {
             self.dowsing_before_room_entered()?;
@@ -211,7 +213,9 @@ impl RunManager {
         match room {
             RoomType::Monster | RoomType::Elite | RoomType::Boss => {
                 rest::after_room_entered(self.run_ctx_mut(), room, point_type);
-                self.enter_combat(room)
+                self.enter_combat(room)?;
+                self.map_history.last_mut().expect("entered map point").encounter_id = self.encounter_id;
+                Ok(())
             }
             RoomType::Event => {
                 rest::after_room_entered(self.run_ctx_mut(), room, point_type);
@@ -274,6 +278,13 @@ impl RunManager {
     }
 
     pub(super) fn enter_encounter(&mut self, room: RoomType, encounter: EncounterId) -> Result<(), &'static str> {
+        if room == RoomType::Boss {
+            let act = &self.acts[self.current_act];
+            if Some(encounter) == act.rooms.second_boss || encounter == act.rooms.boss {
+                // DreadRunModel.RemoveDominionIfRoomIsBoss runs before CombatRoom construction.
+                self.run_ctx_mut().dominion = None;
+            }
+        }
         self.encounter_id = Some(encounter);
         let combat_seed = self.manager_rng.next_int(0, INT_MAX) as u64;
         let run_seed = self.run_ctx().rngs.seed;
@@ -289,6 +300,7 @@ impl RunManager {
             .wrapping_add(deterministic_hash64(encounter.name()));
         let mut enc_rng = Rng::new(encounter_seed);
         combat.setup_encounter_id(encounter, &mut enc_rng);
+        crate::dread::apply_dominion(&mut combat, encounter, room);
         combat.start_combat();
         self.combat = Some(combat);
         self.phase = RunPhase::Combat;
@@ -325,6 +337,7 @@ impl RunManager {
             self.phase = RunPhase::RunOver;
             return Ok(());
         }
+        self.win_history.note_win(room, self.run_ctx().total_floor);
         // Combat::end_combat already fires Guilty.AfterCombatEnd on run.deck.
         // Calling it again here would count each victory twice.
         if self.current_event.as_ref().is_some_and(|e| e.id == EventId::BattlewornDummy) {
@@ -378,9 +391,28 @@ impl RunManager {
         self.visited_points.clear();
         self.unknown_odds = UNKNOWN_BASE;
         let current_act = self.current_act as i32;
+        let dominion = if self.run_ctx().game_mode == crate::dread::GameMode::Dread {
+            let act = &self.acts[self.current_act];
+            Some(crate::dread::Dominion::for_encounter(act.rooms.second_boss.unwrap_or(act.rooms.boss)))
+        } else {
+            None
+        };
+        let add_bane = dominion.is_some() && self.current_act > 0;
         let run = self.run_ctx_mut();
         run.act_index = current_act;
         run.coord = None;
+        if dominion.is_some() {
+            run.dominion = dominion.flatten();
+        }
+        if add_bane {
+            // DreadRunModel.AfterActEntered adds one Ascender's Bane per player.
+            let floor = run.total_floor;
+            let id = run.new_card_id();
+            let mut bane = Card::from_factory(CardId::AscendersBane, false, id)
+                .ok_or("ascenders bane factory")?;
+            bane.floor_added_to_deck = Some(floor);
+            self.add_card_instance_to_deck(bane)?;
+        }
         self.phase = RunPhase::MapChoice;
         Ok(())
     }
@@ -393,7 +425,7 @@ impl RunManager {
     pub fn new_debug_late_boss(seed:u64,options:RunOptions,character:mp::Character,act:usize)
         ->Result<Self,&'static str> {
         let mut mgr=Self::new_debug_act(seed,options,character,act)?;
-        mgr.map_history.push(MapHistoryEntry{map_point_type:MapPointType::Boss,room_type:RoomType::Boss});
+        mgr.map_history.push(MapHistoryEntry{act_index:act,map_point_type:MapPointType::Boss,room_type:RoomType::Boss,encounter_id:None});
         mgr.run_ctx_mut().total_floor+=1;
         let encounter=mgr.acts[act].rooms.boss;
         rest::after_room_entered(mgr.run_ctx_mut(),RoomType::Boss,MapPointType::Boss);
@@ -406,10 +438,14 @@ impl RunManager {
     /// remains the first legal destination, not an implicitly visited node.
     pub fn new_debug_act(seed:u64,options:RunOptions,character:mp::Character,act:usize)
         ->Result<Self,&'static str> {
+        let mgr=Self::new_for_character(seed,options,character);
+        mgr.debug_enter_act(act)
+    }
+
+    pub fn debug_enter_act(mut self,act:usize)->Result<Self,&'static str> {
         if !(1..=2).contains(&act) {return Err("debug coverage requires Act 2 or 3");}
-        let mut mgr=Self::new_for_character(seed,options,character);
-        mgr.set_act_internal(act)?;mgr.unported=None;
-        Ok(mgr)
+        self.set_act_internal(act)?;self.unported=None;
+        Ok(self)
     }
 
     /// WinConsoleCmd.cs kills a snapshot of enemies, strips their powers and

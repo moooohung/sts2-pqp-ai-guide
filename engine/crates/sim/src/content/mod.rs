@@ -91,6 +91,16 @@ fn branch_condition(c: &Combat, e: CId, ai: &MonsterAi, targets: &'static [u8]) 
 }
 
 impl Combat {
+    /// Forecast's read-only evaluation of the monster's public branch conditions.
+    pub fn forecast_branch(&self, enemy: CId, ai: &MonsterAi, targets: &'static [u8]) -> u8 {
+        branch_condition(self, enemy, ai, targets)
+    }
+
+    /// Forecast's read-only evaluation of a callable random-branch weight.
+    pub fn forecast_weight(&self, enemy: CId, ai: &MonsterAi, target: u8) -> f64 {
+        branch_weight(self, enemy, ai, target)
+    }
+
     /// r7 Bowlbug Rock's ImbalancedPower stores a private off-balance bit that its
     /// post-headbutt conditional branch consumes on the next move.
     pub(crate) fn note_bowlbug_rock_fully_blocked(&mut self, e: CId) {
@@ -385,6 +395,7 @@ impl Combat {
             // relic fire: relics/rare.py:327
             || self.resolve_relic_choice(r, selected)
             || monsters_act2::resolve(self, r, selected)
+            || crate::dread::resolve(self, r, selected)
         {
             return;
         }
@@ -473,13 +484,21 @@ impl Combat {
             .or_else(|| monsters_act2::initial_state(kind, flags, def))
             .or_else(|| monsters_act3::initial_state(kind, flags, def))
             .unwrap_or(def.initial);
-        let mut creature = Creature::player(def.hp.0, def.hp.0);
+        let hp_bonus = if self.run.game_mode == crate::dread::GameMode::Dread {
+            crate::dread::monster_hp_bonus(kind)
+        } else {
+            0
+        };
+        let hp = def.hp.0 + hp_bonus;
+        let hp_range = (def.hp.0 + hp_bonus, def.hp.1 + hp_bonus);
+        let mut creature = Creature::player(hp, hp);
         creature.is_player = false;
         creature.side = Side::Enemy;
         creature.monster_id = def.monster_id;
-        creature.hp_range = Some(def.hp);
+        creature.hp_range = Some(hp_range);
         let mut ai = MonsterAi {
-            kind, band, current: initial, log: ArrayVec::new(), used: 0, performed_first: false, performing_move: false, next_unset: false,
+            kind, band, current: initial, log: ArrayVec::new(), spawned_turn: Some((self.turn_count, self.side)),
+            used: 0, performed_first: false, performing_move: false, next_unset: false,
             performed_once: 0, stun_follow_up: 0, stun_move: Default::default(), revive_follow_up: 0, revive_performed_once: false,
             flags, rng: Rng::new(0),
         };
@@ -537,6 +556,7 @@ impl Combat {
             .wrapping_add(col as u64).wrapping_add(row as u64)
             .wrapping_add(self.run.act_index as u64).wrapping_add(creature.combat_id as u64);
         ai.rng = Rng::new(local_seed);
+        let kind = ai.kind;
         creature.slot = slot.or_else(|| self.next_encounter_slot());
         creature.ai = Some(ai);
         let starting = monster_def(ai_kind_band(&creature).0, ai_kind_band(&creature).1).powers;
@@ -551,7 +571,13 @@ impl Combat {
         if self.replay_room_entry && !self.combat_started { return c; }
         // Factory `creature.apply_power(...)` runs before the creature joins a combat, so r7
         // stacks these without any hook (core/creature.py apply_power with combat_state None).
-        for &(id, amount) in starting {
+        // Vantom.cs:62 SlipperyAmt; TestSubject.cs:87 EnrageAmount.
+        for &(id, starting_amount) in starting {
+            let amount = starting_amount + match (self.run.game_mode, kind, id) {
+                (crate::dread::GameMode::Dread, MonsterKind::Vantom, PowerId::Slippery) => 2,
+                (crate::dread::GameMode::Dread, MonsterKind::TestSubject, PowerId::Enrage) => 1,
+                _ => 0,
+            };
             if !crate::powers::is_ported(id) {
                 if self.fault.is_none() {
                     self.fault_power = Some(id);
@@ -616,6 +642,7 @@ impl Combat {
                 self.roll_enemy_move(c);
             }
             self.fire(Hook::AfterCreatureAddedToCombat, crate::hooks::Ev::Creature(c), None);
+            crate::dread::after_creature_added(self, c);
         }
     }
 

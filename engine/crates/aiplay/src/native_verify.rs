@@ -24,6 +24,8 @@ pub struct Row {
 pub struct Meta {
     pub schema: String, pub seed: String, pub character: String, pub ascension: u8,
     #[serde(default)]
+    pub profile: String,
+    #[serde(default)]
     pub characters: Vec<String>,
     pub party_size: u8, pub game_version: String, pub game_dll_sha256: String,
     pub vanilla_fingerprint: String, pub active_mods: Vec<String>, pub checkpoint_id: String,

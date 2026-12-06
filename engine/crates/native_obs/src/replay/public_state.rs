@@ -1,6 +1,6 @@
 //! Presentation-only state; never export generic private relic counters.
 use serde_json::{Value, json};
-use sts2_sim::{combat::Combat, relic::Relic, tables::RelicId};
+use sts2_sim::{combat::Combat, relic::Relic};
 use sts2_sim::{run::NativeEventOffer, tables::{CardId, CardType, PotionRarity, POTION_INFO}};
 
 pub(super) fn settlement(source:&super::RealSource<'_>,actor:u8)->Result<Value,String> {
@@ -46,23 +46,13 @@ pub(super) fn event_offer(offer:Option<NativeEventOffer>, detail:(Option<CardId>
 }
 
 pub(super) fn relic(relic: &Relic, combat: Option<&Combat>) -> Value {
-    let amount=crate::encoder::relic_counter(relic,combat);
-    let mut state=json!({"id":relic.id.name(),"show_counter":amount.is_some(),"display_amount":amount});
-    // OrnamentalFan.UpdateDisplay. Animation-only IsActivating is settled at
-    // decision boundaries; its retained attack count is hidden outside combat.
-    if relic.id==RelicId::OrnamentalFan {
-        state["status"]=json!(if combat.is_some() && !relic.flag1 && relic.counter%3==2 {"active"} else {"normal"});
+    let public=crate::encoder::relic_public(relic,combat);
+    let mut state=json!({"id":relic.id.name(),"show_counter":public.counter.is_some(),"display_amount":public.counter});
+    if !public.vars.is_empty() {
+        state["vars"]=public.vars.iter().map(|&(name,value)|(name.to_owned(),json!(value))).collect::<serde_json::Map<_,_>>().into();
     }
-    if matches!(relic.id,RelicId::BoneTea|RelicId::EmberTea|RelicId::TeaOfDiscourtesy) {
-        let remaining=(if relic.id==RelicId::EmberTea {5} else {1}-relic.counter).max(0);
-        state["vars"]=json!({"Combats":remaining});
-        state["status"]=json!(if remaining==0 {"disabled"} else {"normal"});
-    }
-    // Wuppy.cs:59-96: the tooltip's CurrentHp/MaxHp vars are the saved pet HP
-    // (relic counter / counter2); CurrentHp 0 disables the relic.
-    if relic.id==RelicId::Wuppy {
-        state["vars"]=json!({"CurrentHp":relic.counter,"MaxHp":relic.counter2});
-        state["status"]=json!(if relic.counter==0 {"disabled"} else {"normal"});
+    if let Some(status)=public.status {
+        state["status"]=json!(status.name().to_ascii_lowercase());
     }
     state
 }
@@ -70,6 +60,7 @@ pub(super) fn relic(relic: &Relic, combat: Option<&Combat>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sts2_sim::tables::RelicId;
     #[test]
     fn potion_trade_exports_the_disclosed_type_and_rarity_without_rolling_cards() {
         let mut option=json!({});

@@ -9,6 +9,8 @@ use arrayvec::ArrayVec;
 pub const STUNNED: u8 = u8::MAX;
 /// Sentinel state index for IllusionPower's injected `REVIVE_MOVE`.
 pub const ILLUSION_REVIVE: u8 = u8::MAX - 2;
+// The generated monster tables need at most two consecutive entries (`CanRepeatXTimes`)
+// and three recent entries (Flyconid's cooldown); `UseOnlyOnce` uses the `used` bitmask.
 const LOG_CAP: usize = 32;
 
 /// Body of an injected stun move (C# `CreatureCmd.Stun` takes the move to perform).
@@ -29,8 +31,9 @@ pub struct MonsterAi {
     /// 0: A0 export, 1: Deadly/A10 export, 2: Tough-only/A8 export.
     pub band: u8,
     pub current: u8,
-    /// Most recent `state_log` entries (oldest first); `used` remembers every logged state.
+    /// Most recent selected moves (oldest first); `used` remembers every logged move.
     pub log: ArrayVec<u8, LOG_CAP>,
+    pub spawned_turn: Option<(i32, crate::creature::Side)>,
     pub used: u64,
     pub performed_first: bool,
     /// `MonsterModel.IsPerformingMove`.
@@ -62,7 +65,9 @@ impl MonsterAi {
     }
 
     pub fn is_move(&self, index: u8) -> bool {
-        index == STUNNED || index == ILLUSION_REVIVE || matches!(self.state(index).kind, StateKind::Move { .. })
+        index == STUNNED
+            || index == ILLUSION_REVIVE
+            || matches!(self.state(index).kind, StateKind::Move { .. })
     }
 
     /// Move state id as r7 names it.
@@ -76,7 +81,11 @@ impl MonsterAi {
 
     /// `MonsterAI.peek_move`: the selected move, without resolving branches.
     pub fn peek_move(&self) -> Option<u8> {
-        if self.next_unset || !self.is_move(self.current) { None } else { Some(self.current) }
+        if self.next_unset || !self.is_move(self.current) {
+            None
+        } else {
+            Some(self.current)
+        }
     }
 
     pub(crate) fn can_transition_away(&self, index: u8) -> bool {
@@ -84,7 +93,10 @@ impl MonsterAi {
             STUNNED => self.performed_once & (1 << 63) != 0,
             ILLUSION_REVIVE => self.revive_performed_once,
             _ => match self.state(index).kind {
-                StateKind::Move { must_perform_once: true, .. } => self.performed_once & (1u64 << index) != 0,
+                StateKind::Move {
+                    must_perform_once: true,
+                    ..
+                } => self.performed_once & (1u64 << index) != 0,
                 _ => true,
             },
         }
@@ -98,7 +110,9 @@ impl MonsterAi {
             return self.revive_follow_up;
         }
         match self.state(index).kind {
-            StateKind::Move { follow_up: Some(f), .. } => f,
+            StateKind::Move {
+                follow_up: Some(f), ..
+            } => f,
             _ => panic!("MoveState '{}' has no follow_up_id", self.state_id(index)),
         }
     }
@@ -113,13 +127,15 @@ impl MonsterAi {
     }
 
     /// `WeightedBranch.get_weight`; `None` weight = callable resolved by the caller.
-    fn branch_weight(&self, b: &BranchDef, callable: &dyn Fn(u8) -> f64) -> f64 {
+    /// Forecast calls this with a private copy so its hypothetical move is included.
+    pub fn branch_weight(&self, b: &BranchDef, callable: &dyn Fn(u8) -> f64) -> f64 {
         let target = b.target;
         match b.repeat {
             MoveRepeatType::UseOnlyOnce if self.used & (1u64 << target) != 0 => return 0.0,
             MoveRepeatType::CannotRepeat if self.log.last() == Some(&target) => return 0.0,
             MoveRepeatType::CanRepeatXTimes => {
-                let consecutive = self.log.iter().rev().take_while(|&&s| s == target).count() as i32;
+                let consecutive =
+                    self.log.iter().rev().take_while(|&&s| s == target).count() as i32;
                 debug_assert!(consecutive < LOG_CAP as i32);
                 if consecutive >= b.max_times {
                     return 0.0;
@@ -141,8 +157,10 @@ impl MonsterAi {
     fn branch_step(&self, index: u8, rng: &mut Rng, ctx: &BranchCtx) -> u8 {
         match self.state(index).kind {
             StateKind::Random { branches } => {
-                let weights: ArrayVec<f64, 16> =
-                    branches.iter().map(|b| self.branch_weight(b, &|t| (ctx.weight)(self, t))).collect();
+                let weights: ArrayVec<f64, 16> = branches
+                    .iter()
+                    .map(|b| self.branch_weight(b, &|t| (ctx.weight)(self, t)))
+                    .collect();
                 let total: f64 = weights.iter().sum();
                 // C# RandomBranchState.GetNextState consumes NextFloat even when cooldowns
                 // leave every weight at zero (Flyconid), then selects the first branch.
@@ -153,7 +171,13 @@ impl MonsterAi {
                         return b.target;
                     }
                 }
-                branches.iter().zip(&weights).rev().find(|(_, w)| **w > 0.0).map(|(b, _)| b.target).unwrap()
+                branches
+                    .iter()
+                    .zip(&weights)
+                    .rev()
+                    .find(|(_, w)| **w > 0.0)
+                    .map(|(b, _)| b.target)
+                    .unwrap()
             }
             StateKind::Conditional { targets } => (ctx.condition)(self, targets),
             StateKind::Move { .. } => unreachable!(),
@@ -207,6 +231,13 @@ impl MonsterAi {
         self.performed_first = true;
     }
 
+    /// Returns a private copy with a hypothetical selected move appended to its history.
+    pub fn after_logged_move(&self, index: u8) -> Self {
+        let mut next = self.clone();
+        next.log_selected_move(index);
+        next
+    }
+
     /// C# MonsterMoveStateMachine constructor / FindNextMoveState StateLog.Add.
     /// ForceCurrentState (including injected stuns) never appends to this log.
     pub(crate) fn log_selected_move(&mut self, index: u8) {
@@ -231,8 +262,18 @@ impl MonsterAi {
     }
 
     pub fn intents(&self, index: u8) -> &'static [IntentDef] {
-        static STUN: [IntentDef; 1] = [IntentDef { kind: IntentType::Stun, damage: 0, hits: 1, cards: 0 }];
-        static HEAL: [IntentDef; 1] = [IntentDef { kind: IntentType::Heal, damage: 0, hits: 1, cards: 0 }];
+        static STUN: [IntentDef; 1] = [IntentDef {
+            kind: IntentType::Stun,
+            damage: 0,
+            hits: 1,
+            cards: 0,
+        }];
+        static HEAL: [IntentDef; 1] = [IntentDef {
+            kind: IntentType::Heal,
+            damage: 0,
+            hits: 1,
+            cards: 0,
+        }];
         if index == STUNNED {
             return &STUN;
         }

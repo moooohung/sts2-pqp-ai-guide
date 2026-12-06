@@ -5,6 +5,31 @@ use std::sync::Arc;
 pub(super) fn descriptor_table(source:&NativePolicy,entries:&[(usize,usize,f32)],device:&Device)->Tensor<2> {
     let table=source.embedding.weight.val();
     let rows=table.dims()[0];
+    #[cfg(feature="gpu")]
+    if relations::cube(device) {
+        let nnz=entries.len();
+        let bag=relations::Bag {pointer:[0,rows+1+nnz],column:[rows+1,2*(rows+1)+nnz],value:[0,nnz]};
+        let (mut indices,mut values)=(Vec::new(),Vec::new());
+        for reverse in [false,true] {
+            let mut pointer=vec![0i32;rows+1];
+            for &(model,atom,_) in entries {pointer[(if reverse {atom}else{model})+1]+=1;}
+            for row in 0..rows {pointer[row+1]+=pointer[row];}
+            let mut positions=pointer.clone();
+            let (mut column,mut weights)=(vec![0i32;nnz],vec![0.;nnz]);
+            for &(model,atom,weight) in entries {
+                let (key,other)=if reverse {(atom,model)}else{(model,atom)};
+                let position=&mut positions[key];
+                column[*position as usize]=other as i32;
+                weights[*position as usize]=weight;
+                *position+=1;
+            }
+            indices.extend(pointer);indices.extend(column);values.extend(weights);
+        }
+        let (ni,nv)=(indices.len(),values.len());
+        return relations::bag_sum(table,
+            Tensor::from_data(TensorData::new(indices,[ni]),device),
+            Tensor::from_data(TensorData::new(values,[nv]),device),bag);
+    }
     let mut columns=entries.iter().map(|&(_,atom,_)|atom).collect::<Vec<_>>();
     columns.sort_unstable();columns.dedup();
     let mut matrix=vec![0.;rows*columns.len()];

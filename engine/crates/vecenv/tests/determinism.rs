@@ -82,6 +82,11 @@ fn native_combat_wires_match_at_1_8_16_threads() {
     assert!(resets > 0, "exercise repeated native resets");
 }
 
+#[test]
+#[cfg(feature = "int1")]
+fn seeded_wires_match_across_threads_including_quarantine_resets() {
+    seeded_vecenv::<sts2_sim_int1::SimInstance>();
+}
 
 #[test]
 #[cfg(feature = "native")]

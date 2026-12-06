@@ -16,7 +16,8 @@ pub mod simulated_build;
 pub use binding::*;
 pub use buffer::*;
 pub use layout::*;
-pub use encoder::{DispatchError, EncodeError, NativeEncoder, TeamObsV2, TeamAction, TeamBinding, TEAM_CANDIDATE_CAPACITY, atoms};
+pub use encoder::{DispatchError, EncodeError, NativeEncoder, TeamObsV2, TeamAction, TeamBinding, TEAM_CANDIDATE_CAPACITY, atoms,
+    RelicPublic, RelicStatus, relic_counter, relic_public};
 /// Descriptor snapshot of this build (atoms, links, flags per model), from the original code.
 pub const DESCRIPTORS_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/descriptors.json"));
 pub use summary::SummaryGroup;

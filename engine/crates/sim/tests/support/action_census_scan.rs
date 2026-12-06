@@ -13,8 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-pub const DEFAULT_ROOT: &str = "D:/Download/nabi/sts2_dll_audit/objects/\
-0861BFA1DF347538D932F22D580E75420F08082792EB914E53B4882764ACDBE9/csharp/MegaCrit/sts2/Core";
+pub const DEFAULT_ROOT: &str = "";
 
 /// Game APIs through which one local player's choice reaches synchronized game state:
 /// the action queue, the `*Synchronizer` local-choice methods and merchant purchases.
