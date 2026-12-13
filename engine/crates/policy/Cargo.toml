@@ -18,7 +18,7 @@ burn = { version = "=0.22.1", default-features = false, features = ["std", "opti
 safetensors = "=0.8.0"
 serde_json = "=1.0.154"
 # Registry checked 2026-10-29; owned prefetched observations are checkpointed.
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 # Registry checked 2026-10-29; identical erf implementation to Burn Flex GELU.
 libm = "=0.2.16"
 sts2_wire = { path = "../wire" }
