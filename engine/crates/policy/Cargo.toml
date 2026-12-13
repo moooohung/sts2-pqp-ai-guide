@@ -26,7 +26,7 @@ sts2_native_obs = { path = "../native_obs" }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 # Keep the lockfile's entropy version; browser inference needs the JS backend.
-getrandom = { version = "=0.4.3", features = ["wasm_js"] }
+getrandom = { version = "=0.4.4", features = ["wasm_js"] }
 
 [dev-dependencies]
 sts2_sim = { path = "../sim" }
