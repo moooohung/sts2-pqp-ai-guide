@@ -32,4 +32,4 @@ sha2 = { version = "=0.11.3", optional = true }
 # Registry latest stable checked 2026-10-30; matching CLI version required.
 wasm-bindgen = "=0.2.130"
 # Burn's initialization entropy; gameplay/sampling remain independently seeded.
-getrandom = { version = "=0.4.3", features = ["wasm_js"], optional = true }
+getrandom = { version = "=0.4.4", features = ["wasm_js"], optional = true }
