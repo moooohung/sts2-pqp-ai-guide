@@ -16,7 +16,7 @@ obs-v2 = []
 # tree are not part of this export.
 burn = { version = "=0.22.1", default-features = false, features = ["std", "optim", "flex", "safetensors"] }
 safetensors = "=0.8.0"
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 # Registry checked 2026-10-29; owned prefetched observations are checkpointed.
 serde = { version = "=1.0.230", features = ["derive"] }
 # Registry checked 2026-10-29; identical erf implementation to Burn Flex GELU.
